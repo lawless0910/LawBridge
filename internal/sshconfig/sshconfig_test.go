@@ -183,3 +183,12 @@ func TestWildcard(t *testing.T) {
 		}
 	}
 }
+
+func TestNoAgent(t *testing.T) {
+	c := parse(t, "Host a\n  IdentitiesOnly yes\nHost b\n  IdentityAgent none\nHost c\n  IdentitiesOnly no\n  IdentityAgent ~/agent.sock\n")
+	for alias, want := range map[string]bool{"a": true, "b": true, "c": false, "d": false} {
+		if got := c.Lookup(alias).NoAgent; got != want {
+			t.Errorf("%s: NoAgent %v", alias, got)
+		}
+	}
+}

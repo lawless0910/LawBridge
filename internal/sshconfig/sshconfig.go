@@ -33,6 +33,9 @@ type Host struct {
 	// ProxyJump lists the jump hosts, first to last, as written
 	// ([user@]host[:port] or an alias); empty when not set or "none".
 	ProxyJump []string
+	// NoAgent: IdentitiesOnly yes or IdentityAgent none, so keys come only
+	// from the identity files, never from ssh-agent.
+	NoAgent bool
 	// Unsupported names options set for this host that LawBridge cannot
 	// honour (ProxyCommand).
 	Unsupported []string
@@ -299,6 +302,14 @@ func (c *Config) Lookup(alias string) Host {
 						h.ProxyJump = append(h.ProxyJump, j)
 					}
 				}
+			}
+		case "identitiesonly":
+			if strings.EqualFold(e.value, "yes") {
+				h.NoAgent = true
+			}
+		case "identityagent":
+			if strings.EqualFold(e.value, "none") {
+				h.NoAgent = true
 			}
 		case "proxycommand":
 			if !strings.EqualFold(e.value, "none") {
