@@ -5,6 +5,7 @@ go 1.27
 require (
 	github.com/wailsapp/wails/v2 v2.17.2
 	golang.org/x/crypto v0.61.0
+	gopkg.in/yaml.v3 v3.0.1
 )
 
 require (
