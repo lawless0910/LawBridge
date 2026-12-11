@@ -128,10 +128,12 @@ type tab struct {
 	id      string
 	title   string
 	target  sshx.Target
+	dial    sshx.Config // resolved, with jump hosts; see run
 	keyPath string
 	session string
 
 	mu     sync.Mutex
+	emitMu sync.Mutex // orders state events; taken while holding mu
 	state  TabState
 	cols   int
 	rows   int
@@ -491,8 +493,12 @@ func (t *tab) setState(gen int, f func(*TabState)) {
 	}
 	f(&t.state)
 	s := t.state
+	// Emit in the order the changes were made: taking emitMu before
+	// letting go of mu stops a later change overtaking this one.
+	t.emitMu.Lock()
 	t.mu.Unlock()
 	t.m.opts.Emitter.Emit(EventTabState, s)
+	t.emitMu.Unlock()
 }
 
 func (t *tab) pump(gen int, r io.Reader) {
