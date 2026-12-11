@@ -72,3 +72,14 @@ func TestHandshakeShellTests(t *testing.T) {
 		t.Fatalf("unexpected output:\n%s", out)
 	}
 }
+
+func TestModuleShellTests(t *testing.T) {
+	cmd := exec.Command(bash(t), "tests/modules_test.sh")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("guard/tests/modules_test.sh failed: %v\n%s", err, out)
+	}
+	if !bytes.Contains(out, []byte("\n0 failed")) {
+		t.Fatalf("unexpected output:\n%s", out)
+	}
+}

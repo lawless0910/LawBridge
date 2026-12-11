@@ -44,6 +44,11 @@ readonly SESSION_FILE=$RUN/session
 readonly REVERTED_FLAG=$RUN/reverted
 readonly PROFILE_FILE=/etc/profile.d/zz-lawbridge.sh
 readonly APT_FILE=/etc/apt/apt.conf.d/99lawbridge
+readonly DNF_CONF=/etc/dnf/dnf.conf
+readonly YUM_CONF=/etc/yum.conf
+readonly REPO_DIR=/etc/yum.repos.d
+readonly PODMAN_DIR=/etc/containers/containers.conf.d
+readonly PODMAN_FILE=$PODMAN_DIR/99-lawbridge.conf
 readonly UNIT=lawbridge-session
 readonly NFT_TABLE='inet lawbridge'
 readonly IPT_CHAIN=LAWBRIDGE
@@ -201,10 +206,121 @@ create_file() {
 	tmp=$(mktemp "${path%/*}/.lawbridge.XXXXXX") || return 1
 	if printf '%s' "$content" >"$tmp" && chown "$owner" "$tmp" && chmod "$mode" "$tmp" &&
 		mv -f -T "$tmp" "$path"; then
+		selinux_fix "$path"
 		return 0
 	fi
 	rm -f -- "$tmp"
 	return 1
+}
+
+# selinux_fix PATH...: give files the guard wrote their default SELinux
+# context (spec 9). Nothing to do without SELinux.
+selinux_fix() {
+	command -v selinuxenabled >/dev/null 2>&1 && selinuxenabled || return 0
+	command -v restorecon >/dev/null 2>&1 || return 0
+	restorecon -F -- "$@" 2>/dev/null || true
+}
+
+# --- blocks in existing files (spec 8.5, 8.6) --------------------------------
+
+# AWK_SECTION: an awk function giving the section name of a header line.
+readonly AWK_SECTION='function section(s) { sub(/^[ \t]*\[/, "", s); sub(/\][ \t]*$/, "", s); return s }'
+
+# ini_has_key FILE SECTION KEYS: does SECTION of the INI file set one of
+# KEYS (an ERE alternation such as "proxy|proxy_username")?
+ini_has_key() {
+	awk -v sec="$2" -v keys="$3" "$AWK_SECTION"'
+		BEGIN { re = "^[ \t]*(" keys ")[ \t]*=" }
+		/^[ \t]*\[.*\][ \t]*$/ { cur = section($0); next }
+		cur == sec && $0 ~ re { found = 1 }
+		END { exit !found }' "$1"
+}
+
+# ini_add_block SID SECTIONS BODY < FILE: print FILE with a marked block
+# holding BODY (whole lines) right after the header of each section named
+# in SECTIONS (space-separated). A file without [main] gets one, inside
+# the block, at the end, when SECTIONS is "main".
+ini_add_block() {
+	LB_BODY=$3 awk -v sid="$1" -v secs=" $2 " "$AWK_SECTION"'
+		function block(header) {
+			print "# BEGIN lawbridge " sid
+			if (header != "") print header
+			printf "%s", ENVIRON["LB_BODY"]
+			print "# END lawbridge " sid
+		}
+		{ print }
+		/^[ \t]*\[.*\][ \t]*$/ {
+			name = section($0)
+			if (index(secs, " " name " ") && !(name in done)) { block(""); done[name] = 1 }
+		}
+		END { if (secs == " main " && !("main" in done)) block("[main]") }'
+}
+
+# ini_del_block SID < FILE: print FILE without the session's blocks. Fails
+# when a block is not closed.
+ini_del_block() {
+	awk -v b="# BEGIN lawbridge $1" -v e="# END lawbridge $1" '
+		$0 == b { skip = 1; next }
+		skip && $0 == e { skip = 0; next }
+		!skip { print }
+		END { exit skip }'
+}
+
+# block_apply MODULE PATH SECTIONS BODY [MODE]: back the file up, set its
+# mode (before a secret goes in), then add the session's block. Each step
+# is in the manifest before it is made.
+block_apply() {
+	local module=$1 path=$2 secs=$3 body=$4 mode=${5-} orig sha bdir backup tmp
+	[[ -f $path && ! -L $path ]] || return 1
+	orig=$(stat -c %a -- "$path") || return 1
+	sha=$(sha_of "$path")
+	bdir=$BACKUP/$SID
+	backup=$bdir/$(printf '%s' "${path#/}" | tr / _)
+	if ! install -d -o root -g root -m 0700 "$bdir" || ! cp -p -- "$path" "$backup"; then
+		warn "$module" "could not back up $path"
+		return 1
+	fi
+	if [[ -n $mode && $mode != "$orig" ]]; then
+		manifest_add "$SID|$module|chmod|$path|$orig|-|-"
+		chmod -- "$mode" "$path" || return 1
+	fi
+	manifest_add "$SID|$module|block|$path|-|$sha|$backup"
+	tmp=$(mktemp "${path%/*}/.lawbridge.XXXXXX") || return 1
+	if ini_add_block "$SID" "$secs" "$body" <"$path" >"$tmp" &&
+		chown --reference="$path" -- "$tmp" && chmod --reference="$path" -- "$tmp" &&
+		mv -f -T -- "$tmp" "$path"; then
+		selinux_fix "$path"
+		return 0
+	fi
+	rm -f -- "$tmp"
+	return 1
+}
+
+# block_remove MODULE SID PATH ORIG_SHA: take the session's blocks out of
+# a file, leaving whatever else changed in it meanwhile.
+block_remove() {
+	local module=$1 sid=$2 path=$3 sha=$4 tmp
+	tmp=$(mktemp "${path%/*}/.lawbridge.XXXXXX") || {
+		warn "$module" "could not rewrite $path"
+		return 0
+	}
+	if ! ini_del_block "$sid" <"$path" >"$tmp"; then
+		rm -f -- "$tmp"
+		warn "$module" "the lawbridge block in $path is not closed, left in place"
+		return 0
+	fi
+	# awk ends every line: put back a last line that had no line end.
+	if [[ $sha != - && -s $tmp && $(sha_of "$tmp") != "$sha" &&
+		$(head -c -1 -- "$tmp" | sha256sum | cut -d' ' -f1) == "$sha" ]]; then
+		truncate -s -1 -- "$tmp"
+	fi
+	if chown --reference="$path" -- "$tmp" && chmod --reference="$path" -- "$tmp" &&
+		mv -f -T -- "$tmp" "$path"; then
+		selinux_fix "$path"
+	else
+		rm -f -- "$tmp"
+		warn "$module" "could not rewrite $path"
+	fi
 }
 
 # revert_line LINE: undo one manifest entry. Never fails; problems are WARNed.
@@ -221,6 +337,26 @@ revert_line() {
 		else
 			warn "$module" "$path was changed by someone else, left in place"
 		fi
+		;;
+	block)
+		[[ -f $path ]] || return 0
+		if ! grep -q -x -F -- "# BEGIN lawbridge $sid" "$path"; then
+			warn "$module" "no lawbridge block in $path"
+			return 0
+		fi
+		block_remove "$module" "$sid" "$path" "$sha"
+		;;
+	chmod)
+		[[ -e $path ]] || return 0
+		if [[ $orig =~ ^[0-7]{3,4}$ ]]; then
+			chmod -- "$orig" "$path" || warn "$module" "could not set the mode of $path back to $orig"
+		else
+			warn "$module" "bad mode $orig for $path in the manifest"
+		fi
+		;;
+	mkdir)
+		# Only when empty: anything someone else put there stays.
+		if [[ -d $path && ! -L $path ]]; then rmdir -- "$path" 2>/dev/null || true; fi
 		;;
 	fw)
 		case $path in
@@ -447,11 +583,12 @@ apt_repo_hosts() {
 	} | grep -oE 'https?://[^/[:space:]]+' | sed -E 's#^https?://##; s#^.*@##; s#:[0-9]+$##' | sort -u
 }
 
-# A repo host is internal when it has no dot or resolves to a private IP; apt
-# then reaches it directly instead of through the proxy. The lookups run in
-# parallel: on a server whose DNS does not answer, each one waits for its
-# timeout.
-apt_internal_hosts() {
+# internal_hosts: of the repo hosts read one per line, print those that are
+# internal: no dot, or a private IP, or a name resolving to one. The package
+# manager then reaches them directly instead of through the proxy. The
+# lookups run in parallel: on a server whose DNS does not answer, each one
+# waits for its timeout.
+internal_hosts() {
 	local h re='^[A-Za-z0-9.-]+$'
 	local -a pids=()
 	while read -r h; do
@@ -469,9 +606,11 @@ apt_internal_hosts() {
 			done < <(timeout 3 getent ahosts "$h" 2>/dev/null)
 		) &
 		pids+=("$!")
-	done < <(apt_repo_hosts)
+	done
 	((${#pids[@]} == 0)) || wait "${pids[@]}"
 }
+
+apt_internal_hosts() { apt_repo_hosts | internal_hosts; }
 
 apt_apply() {
 	local url content h
@@ -492,6 +631,126 @@ Acquire::https::Proxy::$h \"DIRECT\";
 }
 
 apt_verify() { [[ -e $APT_FILE ]]; }
+
+# --- modules: dnf (EL8+), yum (EL7) -------------------------------------------
+
+pkg_conf() { if [[ $1 == dnf ]]; then echo "$DNF_CONF"; else echo "$YUM_CONF"; fi; }
+
+pkg_detect() { # dnf|yum
+	local conf
+	conf=$(pkg_conf "$1")
+	command -v "$1" >/dev/null 2>&1 || { echo not-found; return 1; }
+	# On EL8 and later /etc/yum.conf is a link to dnf.conf: that is dnf's.
+	[[ -f $conf && ! -L $conf ]] || { echo "no-${conf##*/}"; return 1; }
+	# A second proxy= in [main] would be ambiguous: leave the admin's alone.
+	if ini_has_key "$conf" main 'proxy|proxy_username|proxy_password|proxy_auth_method'; then
+		echo proxy-already-set
+		return 1
+	fi
+}
+
+# repo_section_hosts DIR: "<file> <section> <host>" for every URL host of
+# every repo in DIR/*.repo (baseurl, possibly on several lines, mirrorlist,
+# metalink).
+repo_section_hosts() {
+	local f sec val h
+	for f in "$1"/*.repo; do
+		[[ -f $f && ! -L $f ]] || continue
+		awk "$AWK_SECTION"'
+			/^[ \t]*\[.*\][ \t]*$/ { sec = section($0); url = 0; next }
+			/^[ \t]*(baseurl|mirrorlist|metalink)[ \t]*=/ { url = 1; v = $0; sub(/^[^=]*=/, "", v); print sec "\t" v; next }
+			url && /^[ \t]+[^ \t#;]/ { print sec "\t" $0; next }
+			{ url = 0 }' "$f" |
+			while IFS=$'\t' read -r sec val; do
+				grep -oE '(https?|ftp)://[^/[:space:],]+' <<<"$val" |
+					sed -E 's#^[a-z]+://##; s#^.*@##; s#:[0-9]+$##' |
+					while read -r h; do printf '%s\t%s\t%s\n' "$f" "$sec" "$h"; done
+			done
+	done
+}
+
+pkg_apply() { # dnf|yum
+	local tool=$1 conf body none f sec h list secs
+	conf=$(pkg_conf "$tool")
+	body="proxy=http://127.0.0.1:$PORT
+proxy_username=lawbridge
+proxy_password=$TOKEN
+"
+	[[ $tool == dnf ]] && body+="proxy_auth_method=basic
+"
+	# Holds the token, so root only while the session is open.
+	block_apply "$tool" "$conf" main "$body" 600 || return 1
+
+	# Repos on internal hosts go direct: an empty proxy in the repo's own
+	# section overrides [main] (dnf; yum spells it _none_).
+	none='proxy='
+	[[ $tool == yum ]] && none='proxy=_none_'
+	list=$(repo_section_hosts "$REPO_DIR")
+	declare -A internal=() todo=()
+	while read -r h; do [[ -n $h ]] && internal[$h]=1; done < <(cut -f3 <<<"$list" | sort -u | internal_hosts)
+	while IFS=$'\t' read -r f sec h; do
+		[[ -n $f && -n ${internal[$h]+x} ]] || continue
+		ini_has_key "$f" "$sec" proxy && continue # the repo already says
+		[[ " ${todo[$f]-} " == *" $sec "* ]] || todo[$f]+="${todo[$f]+ }$sec"
+	done <<<"$list"
+	for f in "${!todo[@]}"; do
+		block_apply "$tool" "$f" "${todo[$f]}" "$none
+" || warn "$tool" "could not exempt the internal repos of $f from the proxy"
+	done
+	warn "$tool" "$tool without sudo cannot read $conf while the session is open"
+}
+
+pkg_verify() { grep -q -x -F -- "# BEGIN lawbridge $SID" "$(pkg_conf "$1")" 2>/dev/null; }
+
+dnf_detect() { pkg_detect dnf; }
+dnf_apply() { pkg_apply dnf; }
+dnf_verify() { pkg_verify dnf; }
+yum_detect() { pkg_detect yum; }
+yum_apply() { pkg_apply yum; }
+yum_verify() { pkg_verify yum; }
+
+# --- module: podman -------------------------------------------------------------
+
+# A reason starting with "!" is also sent as a WARN (spec 8.5: podman
+# without drop-in support).
+podman_detect() {
+	local v
+	command -v podman >/dev/null 2>&1 || { echo not-found; return 1; }
+	[[ -d /etc/containers && ! -L /etc/containers ]] || { echo no-etc-containers; return 1; }
+	v=$(timeout 10 podman --version 2>/dev/null | grep -oE '[0-9]+\.[0-9]+' | head -n1)
+	if [[ ! $v =~ ^([0-9]+)\.([0-9]+)$ ]]; then
+		echo '!unknown-version'
+		return 1
+	fi
+	# containers.conf.d drop-ins came with podman 3.2.
+	if ((BASH_REMATCH[1] < 3 || (BASH_REMATCH[1] == 3 && BASH_REMATCH[2] < 2))); then
+		echo "!no-drop-in-support-in-$v"
+		return 1
+	fi
+}
+
+podman_apply() {
+	local url content
+	url=$(proxy_url)
+	if [[ ! -d $PODMAN_DIR ]]; then
+		manifest_add "$SID|podman|mkdir|$PODMAN_DIR|-|-|-"
+		install -d -o root -g root -m 0755 "$PODMAN_DIR" || return 1
+		selinux_fix "$PODMAN_DIR"
+	fi
+	# [containers] http_proxy = false: containers created now do not keep
+	# a proxy that stops working when the session ends.
+	content="# lawbridge session ${SID}: removed when the session ends.
+[containers]
+http_proxy = false
+
+[engine]
+env = [\"HTTP_PROXY=$url\", \"HTTPS_PROXY=$url\", \"http_proxy=$url\", \"https_proxy=$url\", \"NO_PROXY=$NOPROXY\", \"no_proxy=$NOPROXY\"]
+"
+	create_file podman "$PODMAN_FILE" 0600 root:root "$content" || return 1
+	warn podman "podman without sudo (rootless) cannot read $PODMAN_FILE while the session is open"
+}
+
+podman_verify() { [[ -e $PODMAN_FILE ]]; }
 
 # --- session ------------------------------------------------------------------
 
@@ -612,7 +871,7 @@ cmd_session() { # SESSION: runs in the transient unit, stdin/stdout = the app
 	IFS=, read -r -a want <<<"${HS[apply]}"
 	for m in "${want[@]}"; do
 		case $m in
-		shell | apt)
+		shell | apt | dnf | yum | podman)
 			if why=$("${m}_detect"); then
 				if "${m}_apply"; then
 					APPLIED+=("$m")
@@ -622,6 +881,10 @@ cmd_session() { # SESSION: runs in the transient unit, stdin/stdout = the app
 					warn "$m" "could not be applied"
 				fi
 			else
+				if [[ $why == "!"* ]]; then
+					why=${why#!}
+					warn "$m" "$why"
+				fi
 				skipped+="${skipped:+,}$m:$why"
 			fi
 			;;
@@ -814,8 +1077,15 @@ cmd_status() {
 			say "LEFTOVER $(cut -d'|' -f2,3,4 <<<"$line")"
 			clean=no
 		done <"$MANIFEST"
-		for f in "$PROFILE_FILE" "$APT_FILE" "$RUN"/env.*; do
+		for f in "$PROFILE_FILE" "$APT_FILE" "$PODMAN_FILE" "$RUN"/env.*; do
 			[[ -e $f ]] && { say "LEFTOVER file $f"; clean=no; }
+		done
+		for f in "$DNF_CONF" "$YUM_CONF" "$REPO_DIR"/*.repo; do
+			[[ -f $f && ! -L $f ]] || continue
+			if grep -q '^# BEGIN lawbridge ' "$f" 2>/dev/null; then
+				say "LEFTOVER block $f"
+				clean=no
+			fi
 		done
 		if command -v nft >/dev/null 2>&1 && nft list table $NFT_TABLE >/dev/null 2>&1; then
 			say "LEFTOVER firewall nft"

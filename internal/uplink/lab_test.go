@@ -62,6 +62,7 @@ func TestLab(t *testing.T) {
 
 	scenarios := []labScenario{
 		{"session", l.testSession},
+		{"dnf and podman", l.testDnfPodman},
 		{"bad handshakes", l.testBadHandshakes},
 		{"connection dropped", l.testConnectionDropped},
 		{"network outage", l.testOutage},
@@ -260,6 +261,88 @@ func (l *labVM) testSession(t *testing.T) {
 }
 
 // testBadHandshakes: hostile input is refused before anything changes.
+// labDnfSetup gives the Ubuntu lab VM what the dnf and podman modules look
+// for: a dnf.conf (without a final line end, which must survive), repos on
+// an internal and an external host and one with its own proxy, and stubs
+// for the dnf and podman commands. labDnfTeardown removes it all.
+const labDnfSetup = `set -e
+for p in /etc/dnf /etc/yum.repos.d /etc/containers /usr/local/bin/dnf /usr/local/bin/podman; do
+	if [ -e "$p" ]; then echo "$p exists: not a lab VM for this test"; exit 3; fi
+done
+mkdir -m 0755 /etc/dnf /etc/yum.repos.d /etc/containers
+printf '[main]\ngpgcheck=1\ninstallonly_limit=3\nbest=True' >/etc/dnf/dnf.conf
+chmod 0644 /etc/dnf/dnf.conf
+cat >/etc/yum.repos.d/lab.repo <<'EOF'
+[internal]
+name=Internal
+baseurl=http://10.20.30.40/el9/
+[external]
+name=External
+baseurl=https://dl.rockylinux.org/pub/rocky/9/BaseOS/x86_64/os/
+[pinned]
+baseurl=http://repo/x
+proxy=http://other:3128
+EOF
+chmod 0644 /etc/yum.repos.d/lab.repo
+printf '#!/bin/sh\nexit 0\n' >/usr/local/bin/dnf
+printf '#!/bin/sh\necho "podman version 4.9.3"\n' >/usr/local/bin/podman
+chmod 0755 /usr/local/bin/dnf /usr/local/bin/podman
+`
+
+const labDnfTeardown = `rm -rf /etc/dnf /etc/yum.repos.d /etc/containers /usr/local/bin/dnf /usr/local/bin/podman`
+
+func (l *labVM) testDnfPodman(t *testing.T) {
+	l.root(t, labDnfSetup)
+	defer l.root(t, labDnfTeardown)
+	before := l.snapshot(t)
+	original := l.root(t, "od -c /etc/dnf/dnf.conf; cat /etc/yum.repos.d/lab.repo")
+
+	c := l.dial(t, nil)
+	s, lg := l.start(t, c, func(o *Options) { o.Apply = []string{"shell", "apt", "dnf", "podman"} })
+	for _, m := range []string{"firewall", "shell", "apt", "dnf", "podman"} {
+		if !slices.Contains(s.Ready.Applied, m) {
+			t.Errorf("%s not applied: %+v", m, s.Ready)
+		}
+	}
+	sid := s.ID
+	out := l.root(t, "stat -c '%a %U:%G %n' /etc/dnf/dnf.conf /etc/yum.repos.d/lab.repo /etc/containers/containers.conf.d "+
+		"/etc/containers/containers.conf.d/99-lawbridge.conf; echo ---; cat /etc/dnf/dnf.conf; echo; echo ---; "+
+		"cat /etc/yum.repos.d/lab.repo; echo ---; cat /etc/containers/containers.conf.d/99-lawbridge.conf; echo ---; "+
+		"ls /var/lib/lawbridge/backup/"+sid)
+	port := strconv.Itoa(s.Port)
+	for _, want := range []string{
+		"600 root:root /etc/dnf/dnf.conf", // the token is in it
+		"644 root:root /etc/yum.repos.d/lab.repo",
+		"755 root:root /etc/containers/containers.conf.d",
+		"600 root:root /etc/containers/containers.conf.d/99-lawbridge.conf",
+		"[main]\n# BEGIN lawbridge " + sid + "\nproxy=http://127.0.0.1:" + port + "\nproxy_username=lawbridge\nproxy_password=",
+		"proxy_auth_method=basic\n# END lawbridge " + sid + "\ngpgcheck=1\ninstallonly_limit=3\nbest=True\n",
+		"[internal]\n# BEGIN lawbridge " + sid + "\nproxy=\n# END lawbridge " + sid + "\nname=Internal",
+		"[external]\nname=External",
+		"[pinned]\nbaseurl=http://repo/x\nproxy=http://other:3128",
+		"[containers]\nhttp_proxy = false",
+		`env = ["HTTP_PROXY=http://lawbridge:`,
+		"etc_dnf_dnf.conf\netc_yum.repos.d_lab.repo",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("want %q in:\n%s", want, out)
+		}
+	}
+	for _, want := range []string{"WARN dnf dnf without sudo", "WARN podman podman without sudo"} {
+		if !strings.Contains(lg.text(), want) {
+			t.Errorf("no %q in the session log", want)
+		}
+	}
+	if r := s.Stop(); !r.OK() {
+		t.Fatalf("stop: %+v\n%s", r, lg.text())
+	}
+	l.waitClean(t, 30*time.Second)
+	if got := l.root(t, "od -c /etc/dnf/dnf.conf; cat /etc/yum.repos.d/lab.repo"); got != original {
+		t.Errorf("not the same bytes after the session:\n%s", lineDiff(original, got))
+	}
+	l.sameAs(t, before, "after the dnf and podman session")
+}
+
 func (l *labVM) testBadHandshakes(t *testing.T) {
 	good := []string{"v=1", "session=0123456789abcdef", "port=40000", "token=" + strings.Repeat("A", 32),
 		"ttl=600", "apply=shell", "restart_ok=0", "client=192.0.2.1"}
@@ -639,11 +722,11 @@ func (l *labVM) curl(t *testing.T, args string) string {
 // hashes, the session's runtime files and units, and the firewall rules.
 const labSnapshot = `
 for p in /etc/apt /etc/profile.d /etc/environment /etc/systemd/system /etc/sudoers /etc/sudoers.d \
-	/usr/local/sbin /var/lib/lawbridge /etc/containers /etc/dnf /etc/yum.conf /etc/docker; do
+	/usr/local/sbin /var/lib/lawbridge /etc/containers /etc/dnf /etc/yum.conf /etc/yum.repos.d /etc/docker; do
 	[ -e "$p" ] || continue
 	find "$p" -xdev -printf '%y %m %u:%g %p\n'
 	find "$p" -xdev -type f -exec sha256sum {} +
-done | sort
+done | grep -v ' /var/lib/lawbridge/backup/' | sort
 echo '--- session files'
 find /run/lawbridge -maxdepth 1 \( -name 'env.*' -o -name session -o -name 'handshake.*' \) 2>/dev/null | sort
 find /run/systemd/system /run/systemd/transient -name '*lawbridge*' 2>/dev/null | sort

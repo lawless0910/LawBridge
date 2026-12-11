@@ -427,7 +427,7 @@ Mỗi module có 4 hàm: `detect` (module có áp dụng được trên máy nà
 session|module|action|path|orig_mode|written_sha256|backup_path
 ```
 
-`action` nhận một trong: `create` (file mới do guard tạo), `block` (chèn block marker vào file có sẵn), `chmod`, `fw`, `svc-restart`.
+`action` nhận một trong: `create` (file mới do guard tạo), `block` (chèn block marker vào file có sẵn), `chmod`, `fw`, `svc-restart`, `mkdir` (thư mục do guard tạo, ví dụ `containers.conf.d`).
 
 **Ghi manifest trước khi thay đổi:** ghi dòng manifest và fsync xong rồi mới động vào hệ thống (write-ahead).
 
@@ -435,6 +435,7 @@ session|module|action|path|orig_mode|written_sha256|backup_path
 - `create`: chỉ xoá khi sha256 hiện tại bằng `written_sha256`. Khác nghĩa là ai đó đã sửa file → giữ nguyên và WARN.
 - `block`: xoá đúng đoạn nằm giữa marker của session. Không tìm thấy marker → WARN.
 - `chmod`: trả lại mode gốc.
+- `mkdir`: xoá thư mục nếu nó rỗng; còn file của người khác thì giữ nguyên.
 - `fw`: xoá table/chain.
 - `svc-restart`: `daemon-reload` rồi restart lại service.
 
