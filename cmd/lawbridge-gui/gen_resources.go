@@ -1,22 +1,32 @@
 //go:build ignore
 
-// gen_resources draws the LawBridge icon and writes the Windows resource
-// objects (icon + manifest) that the Go linker embeds into LawBridge.exe:
+// gen_resources draws the LawBridge icon and writes every file made from it.
+// Run it with:
 //
 //	go generate ./cmd/lawbridge-gui
 //
-// It also writes frontend/icon.png, used by the UI. The same geometry is
-// drawn as SVG in frontend/index.html; keep them in step.
+// It writes, relative to this directory (where go generate runs):
+//
+//   - rsrc_windows_<arch>.syso: icon + manifest, which the Go linker embeds
+//     into LawBridge.exe
+//   - frontend/icon.png: the icon used by the UI
+//   - ../../installer/LawBridge.ico and ../../installer/wizard/*.png: the
+//     installer's icon and wizard images
+//
+// The same geometry is drawn as SVG in frontend/index.html; keep them in
+// step.
 package main
 
 import (
 	"bytes"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
 	"log"
 	"math"
 	"os"
+	"path/filepath"
 
 	"github.com/lawless0910/LawBridge/internal/winres"
 )
@@ -76,18 +86,18 @@ func onArch(x, y float64) bool {
 	return g > 0 && math.Abs(f/g) <= archW/2
 }
 
-// sample returns the colour at a point, or alpha 0 outside the icon.
-func sample(x, y float64) color.NRGBA {
-	if !inRoundedSquare(x, y) {
-		return color.NRGBA{}
-	}
-	t := (y - inset) / (1 - 2*inset)
-	c := color.NRGBA{
+// gradient is the background colour at t: 0 at the top, 1 at the bottom.
+func gradient(t float64) color.NRGBA {
+	return color.NRGBA{
 		R: uint8(float64(bgTop.R) + t*(float64(bgBottom.R)-float64(bgTop.R))),
 		G: uint8(float64(bgTop.G) + t*(float64(bgBottom.G)-float64(bgTop.G))),
 		B: uint8(float64(bgTop.B) + t*(float64(bgBottom.B)-float64(bgTop.B))),
 		A: 0xff,
 	}
+}
+
+// arch paints the arch and its hangers over c.
+func arch(c color.NRGBA, x, y float64) color.NRGBA {
 	for _, hx := range hangersX {
 		if distSegment(x, y, hx, archY(hx), hx, deckY) <= hangerW/2 {
 			c = mix(c, teal, 0.85)
@@ -96,10 +106,74 @@ func sample(x, y float64) color.NRGBA {
 	if onArch(x, y) {
 		c = teal
 	}
+	return c
+}
+
+// iconSample returns the icon's colour at (x, y), or alpha 0 outside it.
+func iconSample(x, y float64) color.NRGBA {
+	if !inRoundedSquare(x, y) {
+		return color.NRGBA{}
+	}
+	c := arch(gradient((y-inset)/(1-2*inset)), x, y)
 	if distSegment(x, y, deckX0, deckY, deckX1, deckY) <= deckW/2 {
 		c = deck
 	}
 	return c
+}
+
+// The large wizard image: the bridge on the background gradient with a soft
+// glow behind it, standing on a faint horizon line and mirrored in the
+// water below. Lengths are in the icon's unit square unless noted.
+const (
+	wizardBridge = 0.90 // side of the unit square, in image widths
+	wizardDeckY  = 0.46 // deck height, in image heights
+	glowAlpha    = 0.12
+	glowRadius   = 0.60
+	reflectAlpha = 0.20 // just below the deck, fading to 0 at reflectDepth
+	reflectDepth = 0.28
+	horizonAlpha = 0.28
+	horizonW     = 0.012
+)
+
+func wizardSampler(w, h int) func(px, py float64) color.NRGBA {
+	s := wizardBridge * float64(w)
+	ox := (float64(w) - s) / 2
+	oy := wizardDeckY*float64(h) - deckY*s
+	return func(px, py float64) color.NRGBA {
+		c := gradient(math.Max(0, math.Min(1, py/float64(h))))
+		x, y := (px-ox)/s, (py-oy)/s
+		if g := 1 - math.Hypot(x-0.5, y-(deckY-archRY/2))/glowRadius; g > 0 {
+			c = mix(c, teal, glowAlpha*g*g)
+		}
+		if y <= deckY {
+			c = arch(c, x, y)
+		} else if d := y - deckY; d < reflectDepth {
+			c = mix(c, arch(c, x, deckY-d), reflectAlpha*(1-d/reflectDepth))
+		}
+		switch {
+		case distSegment(x, y, deckX0, deckY, deckX1, deckY) <= deckW/2:
+			c = deck
+		case math.Abs(y-deckY) <= horizonW/2:
+			c = mix(c, deck, horizonAlpha)
+		}
+		return c
+	}
+}
+
+// Wizard image sizes for each display scale (Inno Setup 6.6+, modern
+// wizard style). Setup picks the best match for the screen.
+var wizardScales = []struct {
+	percent     int
+	large       image.Point
+	smallSquare int
+}{
+	{100, image.Pt(202, 386), 58},
+	{125, image.Pt(269, 515), 77},
+	{150, image.Pt(336, 643), 97},
+	{175, image.Pt(403, 772), 116},
+	{200, image.Pt(430, 824), 124},
+	{225, image.Pt(498, 953), 143},
+	{250, image.Pt(534, 1022), 159},
 }
 
 func mix(a, b color.NRGBA, t float64) color.NRGBA {
@@ -107,18 +181,17 @@ func mix(a, b color.NRGBA, t float64) color.NRGBA {
 	return color.NRGBA{l(a.R, b.R), l(a.G, b.G), l(a.B, b.B), 0xff}
 }
 
-// render draws the icon at size px with supersampled anti-aliasing.
-func render(size int) *image.NRGBA {
-	img := image.NewNRGBA(image.Rect(0, 0, size, size))
+// render draws a w x h image with supersampled anti-aliasing; f gets pixel
+// coordinates.
+func render(w, h int, f func(px, py float64) color.NRGBA) *image.NRGBA {
+	img := image.NewNRGBA(image.Rect(0, 0, w, h))
 	n := float64(supersamp * supersamp)
-	for py := 0; py < size; py++ {
-		for px := 0; px < size; px++ {
+	for py := 0; py < h; py++ {
+		for px := 0; px < w; px++ {
 			var r, g, b, a float64
 			for sy := 0; sy < supersamp; sy++ {
 				for sx := 0; sx < supersamp; sx++ {
-					x := (float64(px) + (float64(sx)+0.5)/supersamp) / float64(size)
-					y := (float64(py) + (float64(sy)+0.5)/supersamp) / float64(size)
-					c := sample(x, y)
+					c := f(float64(px)+(float64(sx)+0.5)/supersamp, float64(py)+(float64(sy)+0.5)/supersamp)
 					ca := float64(c.A) / 255
 					r += float64(c.R) * ca
 					g += float64(c.G) * ca
@@ -136,6 +209,12 @@ func render(size int) *image.NRGBA {
 		}
 	}
 	return img
+}
+
+func renderIcon(size int) *image.NRGBA {
+	return render(size, size, func(px, py float64) color.NRGBA {
+		return iconSample(px/float64(size), py/float64(size))
+	})
 }
 
 const manifest = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -168,10 +247,27 @@ const manifest = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 </assembly>
 `
 
+func writeFile(name string, data []byte) {
+	if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
+		log.Fatal(err)
+	}
+	if err := os.WriteFile(name, data, 0o644); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func writePNG(name string, img image.Image) {
+	var b bytes.Buffer
+	if err := png.Encode(&b, img); err != nil {
+		log.Fatal(err)
+	}
+	writeFile(name, b.Bytes())
+}
+
 func main() {
 	var icons []image.Image
 	for _, s := range []int{16, 20, 24, 32, 40, 48, 64, 256} {
-		icons = append(icons, render(s))
+		icons = append(icons, renderIcon(s))
 	}
 	res := winres.Resources{IconGroupID: 3, Icons: icons, Manifest: []byte(manifest)}
 	for name, m := range map[string]winres.Machine{
@@ -182,15 +278,18 @@ func main() {
 		if err != nil {
 			log.Fatal(err)
 		}
-		if err := os.WriteFile(name, obj, 0o644); err != nil {
-			log.Fatal(err)
-		}
+		writeFile(name, obj)
 	}
-	var b bytes.Buffer
-	if err := png.Encode(&b, render(128)); err != nil {
+	writePNG("frontend/icon.png", renderIcon(128))
+
+	ico, err := winres.ICO(icons)
+	if err != nil {
 		log.Fatal(err)
 	}
-	if err := os.WriteFile("frontend/icon.png", b.Bytes(), 0o644); err != nil {
-		log.Fatal(err)
+	writeFile("../../installer/LawBridge.ico", ico)
+	for _, sc := range wizardScales {
+		large := render(sc.large.X, sc.large.Y, wizardSampler(sc.large.X, sc.large.Y))
+		writePNG(fmt.Sprintf("../../installer/wizard/large-%d.png", sc.percent), large)
+		writePNG(fmt.Sprintf("../../installer/wizard/small-%d.png", sc.percent), renderIcon(sc.smallSquare))
 	}
 }
