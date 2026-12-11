@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
-	"strings"
 
 	"github.com/lawless0910/LawBridge/internal/audit"
 	"github.com/lawless0910/LawBridge/internal/buildinfo"
@@ -67,17 +66,8 @@ func (a *App) loadConfig() (*config.Config, error) {
 	return config.Load(a.paths.Config)
 }
 
-// clientVersion builds the SSH identification string. RFC 4253 forbids
-// spaces and '-' in the software version.
-func clientVersion(v string) string {
-	v = strings.Map(func(r rune) rune {
-		if r <= ' ' || r > '~' || r == '-' {
-			return '_'
-		}
-		return r
-	}, v)
-	return "SSH-2.0-LawBridge_" + v
-}
+// clientVersion builds the SSH identification string.
+func clientVersion(v string) string { return buildinfo.SSHVersion(v) }
 
 func (a *App) beforeClose(ctx context.Context) (prevent bool) {
 	n := a.mgr.Active()

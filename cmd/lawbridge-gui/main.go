@@ -18,7 +18,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/lawless0910/LawBridge/internal/config"
+	"github.com/lawless0910/LawBridge/internal/appdir"
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
@@ -28,37 +28,10 @@ import (
 //go:embed all:frontend
 var assets embed.FS
 
-// appPaths are where the app keeps its files.
-type appPaths struct {
-	Dir            string // %AppData%\lawbridge (or ~/.config/lawbridge)
-	Sessions       string
-	KnownHosts     string // LawBridge's own known_hosts (written)
-	UserKnownHosts string // ~/.ssh/known_hosts (read only)
-	KeyDir         string // ~/.ssh
-	Config         string // config.yaml: allowlist profiles, session TTL and idle
-	Audit          string // audit.jsonl: every internet session and proxy request
-}
+// appPaths are where the app keeps its files, shared with the CLI.
+type appPaths = appdir.Paths
 
-func defaultPaths() (appPaths, error) {
-	cfg, err := os.UserConfigDir()
-	if err != nil {
-		return appPaths{}, err
-	}
-	home, err := os.UserHomeDir()
-	if err != nil {
-		return appPaths{}, err
-	}
-	dir := filepath.Join(cfg, "lawbridge")
-	return appPaths{
-		Dir:            dir,
-		Sessions:       filepath.Join(dir, "sessions.json"),
-		KnownHosts:     filepath.Join(dir, "known_hosts"),
-		UserKnownHosts: filepath.Join(home, ".ssh", "known_hosts"),
-		KeyDir:         filepath.Join(home, ".ssh"),
-		Config:         filepath.Join(dir, config.FileName),
-		Audit:          filepath.Join(dir, "audit.jsonl"),
-	}, nil
-}
+func defaultPaths() (appPaths, error) { return appdir.Default() }
 
 func main() {
 	holdAppMutex()
