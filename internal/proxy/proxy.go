@@ -74,6 +74,9 @@ type Config struct {
 	// OnAuthAbuse is called once, in its own goroutine, after MaxAuthFailures
 	// consecutive failed authentications. The session should end.
 	OnAuthAbuse func()
+	// RateLimit caps the bytes per second that all of the session's
+	// connections move together, both ways (spec 7.4); 0 = no limit.
+	RateLimit float64
 }
 
 // Server is the proxy engine for one session.
@@ -81,6 +84,7 @@ type Server struct {
 	cfg   Config
 	token []byte
 	sem   chan struct{}
+	limit *limiter // nil: no limit
 
 	authFails    atomic.Int32
 	abuseOnce    sync.Once
@@ -129,6 +133,9 @@ func New(cfg Config) (*Server, error) {
 		token: []byte(cfg.Token),
 		sem:   make(chan struct{}, cfg.MaxConns),
 		conns: make(map[net.Conn]struct{}),
+	}
+	if cfg.RateLimit > 0 {
+		s.limit = newLimiter(cfg.RateLimit)
 	}
 	s.touch()
 	return s, nil
@@ -376,7 +383,7 @@ func (s *Server) handleConnect(c *idleConn, br *bufio.Reader, req *http.Request,
 		s.refuse(c, ev, start, err)
 		return
 	}
-	up := &idleConn{Conn: rawUp, onActivity: s.touch}
+	up := &idleConn{Conn: rawUp, onActivity: s.touch, limit: s.limit}
 	up.setTimeout(s.cfg.IdleTimeout)
 	defer up.Close()
 	ev.ResolvedIP = ip.String()
@@ -434,7 +441,7 @@ func (s *Server) handleHTTP(c *idleConn, req *http.Request, ev audit.Event, star
 		s.refuse(c, ev, start, err)
 		return
 	}
-	up := &idleConn{Conn: rawUp, onActivity: s.touch}
+	up := &idleConn{Conn: rawUp, onActivity: s.touch, limit: s.limit}
 	up.setTimeout(s.cfg.IdleTimeout)
 	defer up.Close()
 	ev.ResolvedIP = ip.String()
@@ -523,6 +530,7 @@ type idleConn struct {
 	net.Conn
 	timeout    atomic.Int64 // nanoseconds; 0 = no refresh
 	onActivity func()
+	limit      *limiter // upstream connections: the session's bandwidth
 }
 
 func (c *idleConn) setTimeout(d time.Duration) { c.timeout.Store(int64(d)) }
@@ -536,6 +544,7 @@ func (c *idleConn) refresh() {
 func (c *idleConn) Read(b []byte) (int, error) {
 	c.refresh()
 	n, err := c.Conn.Read(b)
+	c.limit.take(n)
 	if n > 0 && c.onActivity != nil {
 		c.onActivity()
 	}
@@ -543,6 +552,7 @@ func (c *idleConn) Read(b []byte) (int, error) {
 }
 
 func (c *idleConn) Write(b []byte) (int, error) {
+	c.limit.take(len(b))
 	c.refresh()
 	n, err := c.Conn.Write(b)
 	if n > 0 && c.onActivity != nil {

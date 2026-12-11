@@ -224,12 +224,13 @@ func (t *tab) startInternet(ctx context.Context, client *sshx.Client, gen int) (
 	t.mu.Unlock()
 
 	o := uplink.Options{
-		Host:   t.target.Host,
-		Policy: pol,
-		TTL:    time.Duration(cfg.Defaults.TTL),
-		Idle:   time.Duration(cfg.Defaults.Idle),
-		Apply:  distro.Modules(),
-		Audit:  uo.Audit,
+		Host:      t.target.Host,
+		Policy:    pol,
+		TTL:       time.Duration(cfg.Defaults.TTL),
+		Idle:      time.Duration(cfg.Defaults.Idle),
+		Apply:     distro.Modules(),
+		RateLimit: cfg.RateLimit(),
+		Audit:     uo.Audit,
 		OnMessage: func(msg uplink.Message) {
 			if msg.Kind == "WARN" {
 				t.print(gen, "\r\n"+yellow("[lawbridge] "+msg.Module+": "+msg.Text))

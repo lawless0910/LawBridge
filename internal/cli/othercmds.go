@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -243,6 +244,10 @@ func cmdProfiles(e *Env, args []string) int {
 	if len(cfg.AllowCIDRs) > 0 {
 		fmt.Fprintf(w, "Allowed addresses (allow_cidrs): %s\n", strings.Join(cfg.AllowCIDRs, ", "))
 	}
-	fmt.Fprintf(w, "Session defaults: ttl %v, idle %v.\n", time.Duration(cfg.Defaults.TTL), time.Duration(cfg.Defaults.Idle))
+	limit := "none"
+	if cfg.Defaults.RateLimitMbps > 0 {
+		limit = strconv.FormatFloat(cfg.Defaults.RateLimitMbps, 'f', -1, 64) + " Mbps"
+	}
+	fmt.Fprintf(w, "Session defaults: ttl %v, idle %v, rate limit %s.\n", time.Duration(cfg.Defaults.TTL), time.Duration(cfg.Defaults.Idle), limit)
 	return ExitOK
 }

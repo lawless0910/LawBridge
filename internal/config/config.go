@@ -65,6 +65,9 @@ type Defaults struct {
 	// SecretFileMode is how the guard protects files holding the token.
 	// Only "0600" is supported for now.
 	SecretFileMode string `yaml:"secret_file_mode"`
+	// RateLimitMbps caps the bandwidth of a session, both ways together,
+	// in megabits per second; 0 = no limit (spec 7.4).
+	RateLimitMbps float64 `yaml:"rate_limit_mbps,omitempty"`
 }
 
 // Host holds settings for one server, keyed by its host name or address.
@@ -148,6 +151,9 @@ func (c *Config) merge(f *Config, raw []byte) {
 	if has("secret_file_mode") {
 		c.Defaults.SecretFileMode = f.Defaults.SecretFileMode
 	}
+	if has("rate_limit_mbps") {
+		c.Defaults.RateLimitMbps = f.Defaults.RateLimitMbps
+	}
 	for name, p := range f.Profiles {
 		c.Profiles[name] = p
 	}
@@ -167,6 +173,9 @@ func (c *Config) Validate() error {
 	}
 	if c.Defaults.Idle < 0 {
 		return errors.New("defaults.idle must not be negative")
+	}
+	if c.Defaults.RateLimitMbps < 0 {
+		return errors.New("defaults.rate_limit_mbps must not be negative")
 	}
 	if c.Defaults.SecretFileMode != "0600" {
 		return fmt.Errorf("defaults.secret_file_mode %q is not supported; use \"0600\"", c.Defaults.SecretFileMode)
@@ -310,3 +319,6 @@ func WriteDefault(path string) error {
 	}
 	return f.Close()
 }
+
+// RateLimit is the session bandwidth cap in bytes per second (0: none).
+func (c *Config) RateLimit() float64 { return c.Defaults.RateLimitMbps * 1e6 / 8 }

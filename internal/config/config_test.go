@@ -91,6 +91,7 @@ func TestBadFiles(t *testing.T) {
 		"secret mode 0644":   "defaults:\n  secret_file_mode: \"0644\"\n",
 		"not yaml":           "defaults: [\n",
 		"profiles not a map": "profiles: [a, b]\n",
+		"negative rate limit": "defaults:\n  rate_limit_mbps: -1\n",
 	} {
 		if _, err := Load(write(t, text)); err == nil {
 			t.Errorf("%s: loaded without error", name)
@@ -186,5 +187,18 @@ func TestWriteDefault(t *testing.T) {
 	}
 	if err := WriteDefault(p); err == nil {
 		t.Error("WriteDefault overwrote an existing file")
+	}
+}
+
+func TestRateLimit(t *testing.T) {
+	c, err := Load(write(t, "defaults:\n  rate_limit_mbps: 8\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := c.RateLimit(); got != 1e6 {
+		t.Errorf("8 Mbps = %v bytes/s, want 1e6", got)
+	}
+	if Default().RateLimit() != 0 {
+		t.Error("the default has a rate limit")
 	}
 }

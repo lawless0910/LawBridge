@@ -254,7 +254,7 @@ func TestProfiles(t *testing.T) {
 	if code != ExitOK {
 		t.Fatalf("exit %d", code)
 	}
-	for _, want := range []string{"base", "(default)", "ubuntu       ports 80,443  archive.ubuntu.com, *.archive.ubuntu.com", "ttl 8h0m0s, idle 30m0s"} {
+	for _, want := range []string{"base", "(default)", "ubuntu       ports 80,443  archive.ubuntu.com, *.archive.ubuntu.com", "ttl 8h0m0s, idle 30m0s, rate limit none"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("output lacks %q:\n%s", want, out)
 		}

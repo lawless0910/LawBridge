@@ -206,6 +206,7 @@ func (e *Env) startSession(ctx context.Context, c *sshx.Client, t sshx.Target, a
 		Idle:      time.Duration(cfg.Defaults.Idle),
 		Apply:     apply,
 		RestartOK: f.restartOK,
+		RateLimit: cfg.RateLimit(),
 		Audit:     sink,
 		OnMessage: func(m uplink.Message) {
 			switch {

@@ -67,7 +67,10 @@ type Options struct {
 	Apply        []string
 	RestartOK    bool
 	NoProxyExtra []string
-	Audit        audit.Sink
+	// RateLimit caps the session's bandwidth in bytes per second, both
+	// ways together; 0 = no limit.
+	RateLimit float64
+	Audit     audit.Sink
 	// OnMessage receives the guard's INFO and WARN lines. It must not block.
 	OnMessage func(Message)
 
@@ -251,6 +254,7 @@ func Start(ctx context.Context, c Conn, o Options) (*Session, error) {
 		Dial:        o.Dial,
 		Audit:       sink,
 		OnAuthAbuse: func() { s.requestStop("auth_abuse") },
+		RateLimit:   o.RateLimit,
 	})
 	if err != nil {
 		return nil, err
