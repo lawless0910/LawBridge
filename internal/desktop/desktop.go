@@ -1,0 +1,544 @@
+// Package desktop is the UI-independent core of the LawBridge desktop app:
+// terminal tabs backed by SSH shells, prompts routed to the UI, and output
+// flow control. The Wails layer only adapts it to the webview.
+//
+// Data flow for one tab:
+//
+//	UI keystrokes --Write--> shell stdin
+//	shell stdout --EventTermData (base64)--> UI, which calls Ack(n) once it
+//	has rendered n bytes; reading pauses while too much is unacknowledged.
+package desktop
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/lawless0910/LawBridge/internal/sshx"
+	"github.com/lawless0910/LawBridge/internal/store"
+	"golang.org/x/crypto/ssh"
+)
+
+// Event names sent to the UI.
+const (
+	EventTabState   = "tab:state"   // TabState
+	EventTermData   = "term:data"   // tab ID, base64 bytes
+	EventPrompt     = "prompt"      // PromptRequest
+	EventPromptDone = "prompt:done" // prompt ID: close it, it is no longer wanted
+)
+
+// Tab states.
+const (
+	StateConnecting = "connecting"
+	StateConnected  = "connected"
+	StateClosed     = "closed"
+	StateFailed     = "failed"
+)
+
+// TermType is the TERM value requested for every shell; the UI is xterm.js.
+const TermType = "xterm-256color"
+
+// Default flow control: pause reading a shell when the UI has this much
+// output it has not acknowledged, for at most FlowWait at a time.
+const (
+	DefaultFlowLimit = 1 << 20
+	DefaultFlowWait  = 3 * time.Second
+)
+
+// Emitter delivers events to the UI. Emit must not block for long.
+type Emitter interface {
+	Emit(name string, args ...any)
+}
+
+// Options configures a Manager.
+type Options struct {
+	Emitter       Emitter
+	Store         *store.Store
+	HostKeys      *sshx.HostKeys
+	KeyDir        string // default identities (~/.ssh); "" disables
+	UseAgent      bool
+	ClientVersion string
+
+	FlowLimit int
+	FlowWait  time.Duration
+	// DialConfig, if set, adjusts each connection's config (tests).
+	DialConfig func(*sshx.Config)
+}
+
+// Manager owns all terminal tabs.
+type Manager struct {
+	opts    Options
+	prompts *prompts
+
+	mu   sync.Mutex
+	tabs map[string]*tab
+}
+
+// NewManager returns a Manager.
+func NewManager(o Options) *Manager {
+	if o.FlowLimit <= 0 {
+		o.FlowLimit = DefaultFlowLimit
+	}
+	if o.FlowWait <= 0 {
+		o.FlowWait = DefaultFlowWait
+	}
+	return &Manager{
+		opts:    o,
+		prompts: &prompts{emit: o.Emitter.Emit, pending: map[string]*pending{}},
+		tabs:    map[string]*tab{},
+	}
+}
+
+// ConnectRequest opens a tab: either a saved session or a quick target.
+type ConnectRequest struct {
+	SessionID string `json:"session_id,omitempty"`
+	Target    string `json:"target,omitempty"` // user@host[:port]
+	KeyPath   string `json:"key_path,omitempty"`
+	Cols      int    `json:"cols"`
+	Rows      int    `json:"rows"`
+}
+
+// TabState is what the UI shows for a tab.
+type TabState struct {
+	ID            string `json:"id"`
+	Title         string `json:"title"`
+	Target        string `json:"target"`
+	SessionID     string `json:"session_id,omitempty"`
+	State         string `json:"state"`
+	Message       string `json:"message,omitempty"`
+	HostKey       string `json:"host_key,omitempty"`
+	ServerVersion string `json:"server_version,omitempty"`
+	ConnectedAt   int64  `json:"connected_at,omitempty"` // unix ms
+}
+
+type tab struct {
+	m       *Manager
+	id      string
+	title   string
+	target  sshx.Target
+	keyPath string
+	session string
+
+	mu     sync.Mutex
+	state  TabState
+	cols   int
+	rows   int
+	gen    int                // connection attempt counter
+	cancel context.CancelFunc // cancels the current attempt
+	client *sshx.Client
+	shell  *sshx.Shell
+	closed bool
+
+	flow flow
+}
+
+// Connect creates a tab and starts connecting it in the background.
+func (m *Manager) Connect(req ConnectRequest) (TabState, error) {
+	t := &tab{m: m, id: newID(), cols: 80, rows: 24}
+	if req.SessionID != "" {
+		if m.opts.Store == nil {
+			return TabState{}, errors.New("không có kho phiên đã lưu")
+		}
+		s, err := m.opts.Store.Get(req.SessionID)
+		if err != nil {
+			return TabState{}, fmt.Errorf("không tìm thấy phiên đã lưu: %w", err)
+		}
+		t.target, t.keyPath, t.title, t.session = s.Target(), s.KeyPath, s.Name, s.ID
+	} else {
+		target, err := sshx.ParseTarget(req.Target)
+		if err != nil {
+			return TabState{}, fmt.Errorf("địa chỉ không hợp lệ: %v", err)
+		}
+		if target.User == "" {
+			return TabState{}, errors.New("hãy nhập cả user, ví dụ root@10.0.0.5")
+		}
+		t.target, t.keyPath, t.title = target, strings.TrimSpace(req.KeyPath), target.String()
+	}
+	if err := t.target.Validate(); err != nil {
+		return TabState{}, fmt.Errorf("địa chỉ không hợp lệ: %v", err)
+	}
+	t.state = TabState{ID: t.id, Title: t.title, Target: t.target.String(), SessionID: t.session, State: StateClosed}
+	m.mu.Lock()
+	m.tabs[t.id] = t
+	m.mu.Unlock()
+	t.start(req.Cols, req.Rows)
+	return t.snapshot(), nil
+}
+
+func (m *Manager) get(id string) (*tab, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	t := m.tabs[id]
+	if t == nil {
+		return nil, fmt.Errorf("tab %q không tồn tại", id)
+	}
+	return t, nil
+}
+
+// Reconnect restarts a closed or failed tab.
+func (m *Manager) Reconnect(id string, cols, rows int) error {
+	t, err := m.get(id)
+	if err != nil {
+		return err
+	}
+	t.start(cols, rows)
+	return nil
+}
+
+// Write sends keystrokes to a tab's shell. Enter on a closed tab reconnects.
+func (m *Manager) Write(id, data string) error {
+	t, err := m.get(id)
+	if err != nil {
+		return err
+	}
+	t.mu.Lock()
+	sh, st := t.shell, t.state.State
+	t.mu.Unlock()
+	if sh == nil {
+		if (st == StateClosed || st == StateFailed) && strings.ContainsAny(data, "\r\n") {
+			t.start(0, 0)
+		}
+		return nil
+	}
+	if _, err := io.WriteString(sh.Stdin, data); err != nil {
+		return nil // the shell is going away; the tab state will say so
+	}
+	return nil
+}
+
+// Resize records the terminal size and forwards it to the shell.
+func (m *Manager) Resize(id string, cols, rows int) error {
+	if cols < 1 || rows < 1 || cols > 1000 || rows > 1000 {
+		return fmt.Errorf("kích thước terminal không hợp lệ: %dx%d", cols, rows)
+	}
+	t, err := m.get(id)
+	if err != nil {
+		return err
+	}
+	t.mu.Lock()
+	t.cols, t.rows = cols, rows
+	sh := t.shell
+	t.mu.Unlock()
+	if sh != nil {
+		_ = sh.Resize(cols, rows)
+	}
+	return nil
+}
+
+// Ack tells the manager the UI has rendered n bytes of a tab's output.
+func (m *Manager) Ack(id string, n int) {
+	if t, err := m.get(id); err == nil && n > 0 {
+		t.flow.ack(n)
+	}
+}
+
+// Close ends a tab: aborts connecting, closes the shell and connection, and
+// withdraws its pending prompts.
+func (m *Manager) Close(id string) error {
+	m.mu.Lock()
+	t := m.tabs[id]
+	delete(m.tabs, id)
+	m.mu.Unlock()
+	if t == nil {
+		return nil
+	}
+	t.mu.Lock()
+	t.closed = true
+	cancel, sh, c := t.cancel, t.shell, t.client
+	t.shell, t.client = nil, nil
+	t.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	if sh != nil {
+		sh.Close()
+	}
+	if c != nil {
+		c.Close()
+	}
+	t.flow.reset()
+	m.prompts.cancelTab(id)
+	return nil
+}
+
+// CloseAll closes every tab.
+func (m *Manager) CloseAll() {
+	m.mu.Lock()
+	ids := make([]string, 0, len(m.tabs))
+	for id := range m.tabs {
+		ids = append(ids, id)
+	}
+	m.mu.Unlock()
+	for _, id := range ids {
+		m.Close(id)
+	}
+}
+
+// Active counts tabs that are connecting or connected.
+func (m *Manager) Active() int {
+	m.mu.Lock()
+	tabs := make([]*tab, 0, len(m.tabs))
+	for _, t := range m.tabs {
+		tabs = append(tabs, t)
+	}
+	m.mu.Unlock()
+	n := 0
+	for _, t := range tabs {
+		if s := t.snapshot().State; s == StateConnecting || s == StateConnected {
+			n++
+		}
+	}
+	return n
+}
+
+// AnswerPrompt delivers the person's answer to a prompt.
+func (m *Manager) AnswerPrompt(id string, ok bool, values []string) error {
+	return m.prompts.answer(id, ok, values)
+}
+
+func (t *tab) snapshot() TabState {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.state
+}
+
+// start begins a connection attempt unless one is already running.
+func (t *tab) start(cols, rows int) {
+	t.mu.Lock()
+	if t.closed || t.state.State == StateConnecting || t.state.State == StateConnected {
+		t.mu.Unlock()
+		return
+	}
+	if cols > 0 && rows > 0 {
+		t.cols, t.rows = cols, rows
+	}
+	t.gen++
+	gen := t.gen
+	ctx, cancel := context.WithCancel(context.Background())
+	t.cancel = cancel
+	t.state.State = StateConnecting // claim the tab before the goroutine runs
+	t.state.Message = ""
+	t.mu.Unlock()
+	t.flow.reset()
+	go t.run(ctx, cancel, gen)
+}
+
+// current reports whether gen is still the live attempt of an open tab.
+func (t *tab) current(gen int) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return !t.closed && t.gen == gen
+}
+
+func (t *tab) run(ctx context.Context, cancel context.CancelFunc, gen int) {
+	defer cancel()
+	t.setState(gen, func(s *TabState) {
+		s.State, s.Message, s.HostKey, s.ServerVersion, s.ConnectedAt = StateConnecting, "", "", "", 0
+	})
+	t.print(gen, dim(fmt.Sprintf("Đang kết nối tới %s …", t.target))+"\r\n")
+
+	cfg := sshx.Config{
+		Target:   t.target,
+		HostKeys: t.m.opts.HostKeys,
+		Prompter: &tabPrompter{p: t.m.prompts, tabID: t.id},
+		Auth: sshx.AuthOptions{
+			DefaultKeyDir: t.m.opts.KeyDir,
+			UseAgent:      t.m.opts.UseAgent,
+			AllowPassword: true,
+		},
+		ClientVersion: t.m.opts.ClientVersion,
+	}
+	if t.keyPath != "" {
+		cfg.Auth.KeyFiles = []string{t.keyPath}
+	}
+	if t.m.opts.DialConfig != nil {
+		t.m.opts.DialConfig(&cfg)
+	}
+
+	client, err := sshx.Dial(ctx, cfg)
+	if err != nil {
+		t.fail(gen, err)
+		return
+	}
+	t.mu.Lock()
+	cols, rows := t.cols, t.rows
+	t.mu.Unlock()
+	sh, err := client.OpenShell(TermType, cols, rows)
+	if err != nil {
+		client.Close()
+		t.fail(gen, err)
+		return
+	}
+	if !t.attach(gen, client, sh) {
+		sh.Close()
+		client.Close()
+		return
+	}
+	hostKey := ""
+	if client.HostKey != nil {
+		hostKey = client.HostKey.Type() + " " + ssh.FingerprintSHA256(client.HostKey)
+	}
+	t.setState(gen, func(s *TabState) {
+		s.State, s.Message = StateConnected, ""
+		s.HostKey, s.ServerVersion = hostKey, string(client.ServerVersion())
+		s.ConnectedAt = time.Now().UnixMilli()
+	})
+
+	var wg sync.WaitGroup
+	wg.Go(func() { t.pump(gen, sh.Stdout) })
+	wg.Go(func() { t.pump(gen, sh.Stderr) })
+	wg.Wait()
+	werr := sh.Wait()
+	client.Close()
+	t.detach(gen)
+
+	msg := exitMessage(werr)
+	t.print(gen, "\r\n"+dim("["+msg+" — nhấn Enter để kết nối lại]")+"\r\n")
+	t.setState(gen, func(s *TabState) { s.State, s.Message = StateClosed, msg })
+}
+
+func (t *tab) attach(gen int, c *sshx.Client, sh *sshx.Shell) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.closed || t.gen != gen {
+		return false
+	}
+	t.client, t.shell = c, sh
+	return true
+}
+
+func (t *tab) detach(gen int) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.gen == gen {
+		t.client, t.shell = nil, nil
+	}
+}
+
+func (t *tab) fail(gen int, err error) {
+	msg := describeError(err, t.target)
+	t.print(gen, red(strings.ReplaceAll(msg, "\n", "\r\n"))+"\r\n"+dim("[Nhấn Enter để thử lại]")+"\r\n")
+	first, _, _ := strings.Cut(msg, "\n")
+	t.setState(gen, func(s *TabState) { s.State, s.Message = StateFailed, first })
+}
+
+func (t *tab) setState(gen int, f func(*TabState)) {
+	t.mu.Lock()
+	if t.closed || t.gen != gen {
+		t.mu.Unlock()
+		return
+	}
+	f(&t.state)
+	s := t.state
+	t.mu.Unlock()
+	t.m.opts.Emitter.Emit(EventTabState, s)
+}
+
+func (t *tab) pump(gen int, r io.Reader) {
+	buf := make([]byte, 32<<10)
+	for {
+		n, err := r.Read(buf)
+		if n > 0 {
+			t.emitData(gen, buf[:n])
+		}
+		if err != nil {
+			return
+		}
+	}
+}
+
+func (t *tab) print(gen int, s string) { t.emitData(gen, []byte(s)) }
+
+func (t *tab) emitData(gen int, b []byte) {
+	t.flow.wait(t.m.opts.FlowLimit, t.m.opts.FlowWait)
+	if !t.current(gen) {
+		return
+	}
+	t.flow.add(len(b))
+	t.m.opts.Emitter.Emit(EventTermData, t.id, base64.StdEncoding.EncodeToString(b))
+}
+
+// flow tracks output the UI has not acknowledged yet.
+type flow struct {
+	mu      sync.Mutex
+	unacked int
+	wake    chan struct{} // closed (and replaced) on every ack or reset
+}
+
+func (f *flow) signal() {
+	if f.wake != nil {
+		close(f.wake)
+	}
+	f.wake = make(chan struct{})
+}
+
+func (f *flow) add(n int) {
+	f.mu.Lock()
+	f.unacked += n
+	f.mu.Unlock()
+}
+
+func (f *flow) ack(n int) {
+	f.mu.Lock()
+	f.unacked = max(0, f.unacked-n)
+	f.signal()
+	f.mu.Unlock()
+}
+
+func (f *flow) reset() {
+	f.mu.Lock()
+	f.unacked = 0
+	f.signal()
+	f.mu.Unlock()
+}
+
+func (f *flow) pending() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.unacked
+}
+
+// wait blocks while more than limit bytes are unacknowledged, up to max.
+// The bound keeps a UI that stopped acking from freezing the shell forever.
+func (f *flow) wait(limit int, max time.Duration) {
+	deadline := time.Now().Add(max)
+	for {
+		f.mu.Lock()
+		if f.unacked <= limit {
+			f.mu.Unlock()
+			return
+		}
+		if f.wake == nil {
+			f.wake = make(chan struct{})
+		}
+		ch := f.wake
+		f.mu.Unlock()
+		left := time.Until(deadline)
+		if left <= 0 {
+			return
+		}
+		timer := time.NewTimer(left)
+		select {
+		case <-ch:
+			timer.Stop()
+		case <-timer.C:
+			return
+		}
+	}
+}
+
+func newID() string {
+	b := make([]byte, 8)
+	rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+func dim(s string) string { return "\x1b[38;5;245m" + s + "\x1b[0m" }
+func red(s string) string { return "\x1b[38;5;203m" + s + "\x1b[0m" }
