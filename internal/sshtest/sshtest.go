@@ -44,6 +44,9 @@ type Options struct {
 	// RefuseForward, if set, refuses remote forwards on the ports it
 	// returns true for.
 	RefuseForward func(port int) bool
+	// DirectTCPIP lets clients open "direct-tcpip" channels (what a
+	// ProxyJump uses): the server dials the requested address.
+	DirectTCPIP bool
 }
 
 // Exec is one "exec" request.
@@ -251,6 +254,10 @@ func (s *Server) serveConn(nc net.Conn) {
 	}()
 	var wg sync.WaitGroup
 	for nch := range chans {
+		if nch.ChannelType() == "direct-tcpip" && s.opts.DirectTCPIP {
+			wg.Go(func() { s.directTCPIP(nch) })
+			continue
+		}
 		if nch.ChannelType() != "session" {
 			s.record("reject channel " + nch.ChannelType())
 			nch.Reject(ssh.UnknownChannelType, "only session channels")
@@ -263,6 +270,41 @@ func (s *Server) serveConn(nc net.Conn) {
 		wg.Go(func() { s.session(ch, creqs, nc) })
 	}
 	wg.Wait()
+}
+
+// directTCPIP connects a "direct-tcpip" channel to the address it names.
+func (s *Server) directTCPIP(nch ssh.NewChannel) {
+	var p struct {
+		Host       string
+		Port       uint32
+		OriginHost string
+		OriginPort uint32
+	}
+	if err := ssh.Unmarshal(nch.ExtraData(), &p); err != nil {
+		nch.Reject(ssh.ConnectionFailed, "bad payload")
+		return
+	}
+	addr := net.JoinHostPort(p.Host, strconv.Itoa(int(p.Port)))
+	c, err := net.DialTimeout("tcp", addr, 5*time.Second)
+	if err != nil {
+		s.record("direct-tcpip failed " + addr)
+		nch.Reject(ssh.ConnectionFailed, err.Error())
+		return
+	}
+	ch, reqs, err := nch.Accept()
+	if err != nil {
+		c.Close()
+		return
+	}
+	s.record("direct-tcpip " + addr)
+	go ssh.DiscardRequests(reqs)
+	go func() {
+		io.Copy(ch, c)
+		ch.CloseWrite()
+	}()
+	io.Copy(c, ch)
+	c.Close()
+	ch.Close()
 }
 
 // forwards are one connection's remote-forward listeners.
@@ -370,8 +412,10 @@ func (s *Server) session(ch ssh.Channel, reqs <-chan *ssh.Request, nc net.Conn) 
 	size := &ptySize{cols: 80, rows: 24}
 	started := make(chan struct{})
 	var startOnce sync.Once
+	reqsDone := make(chan struct{})
 	var execCmd string // written before started is closed
 	go func() {
+		defer close(reqsDone)
 		for req := range reqs {
 			ok := true
 			switch req.Type {
@@ -431,6 +475,12 @@ func (s *Server) session(ch ssh.Channel, reqs <-chan *ssh.Request, nc net.Conn) 
 	}()
 	select {
 	case <-started:
+	case <-reqsDone: // the client closed the channel; did it start anything first?
+		select {
+		case <-started:
+		default:
+			return
+		}
 	case <-time.After(10 * time.Second):
 		return
 	}

@@ -34,8 +34,14 @@ type Config struct {
 	KeepAliveMax   int
 	ClientVersion  string // e.g. "SSH-2.0-LawBridge_0.1"
 
-	// DialContext opens the TCP connection (tests, and later ProxyJump).
+	// DialContext opens the TCP connection (tests).
 	DialContext func(ctx context.Context, network, addr string) (net.Conn, error)
+
+	// Jump is the host to connect through (ProxyJump, spec 7.3): the
+	// connection to Target is a channel of the connection to Jump, whose
+	// own Jump makes a chain. Every host's key is checked the same way.
+	// Jump and DialContext are exclusive.
+	Jump *Config
 }
 
 // Client is an authenticated SSH connection with keepalive running.
@@ -44,6 +50,7 @@ type Client struct {
 	Target  Target
 	HostKey ssh.PublicKey
 
+	jump      *Client // closed with this one
 	done      chan struct{}
 	closeOnce sync.Once
 }
@@ -74,6 +81,24 @@ func Dial(ctx context.Context, cfg Config) (*Client, error) {
 	if cfg.KeepAliveMax <= 0 {
 		cfg.KeepAliveMax = DefaultKeepAliveMax
 	}
+	var jump *Client
+	if cfg.Jump != nil {
+		if cfg.DialContext != nil {
+			return nil, errors.New("sshx: Jump and DialContext are exclusive")
+		}
+		j, err := Dial(ctx, *cfg.Jump)
+		if err != nil {
+			return nil, &JumpError{Host: cfg.Jump.Target, Err: err}
+		}
+		jump = j
+		cfg.DialContext = j.DialContext
+	}
+	ok := false
+	defer func() {
+		if !ok && jump != nil {
+			jump.Close()
+		}
+	}()
 	if cfg.DialContext == nil {
 		cfg.DialContext = (&net.Dialer{KeepAlive: 30 * time.Second}).DialContext
 	}
@@ -143,11 +168,23 @@ func Dial(ctx context.Context, cfg Config) (*Client, error) {
 		Client:  ssh.NewClient(c, chans, reqs),
 		Target:  cfg.Target,
 		HostKey: hostKey,
+		jump:    jump,
 		done:    make(chan struct{}),
 	}
 	go client.keepalive(cfg.KeepAlive, cfg.KeepAliveMax)
+	ok = true
 	return client, nil
 }
+
+// JumpError is a failure to reach a jump host; Err says why (it may be a
+// *HostKeyChangedError, an *AuthError, ...).
+type JumpError struct {
+	Host Target
+	Err  error
+}
+
+func (e *JumpError) Error() string { return "jump host " + e.Host.String() + ": " + e.Err.Error() }
+func (e *JumpError) Unwrap() error { return e.Err }
 
 // keepalive sends keepalive@openssh.com every interval and closes the
 // connection after max consecutive unanswered probes (spec 7.3).
@@ -191,6 +228,9 @@ func (c *Client) Close() error {
 	c.closeOnce.Do(func() {
 		close(c.done)
 		err = c.Client.Close()
+		if c.jump != nil {
+			c.jump.Close()
+		}
 	})
 	return err
 }

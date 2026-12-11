@@ -13,6 +13,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -585,5 +586,87 @@ func TestConnectRefused(t *testing.T) {
 	var oe *net.OpError
 	if !errors.As(err, &oe) {
 		t.Fatalf("err = %v, want a net.OpError", err)
+	}
+}
+
+func TestProxyJump(t *testing.T) {
+	jumpSrv := sshtest.Start(t, sshtest.Options{Password: "jump-pw", DirectTCPIP: true})
+	srv := sshtest.Start(t, sshtest.Options{Password: "pw"})
+	p := &fakePrompter{trust: true, secrets: []string{"jump-pw", "pw"}}
+	cfg := baseConfig(t, srv, p)
+	jcfg := baseConfig(t, jumpSrv, p)
+	jcfg.HostKeys = cfg.HostKeys
+	cfg.Jump = &jcfg
+	c, err := dial(t, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jumpSrv.WaitEvent(t, "direct-tcpip 127.0.0.1:"+strconv.Itoa(srv.Port()))
+	// Both host keys were confirmed, the jump host's first.
+	if len(p.hostKeys) != 2 || !strings.Contains(p.hostKeys[0].Host, strconv.Itoa(jumpSrv.Port())) ||
+		!strings.Contains(p.hostKeys[1].Host, strconv.Itoa(srv.Port())) {
+		t.Fatalf("host keys asked: %+v", p.hostKeys)
+	}
+	if len(p.secretReq) != 2 || p.secretReq[0].Target.Port != jumpSrv.Port() || p.secretReq[1].Target.Port != srv.Port() {
+		t.Fatalf("passwords asked: %+v", p.secretReq)
+	}
+	sess, err := c.NewSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess.Close()
+	srv.WaitEvent(t, "auth password ok")
+	// Closing the client closes the jump connection too.
+	c.Close()
+	closed := make(chan struct{})
+	go func() {
+		c.jump.Wait()
+		close(closed)
+	}()
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the jump connection is still open")
+	}
+}
+
+func TestProxyJumpHostKeyChanged(t *testing.T) {
+	jumpSrv := sshtest.Start(t, sshtest.Options{Password: "jump-pw", DirectTCPIP: true})
+	srv := sshtest.Start(t, sshtest.Options{Password: "pw"})
+	p := &fakePrompter{trust: true, secrets: []string{"jump-pw"}}
+	cfg := baseConfig(t, srv, p)
+	jcfg := baseConfig(t, jumpSrv, p)
+	// The jump host is known with another key.
+	other := sshtest.NewHostKey(t)
+	line := knownhosts.Line([]string{knownhosts.Normalize(jcfg.Target.Addr())}, other.PublicKey())
+	if err := os.WriteFile(jcfg.HostKeys.Path, []byte(line+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg.Jump = &jcfg
+	_, err := dial(t, cfg)
+	var je *JumpError
+	var hk *HostKeyChangedError
+	if !errors.As(err, &je) || !errors.As(err, &hk) {
+		t.Fatalf("err = %v", err)
+	}
+	if len(srv.Events()) != 0 {
+		t.Errorf("the target was reached: %v", srv.Events())
+	}
+}
+
+func TestProxyJumpRefused(t *testing.T) {
+	jumpSrv := sshtest.Start(t, sshtest.Options{Password: "jump-pw"}) // no direct-tcpip
+	srv := sshtest.Start(t, sshtest.Options{Password: "pw"})
+	p := &fakePrompter{trust: true, secrets: []string{"jump-pw"}}
+	cfg := baseConfig(t, srv, p)
+	jcfg := baseConfig(t, jumpSrv, p)
+	cfg.Jump = &jcfg
+	if _, err := dial(t, cfg); err == nil {
+		t.Fatal("connected through a jump host that refuses forwarding")
+	}
+	jumpSrv.WaitEvent(t, "reject channel direct-tcpip")
+	cfg.DialContext = (&net.Dialer{}).DialContext
+	if _, err := dial(t, cfg); err == nil || !strings.Contains(err.Error(), "exclusive") {
+		t.Errorf("Jump with DialContext: %v", err)
 	}
 }
