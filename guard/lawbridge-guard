@@ -795,6 +795,10 @@ cmd_status() {
 			say "LEFTOVER firewall nft"
 			clean=no
 		fi
+		if command -v iptables >/dev/null 2>&1 && iptables -n -L "$IPT_CHAIN" >/dev/null 2>&1; then
+			say "LEFTOVER firewall iptables"
+			clean=no
+		fi
 	fi
 	say "CLEAN $clean"
 }
