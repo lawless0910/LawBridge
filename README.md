@@ -97,3 +97,18 @@ later.
 go test ./...
 powershell -ExecutionPolicy Bypass -File scripts\uitest.ps1   # desktop UI, in headless Edge
 ```
+
+The guard's own tests run in Git Bash (`go test ./guard`). The uplink's lab
+test runs the real guard on a disposable Linux VM and changes it (installs,
+breaks sessions, reboots with `LAWBRIDGE_LAB_REBOOT=1`, uninstalls); never
+point it at a real server:
+
+```powershell
+$env:LAWBRIDGE_LAB = 'user@vm-address'
+$env:LAWBRIDGE_LAB_SUDO_PASSWORD = '...'   # that user's sudo password
+go test -tags lab -run TestLab -v -timeout 60m ./internal/uplink
+```
+
+It logs in with `testenv\id_ed25519` and checks the host key against
+`testenv\known_hosts` (both git-ignored; `LAWBRIDGE_LAB_KEY` and
+`LAWBRIDGE_LAB_KNOWN_HOSTS` override them).
