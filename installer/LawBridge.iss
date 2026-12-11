@@ -3,7 +3,7 @@
 ; scripts\build.ps1 compiles it after assembling the portable folder:
 ;
 ;   ISCC.exe /DAppVersion=0.1.0 /DVersionInfo=0.1.0.0 /DAppDir=<absolute path
-;            of dist\LawBridge-0.1.0> /O<dist> installer\LawBridge.iss
+;            of dist\LawBridge> /O<dist> installer\LawBridge.iss
 ;
 ; AppDir is the portable folder: LawBridge.exe (x64) and/or
 ; ARM64\LawBridge.exe, plus THIRD_PARTY_NOTICES.txt. Setup installs the build

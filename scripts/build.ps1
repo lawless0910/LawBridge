@@ -1,7 +1,7 @@
-# Builds LawBridge into dist/, which holds build output only and is
-# recreated on every run:
+# Builds LawBridge into dist/, which holds build output only. Each run
+# replaces what the previous one built:
 #
-#   dist\LawBridge-<version>\            the desktop app as a portable folder:
+#   dist\LawBridge\                      the desktop app as a portable folder:
 #       LawBridge.exe                    Windows x64 (also runs on Windows 11
 #                                        on Arm)
 #       ARM64\LawBridge.exe              Windows on Arm
@@ -13,6 +13,11 @@
 #                                        if ISCC.exe is not found)
 #   dist\cli\lawbridge-cli-<os>-<arch>[.exe]   command-line tool
 #   dist\SHA256SUMS
+#
+# The portable folder keeps its name, so a shortcut to
+# dist\LawBridge\LawBridge.exe always starts the latest build. LawBridge may
+# even be running from there during a build: it keeps running, and the next
+# start runs the new build (see Clear-Dist).
 #
 # Every executable is static (CGO disabled). The desktop app needs only the
 # WebView2 runtime that ships with Windows 10/11.
@@ -68,6 +73,38 @@ function Get-Notices {
     "LawBridge includes the following third-party software, under the licenses shown.`n`n" + ($parts -join "`n`n") + "`n"
 }
 
+# Deletes everything inside dist\ for a new build. Windows refuses to delete
+# a running program's exe but lets it be renamed, so such an exe is set aside
+# as a hidden "<name>.<random>.old" file in its folder; the program keeps
+# running, and a later build deletes the file once the program has exited.
+function Clear-Dist([string]$Dist) {
+    if (-not (Test-Path -LiteralPath $Dist)) { return }
+    # Deepest first, so that each folder is reached after its contents.
+    $items = Get-ChildItem -LiteralPath $Dist -Recurse -Force | Sort-Object { $_.FullName.Length } -Descending
+    foreach ($i in $items) {
+        if ($i.PSIsContainer) {
+            if (-not (Get-ChildItem -LiteralPath $i.FullName -Force)) { Remove-Item -LiteralPath $i.FullName -Force -ErrorAction Stop }
+            continue
+        }
+        try {
+            Remove-Item -LiteralPath $i.FullName -Force -ErrorAction Stop
+        }
+        catch {
+            if ($i.Extension -eq '.old') {
+                Write-Warning "$($i.FullName) is still in use; a later build will delete it"
+            }
+            elseif ($i.Extension -eq '.exe') {
+                $aside = '{0}.{1}.old' -f $i.Name, [guid]::NewGuid().ToString('N').Substring(0, 8)
+                Rename-Item -LiteralPath $i.FullName -NewName $aside -ErrorAction Stop
+                $f = Get-Item -LiteralPath (Join-Path $i.DirectoryName $aside) -Force
+                $f.Attributes = $f.Attributes -bor [IO.FileAttributes]::Hidden
+                Write-Warning "$($i.FullName) is in use (is LawBridge running from it?), so it was renamed to $aside; a later build will delete it"
+            }
+            else { throw }
+        }
+    }
+}
+
 function Find-Iscc {
     $cmd = Get-Command ISCC.exe -ErrorAction SilentlyContinue
     if ($cmd) { return $cmd.Source }
@@ -100,8 +137,8 @@ try {
     }
 
     $dist = Join-Path $root 'dist'
-    if (Test-Path -LiteralPath $dist) { Remove-Item -LiteralPath $dist -Recurse -Force }
-    $portable = Join-Path $dist "LawBridge-$appVersion"
+    Clear-Dist $dist
+    $portable = Join-Path $dist 'LawBridge'
     $cliDir = Join-Path $dist 'cli'
     New-Item -ItemType Directory -Force $portable, $cliDir | Out-Null
 
@@ -160,8 +197,10 @@ try {
             Write-Warning 'Inno Setup 6 (ISCC.exe) not found, so no installer was built. Install it with: winget install JRSoftware.InnoSetup'
         }
     }
-    else {
-        Remove-Item -LiteralPath $portable -Recurse # no Windows desktop target
+    elseif (-not (Get-ChildItem -LiteralPath $portable -Force)) {
+        # No Windows desktop target. Keep the folder if it still holds an
+        # exe set aside by Clear-Dist.
+        Remove-Item -LiteralPath $portable
     }
 
     # Checksums so that a copied file can be verified on the target machine:

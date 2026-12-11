@@ -48,8 +48,9 @@ Two ways to put it on a Windows 10/11 PC, both made by `scripts\build.ps1`:
   uninstall. It installs the x64 or the Arm64 build to match the PC. It refuses
   to update or uninstall while LawBridge is running. Uninstalling keeps your
   data in `%AppData%\lawbridge`. Silent install: `/VERYSILENT /CURRENTUSER`.
-- Portable folder, `LawBridge-<version>\`. Copy it anywhere and run
-  `LawBridge.exe`, or `ARM64\LawBridge.exe` on Windows on Arm.
+- Portable folder, `LawBridge\`. Copy it anywhere and run `LawBridge.exe`, or
+  `ARM64\LawBridge.exe` on Windows on Arm. The app shows its version at the top
+  of the sidebar.
 
 The app uses the WebView2 runtime that ships with Windows 11 and current
 Windows 10. If that runtime is missing, the app offers to download it. Neither
@@ -67,16 +68,19 @@ installer with a warning.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\build.ps1
-# -> dist\LawBridge-<version>\                  desktop app, portable (x64, ARM64\)
+# -> dist\LawBridge\                            desktop app, portable (x64, ARM64\)
 #    dist\LawBridge-Setup-<version>.exe         installer made from that folder
 #    dist\cli\lawbridge-cli-windows-<arch>.exe  command-line tool
 #    dist\SHA256SUMS
 ```
 
-`dist\` is recreated on every build. `<version>` is `0.1.0` when the commit is
-tagged `v0.1.0`, otherwise what `git describe` prints (a commit hash). The
-installer script is `installer\LawBridge.iss`; `go generate ./cmd/lawbridge-gui`
-draws its icon and wizard images.
+Each build replaces the previous one in `dist\`. The portable folder keeps its
+name, so a shortcut to `dist\LawBridge\LawBridge.exe` always starts the latest
+build; a copy running from there during a build keeps running, and its next
+start runs the new build. `<version>` is `0.1.0` when the commit is tagged
+`v0.1.0`, otherwise what `git describe` prints (a commit hash). The installer
+script is `installer\LawBridge.iss`; `go generate ./cmd/lawbridge-gui` draws
+its icon and wizard images.
 
 To build the CLI for other platforms, pass
 `-Targets windows/amd64,linux/amd64,linux/arm64,darwin/arm64`. The desktop app
