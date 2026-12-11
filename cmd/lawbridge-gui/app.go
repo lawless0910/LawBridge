@@ -1,0 +1,153 @@
+package main
+
+import (
+	"context"
+	"encoding/base64"
+	"fmt"
+	"os"
+	"strings"
+
+	"github.com/lawless0910/LawBridge/internal/buildinfo"
+	"github.com/lawless0910/LawBridge/internal/desktop"
+	"github.com/lawless0910/LawBridge/internal/sshx"
+	"github.com/lawless0910/LawBridge/internal/store"
+	"github.com/wailsapp/wails/v2/pkg/runtime"
+)
+
+// App is bound to the webview: its exported methods are callable from JS as
+// window.go.main.App.<Method>. It only adapts desktop.Manager.
+type App struct {
+	ctx   context.Context
+	paths appPaths
+	store *store.Store
+	mgr   *desktop.Manager
+}
+
+func newApp(p appPaths) *App {
+	return &App{paths: p, store: store.New(p.Sessions)}
+}
+
+type wailsEmitter struct{ ctx context.Context }
+
+func (e wailsEmitter) Emit(name string, args ...any) { runtime.EventsEmit(e.ctx, name, args...) }
+
+func (a *App) startup(ctx context.Context) {
+	a.ctx = ctx
+	a.mgr = desktop.NewManager(desktop.Options{
+		Emitter:       wailsEmitter{ctx},
+		Store:         a.store,
+		HostKeys:      sshx.NewHostKeys(a.paths.KnownHosts, a.paths.UserKnownHosts),
+		KeyDir:        a.paths.KeyDir,
+		UseAgent:      true,
+		ClientVersion: clientVersion(buildinfo.Version),
+	})
+}
+
+// clientVersion builds the SSH identification string. RFC 4253 forbids
+// spaces and '-' in the software version.
+func clientVersion(v string) string {
+	v = strings.Map(func(r rune) rune {
+		if r <= ' ' || r > '~' || r == '-' {
+			return '_'
+		}
+		return r
+	}, v)
+	return "SSH-2.0-LawBridge_" + v
+}
+
+func (a *App) beforeClose(ctx context.Context) (prevent bool) {
+	n := a.mgr.Active()
+	if n == 0 {
+		return false
+	}
+	res, err := runtime.MessageDialog(ctx, runtime.MessageDialogOptions{
+		Type:    runtime.QuestionDialog,
+		Title:   "Thoát LawBridge?",
+		Message: fmt.Sprintf("Đang có %d phiên SSH mở. Thoát sẽ đóng tất cả các phiên.", n),
+	})
+	if err != nil {
+		return false
+	}
+	return res != "Yes" && res != "Ok"
+}
+
+func (a *App) shutdown(context.Context) { a.mgr.CloseAll() }
+
+// AppInfo describes the installation for the UI.
+type AppInfo struct {
+	Version    string `json:"version"`
+	ConfigDir  string `json:"config_dir"`
+	KnownHosts string `json:"known_hosts"`
+	Sessions   string `json:"sessions"`
+}
+
+// Info returns version and file locations.
+func (a *App) Info() AppInfo {
+	return AppInfo{
+		Version:    buildinfo.Version,
+		ConfigDir:  a.paths.Dir,
+		KnownHosts: a.paths.KnownHosts,
+		Sessions:   a.paths.Sessions,
+	}
+}
+
+// ListSessions returns the saved servers.
+func (a *App) ListSessions() ([]store.Session, error) { return a.store.List() }
+
+// SaveSession creates or updates a saved server.
+func (a *App) SaveSession(s store.Session) (store.Session, error) { return a.store.Save(s) }
+
+// DeleteSession removes a saved server.
+func (a *App) DeleteSession(id string) error { return a.store.Delete(id) }
+
+// Connect opens a terminal tab.
+func (a *App) Connect(req desktop.ConnectRequest) (desktop.TabState, error) {
+	return a.mgr.Connect(req)
+}
+
+// Reconnect restarts a closed tab.
+func (a *App) Reconnect(id string, cols, rows int) error { return a.mgr.Reconnect(id, cols, rows) }
+
+// Write sends typed text to a tab.
+func (a *App) Write(id, data string) error { return a.mgr.Write(id, data) }
+
+// WriteBinary sends raw bytes (base64) to a tab, for xterm.js binary input
+// such as some mouse reports.
+func (a *App) WriteBinary(id, b64 string) error {
+	b, err := base64.StdEncoding.DecodeString(b64)
+	if err != nil {
+		return err
+	}
+	return a.mgr.Write(id, string(b))
+}
+
+// Resize forwards a terminal size change.
+func (a *App) Resize(id string, cols, rows int) error { return a.mgr.Resize(id, cols, rows) }
+
+// Ack reports rendered output bytes (flow control).
+func (a *App) Ack(id string, n int) { a.mgr.Ack(id, n) }
+
+// CloseTab closes a tab and its connection.
+func (a *App) CloseTab(id string) error { return a.mgr.Close(id) }
+
+// AnswerPrompt answers a host key, password or passphrase prompt.
+func (a *App) AnswerPrompt(id string, ok bool, values []string) error {
+	return a.mgr.AnswerPrompt(id, ok, values)
+}
+
+// PickKeyFile lets the person choose a private key file.
+func (a *App) PickKeyFile() (string, error) {
+	opts := runtime.OpenDialogOptions{Title: "Chọn SSH private key", ShowHiddenFiles: true}
+	if st, err := os.Stat(a.paths.KeyDir); err == nil && st.IsDir() {
+		opts.DefaultDirectory = a.paths.KeyDir
+	}
+	return runtime.OpenFileDialog(a.ctx, opts)
+}
+
+// OpenConfigDir shows LawBridge's data folder (sessions, known_hosts).
+func (a *App) OpenConfigDir() error {
+	if err := os.MkdirAll(a.paths.Dir, 0o700); err != nil {
+		return err
+	}
+	return openFolder(a.paths.Dir)
+}

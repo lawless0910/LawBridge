@@ -1,0 +1,201 @@
+<!doctype html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'">
+<title>LawBridge</title>
+<link rel="icon" href="icon.png">
+<link rel="stylesheet" href="vendor/xterm/xterm.css">
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <linearGradient id="lb-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#17324a"/>
+      <stop offset="1" stop-color="#0b1724"/>
+    </linearGradient>
+    <symbol id="lb-logo" viewBox="0 0 64 64">
+      <rect x="1.92" y="1.92" width="60.16" height="60.16" rx="12.8" fill="url(#lb-bg)"/>
+      <g stroke="#2fd3be" stroke-width="2.24" opacity=".85">
+        <line x1="24.32" y1="22.3" x2="24.32" y2="42.24"/>
+        <line x1="32" y1="20.5" x2="32" y2="42.24"/>
+        <line x1="39.68" y1="22.3" x2="39.68" y2="42.24"/>
+      </g>
+      <path d="M12.8 42.24 A19.2 21.76 0 0 1 51.2 42.24" fill="none" stroke="#2fd3be" stroke-width="5.12"/>
+      <line x1="10.24" y1="42.24" x2="53.76" y2="42.24" stroke="#e8eef2" stroke-width="4.8" stroke-linecap="round"/>
+    </symbol>
+    <symbol id="i-server" viewBox="0 0 16 16"><rect x="2" y="2.5" width="12" height="4.5" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.3"/><rect x="2" y="9" width="12" height="4.5" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="4.6" cy="4.75" r=".8" fill="currentColor"/><circle cx="4.6" cy="11.25" r=".8" fill="currentColor"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" fill="none"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 16 16"><path d="M3 8h9M8.5 4l4 4-4 4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/></symbol>
+    <symbol id="i-x" viewBox="0 0 16 16"><path d="M4.5 4.5l7 7M11.5 4.5l-7 7" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" fill="none"/></symbol>
+    <symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.3" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M10.2 10.2l3.3 3.3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></symbol>
+    <symbol id="i-sidebar" viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M6 3v10" stroke="currentColor" stroke-width="1.3"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 2.8l7.5 3v5.6c0 4.6-3.1 8.6-7.5 9.8-4.4-1.2-7.5-5.2-7.5-9.8V5.8z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M12 8v4.5M12 15.6v.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+    <symbol id="i-key" viewBox="0 0 24 24"><circle cx="8" cy="14" r="4.2" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M11 11l8-8M16 6l2.5 2.5M14 8l2 2" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" fill="none"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 16 16"><path d="M2 4.5c0-.8.6-1.4 1.4-1.4h3l1.4 1.6h4.8c.8 0 1.4.6 1.4 1.4v5.7c0 .8-.6 1.4-1.4 1.4H3.4c-.8 0-1.4-.6-1.4-1.4z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></symbol>
+  </defs>
+</svg>
+
+<div class="app" id="app">
+  <aside class="sidebar" id="sidebar" aria-label="Server">
+    <header class="brand">
+      <svg class="brand-logo" aria-hidden="true"><use href="#lb-logo"/></svg>
+      <span class="brand-name">LawBridge</span>
+      <span class="brand-version" id="version"></span>
+    </header>
+
+    <form class="quick" id="quick-form" autocomplete="off">
+      <label class="label" for="quick-input">Kết nối nhanh</label>
+      <div class="quick-row">
+        <input id="quick-input" class="input mono" placeholder="root@10.0.0.5:22" spellcheck="false">
+        <button class="btn btn-primary btn-square" type="submit" title="Kết nối (Enter)" aria-label="Kết nối">
+          <svg class="ico"><use href="#i-arrow"/></svg>
+        </button>
+      </div>
+      <p class="field-error" id="quick-error" hidden></p>
+    </form>
+
+    <div class="section-head">
+      <span class="label">Server đã lưu <span class="count" id="session-count"></span></span>
+      <button class="btn btn-ghost btn-square" id="new-session" type="button" title="Thêm server (Ctrl+Shift+N)" aria-label="Thêm server">
+        <svg class="ico"><use href="#i-plus"/></svg>
+      </button>
+    </div>
+    <div class="filter-wrap">
+      <svg class="ico filter-ico" aria-hidden="true"><use href="#i-search"/></svg>
+      <input id="session-filter" class="input filter" placeholder="Tìm server…" spellcheck="false">
+    </div>
+    <ul class="session-list" id="session-list" role="listbox" aria-label="Server đã lưu" tabindex="0"></ul>
+    <p class="empty-hint" id="session-empty" hidden>Chưa có server nào.<br>Bấm <b>+</b> để thêm, hoặc dùng Kết nối nhanh.</p>
+
+    <footer class="sidebar-foot">
+      <button class="link" id="open-config" type="button">
+        <svg class="ico"><use href="#i-folder"/></svg> Thư mục dữ liệu
+      </button>
+    </footer>
+  </aside>
+
+  <main class="main">
+    <nav class="tabbar" id="tabbar">
+      <button class="btn btn-ghost btn-square tabbar-toggle" id="toggle-sidebar" type="button" title="Ẩn/hiện danh sách server (Ctrl+Shift+B)" aria-label="Ẩn/hiện danh sách server">
+        <svg class="ico"><use href="#i-sidebar"/></svg>
+      </button>
+      <div class="tabs" id="tabs" role="tablist"></div>
+      <button class="btn btn-ghost btn-square tab-new" id="tab-new" type="button" title="Kết nối mới (Ctrl+Shift+T)" aria-label="Kết nối mới">
+        <svg class="ico"><use href="#i-plus"/></svg>
+      </button>
+    </nav>
+    <section class="stage" id="stage">
+      <div class="welcome" id="welcome">
+        <div class="welcome-inner">
+          <svg class="welcome-logo" aria-hidden="true"><use href="#lb-logo"/></svg>
+          <h1>Kết nối tới server</h1>
+          <p class="muted">Nhập <span class="mono">user@host</span> hoặc chọn một server đã lưu. Mỗi phiên SSH mở trong một tab riêng.</p>
+          <form class="welcome-form" id="welcome-form" autocomplete="off">
+            <input id="welcome-input" class="input input-lg mono" placeholder="root@10.0.0.5:22" spellcheck="false">
+            <button class="btn btn-primary btn-lg" type="submit">Kết nối</button>
+          </form>
+          <p class="field-error" id="welcome-error" hidden></p>
+          <div class="recent" id="recent"></div>
+          <dl class="shortcuts">
+            <div><dt><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>T</kbd></dt><dd>Kết nối mới</dd></div>
+            <div><dt><kbd>Ctrl</kbd>+<kbd>Tab</kbd></dt><dd>Chuyển tab</dd></div>
+            <div><dt><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>W</kbd></dt><dd>Đóng tab</dd></div>
+            <div><dt>Bôi đen / Chuột phải</dt><dd>Copy / Paste</dd></div>
+            <div><dt><kbd>Ctrl</kbd>+<kbd>C</kbd> / <kbd>Ctrl</kbd>+<kbd>V</kbd></dt><dd>Copy khi có vùng chọn / Paste</dd></div>
+            <div><dt><kbd>Ctrl</kbd>+<kbd>=</kbd> / <kbd>Ctrl</kbd>+<kbd>-</kbd></dt><dd>Cỡ chữ terminal</dd></div>
+          </dl>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="statusbar" id="statusbar">
+    <span class="status-state"><span class="dot" id="status-dot"></span><span id="status-text">Chưa có phiên nào</span></span>
+    <span class="status-key mono" id="status-key"></span>
+    <span class="status-spacer"></span>
+    <span class="status-item" id="status-uptime"></span>
+    <span class="status-item mono" id="status-size"></span>
+    <span class="status-item">UTF-8</span>
+  </footer>
+</div>
+
+<dialog class="dialog" id="session-dialog" aria-labelledby="session-title">
+  <form method="dialog" id="session-form" autocomplete="off">
+    <header class="dialog-head">
+      <svg class="dialog-ico" aria-hidden="true"><use href="#i-server"/></svg>
+      <h2 id="session-title">Thêm server</h2>
+    </header>
+    <div class="dialog-body grid-form">
+      <label class="field span-2"><span>Tên hiển thị</span>
+        <input class="input" name="name" placeholder="vd: ceph-mon-1" maxlength="100"></label>
+      <label class="field"><span>Host <em>*</em></span>
+        <input class="input mono" name="host" placeholder="10.0.0.5 hoặc node1.lab" required spellcheck="false"></label>
+      <label class="field field-port"><span>Port</span>
+        <input class="input mono" name="port" type="number" min="1" max="65535" placeholder="22"></label>
+      <label class="field span-2"><span>User <em>*</em></span>
+        <input class="input mono" name="user" placeholder="root" required spellcheck="false"></label>
+      <div class="field span-2"><span>SSH key <small class="muted">(tuỳ chọn)</small></span>
+        <div class="key-row">
+          <input class="input mono" name="key_path" placeholder="Để trống: thử ssh-agent, key trong ~/.ssh rồi hỏi mật khẩu" spellcheck="false">
+          <button class="btn" type="button" id="pick-key">Chọn…</button>
+        </div>
+      </div>
+      <p class="hint span-2"><svg class="ico"><use href="#i-key"/></svg> Mật khẩu không bao giờ được lưu: LawBridge hỏi lại mỗi lần đăng nhập.</p>
+      <p class="field-error span-2" id="session-error" hidden></p>
+    </div>
+    <footer class="dialog-foot">
+      <button class="btn" type="button" data-close>Huỷ</button>
+      <button class="btn" type="submit" value="save">Lưu</button>
+      <button class="btn btn-primary" type="submit" value="connect">Lưu và kết nối</button>
+    </footer>
+  </form>
+</dialog>
+
+<dialog class="dialog" id="prompt-dialog" aria-labelledby="prompt-title">
+  <form method="dialog" id="prompt-form" autocomplete="off">
+    <header class="dialog-head">
+      <svg class="dialog-ico" id="prompt-ico" aria-hidden="true"><use href="#i-key"/></svg>
+      <div>
+        <h2 id="prompt-title"></h2>
+        <p class="dialog-sub" id="prompt-tab"></p>
+      </div>
+    </header>
+    <div class="dialog-body">
+      <p id="prompt-message"></p>
+      <div class="fingerprint" id="prompt-fingerprint" hidden>
+        <div><span>Host</span><b class="mono" id="fp-host"></b></div>
+        <div><span>Loại key</span><b class="mono" id="fp-type"></b></div>
+        <div><span>Fingerprint</span><b class="mono fp" id="fp-value"></b></div>
+      </div>
+      <p class="field-error" id="prompt-error" hidden></p>
+      <div id="prompt-fields"></div>
+      <p class="hint" id="prompt-note" hidden></p>
+    </div>
+    <footer class="dialog-foot">
+      <button class="btn" type="button" id="prompt-cancel">Huỷ</button>
+      <button class="btn btn-primary" type="submit" id="prompt-ok">OK</button>
+    </footer>
+  </form>
+</dialog>
+
+<dialog class="dialog dialog-sm" id="confirm-dialog" aria-labelledby="confirm-title">
+  <form method="dialog">
+    <header class="dialog-head"><h2 id="confirm-title"></h2></header>
+    <div class="dialog-body"><p id="confirm-message"></p></div>
+    <footer class="dialog-foot">
+      <button class="btn" value="cancel">Huỷ</button>
+      <button class="btn btn-danger" value="ok" id="confirm-ok">Xoá</button>
+    </footer>
+  </form>
+</dialog>
+
+<div class="menu" id="menu" role="menu" hidden></div>
+<div class="toast" id="toast" role="status" hidden></div>
+
+<script src="vendor/xterm/xterm.js" defer></script>
+<script src="vendor/xterm/addon-fit.js" defer></script>
+<script src="app.js" defer></script>
+</body>
+</html>
