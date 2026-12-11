@@ -23,6 +23,7 @@ import (
 
 	"github.com/lawless0910/LawBridge/internal/sshx"
 	"github.com/lawless0910/LawBridge/internal/store"
+	"github.com/lawless0910/LawBridge/internal/uplink"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -70,6 +71,8 @@ type Options struct {
 	FlowWait  time.Duration
 	// DialConfig, if set, adjusts each connection's config (tests).
 	DialConfig func(*sshx.Config)
+	// Uplink enables the Internet button; nil disables it.
+	Uplink *UplinkOptions
 }
 
 // Manager owns all terminal tabs.
@@ -116,6 +119,8 @@ type TabState struct {
 	HostKey       string `json:"host_key,omitempty"`
 	ServerVersion string `json:"server_version,omitempty"`
 	ConnectedAt   int64  `json:"connected_at,omitempty"` // unix ms
+
+	Internet InternetState `json:"internet"`
 }
 
 type tab struct {
@@ -135,6 +140,11 @@ type tab struct {
 	client *sshx.Client
 	shell  *sshx.Shell
 	closed bool
+
+	// The internet session on this connection, or the one starting.
+	net        *uplink.Session
+	netCancel  context.CancelFunc
+	netDomains []string
 
 	flow flow
 }
@@ -239,15 +249,25 @@ func (m *Manager) Ack(id string, n int) {
 	}
 }
 
-// Close ends a tab: aborts connecting, closes the shell and connection, and
-// withdraws its pending prompts.
+// Close ends a tab: aborts connecting, ends its internet session (the
+// guard puts the server back), closes the shell and connection, and
+// withdraws its pending prompts. It returns at once; the rest runs in the
+// background.
 func (m *Manager) Close(id string) error {
+	m.close(id)
+	return nil
+}
+
+// close is Close, returning a channel closed once the connection is gone.
+func (m *Manager) close(id string) <-chan struct{} {
+	done := make(chan struct{})
 	m.mu.Lock()
 	t := m.tabs[id]
 	delete(m.tabs, id)
 	m.mu.Unlock()
 	if t == nil {
-		return nil
+		close(done)
+		return done
 	}
 	t.mu.Lock()
 	t.closed = true
@@ -257,18 +277,23 @@ func (m *Manager) Close(id string) error {
 	if cancel != nil {
 		cancel()
 	}
-	if sh != nil {
-		sh.Close()
-	}
-	if c != nil {
-		c.Close()
-	}
 	t.flow.reset()
 	m.prompts.cancelTab(id)
-	return nil
+	go func() {
+		defer close(done)
+		t.stopInternet()
+		if sh != nil {
+			sh.Close()
+		}
+		if c != nil {
+			c.Close()
+		}
+	}()
+	return done
 }
 
-// CloseAll closes every tab.
+// CloseAll closes every tab and waits (a bounded time) until their
+// internet sessions have ended and their connections are closed.
 func (m *Manager) CloseAll() {
 	m.mu.Lock()
 	ids := make([]string, 0, len(m.tabs))
@@ -276,9 +301,35 @@ func (m *Manager) CloseAll() {
 		ids = append(ids, id)
 	}
 	m.mu.Unlock()
+	var dones []<-chan struct{}
 	for _, id := range ids {
-		m.Close(id)
+		dones = append(dones, m.close(id))
 	}
+	limit := time.After(m.opts.Uplink.stopWait() + 2*time.Second)
+	for _, d := range dones {
+		select {
+		case <-d:
+		case <-limit:
+			return
+		}
+	}
+}
+
+// InternetActive counts tabs whose internet session is on or starting.
+func (m *Manager) InternetActive() int {
+	m.mu.Lock()
+	tabs := make([]*tab, 0, len(m.tabs))
+	for _, t := range m.tabs {
+		tabs = append(tabs, t)
+	}
+	m.mu.Unlock()
+	n := 0
+	for _, t := range tabs {
+		if t.snapshot().Internet.State != NetOff {
+			n++
+		}
+	}
+	return n
 }
 
 // Active counts tabs that are connecting or connected.
@@ -341,6 +392,7 @@ func (t *tab) run(ctx context.Context, cancel context.CancelFunc, gen int) {
 	defer cancel()
 	t.setState(gen, func(s *TabState) {
 		s.State, s.Message, s.HostKey, s.ServerVersion, s.ConnectedAt = StateConnecting, "", "", "", 0
+		s.Internet = InternetState{}
 	})
 	t.print(gen, dim(fmt.Sprintf("Đang kết nối tới %s …", t.target))+"\r\n")
 
@@ -396,6 +448,8 @@ func (t *tab) run(ctx context.Context, cancel context.CancelFunc, gen int) {
 	wg.Go(func() { t.pump(gen, sh.Stderr) })
 	wg.Wait()
 	werr := sh.Wait()
+	// The guard puts the server back before the connection goes.
+	t.stopInternet()
 	client.Close()
 	t.detach(gen)
 

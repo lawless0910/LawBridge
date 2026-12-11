@@ -676,3 +676,6 @@ func (t *tailBuffer) String() string {
 	defer t.mu.Unlock()
 	return string(t.b)
 }
+
+// IdleTimeout is the idle limit the session runs with (0: none).
+func (s *Session) IdleTimeout() time.Duration { return s.o.Idle }
