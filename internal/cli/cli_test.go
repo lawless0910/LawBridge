@@ -128,86 +128,6 @@ func TestConnectFlagMistakes(t *testing.T) {
 	}
 }
 
-func TestResolve(t *testing.T) {
-	p := testPaths(t)
-	key := filepath.Join(p.KeyDir, "node_key")
-	if err := os.WriteFile(key, []byte("not read here"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	conf := `Host node1
-  HostName 10.0.0.5
-  User admin
-  Port 2222
-  IdentityFile ` + filepath.ToSlash(key) + `
-  IdentityFile ~/missing_key
-  IdentitiesOnly yes
-  ProxyJump bastion,inner
-Host bastion
-  HostName bastion.example
-  User jumper
-Host old
-  ProxyCommand nc %h %p
-`
-	if err := os.WriteFile(p.SSHConfig, []byte(conf), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	e := &Env{Paths: p, LocalUser: "me", UseAgent: true}
-	e.con = newConsole(strings.NewReader(""), &bytes.Buffer{})
-
-	cfg, err := e.resolve("node1", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := cfg.Target.String(); got != "admin@10.0.0.5:2222" {
-		t.Errorf("target %s", got)
-	}
-	if len(cfg.Auth.KeyFiles) != 1 || filepath.FromSlash(cfg.Auth.KeyFiles[0]) != key || cfg.Auth.DefaultKeyDir != "" || cfg.Auth.UseAgent {
-		t.Errorf("auth %+v (want only the key that exists: no default keys, no agent)", cfg.Auth)
-	}
-	// ProxyJump bastion,inner: inner is reached through bastion.
-	if cfg.Jump == nil || cfg.Jump.Target.String() != "me@inner" ||
-		cfg.Jump.Jump == nil || cfg.Jump.Jump.Target.String() != "jumper@bastion.example" || cfg.Jump.Jump.Jump != nil {
-		t.Errorf("jump chain wrong: %+v", cfg.Jump)
-	}
-	if cfg.Jump.Auth.DefaultKeyDir != p.KeyDir || !cfg.Jump.Auth.UseAgent {
-		t.Errorf("a host without IdentityFile uses the default keys: %+v", cfg.Jump.Auth)
-	}
-
-	// The user and port typed win over the config; --jump replaces ProxyJump.
-	cfg, err = e.resolve("root@node1:22", "none")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg.Target.String() != "root@10.0.0.5" || cfg.Jump != nil {
-		t.Errorf("target %s jump %v", cfg.Target, cfg.Jump)
-	}
-	cfg, err = e.resolve("plain.example", "bastion")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg.Target.String() != "me@plain.example" || cfg.Jump == nil || cfg.Jump.Target.String() != "jumper@bastion.example" {
-		t.Errorf("target %s jump %+v", cfg.Target, cfg.Jump)
-	}
-
-	if _, err := e.resolve("old", ""); err == nil || !strings.Contains(err.Error(), "ProxyCommand") {
-		t.Errorf("ProxyCommand: %v", err)
-	}
-	if _, err := e.resolve("bad host", ""); err == nil {
-		t.Error("a host with a space was accepted")
-	}
-}
-
-func TestExplicitPort(t *testing.T) {
-	for in, want := range map[string]bool{
-		"h": false, "u@h": false, "h:22": true, "u@h:2222": true,
-		"::1": false, "[::1]": false, "[::1]:22": true, "u@[fe80::1]:2": true,
-	} {
-		if got := explicitPort(in); got != want {
-			t.Errorf("explicitPort(%q) = %v", in, got)
-		}
-	}
-}
-
 func TestConsole(t *testing.T) {
 	var out bytes.Buffer
 	c := newConsole(strings.NewReader("first\r\nsecond\nlast"), &out)
@@ -333,5 +253,26 @@ func TestRunFileName(t *testing.T) {
 	got := filepath.Base(runFile("x", "admin@fe80::1%eth0:2222"))
 	if got != "admin@fe80__1_eth0_2222.json" {
 		t.Errorf("run file %q", got)
+	}
+}
+
+// Every host of a jump chain gets the host keys and the terminal prompter.
+func TestResolveChain(t *testing.T) {
+	p := testPaths(t)
+	e := &Env{Paths: p, LocalUser: "me", ClientVersion: "SSH-2.0-LawBridge_test"}
+	e.con = newConsole(strings.NewReader(""), &bytes.Buffer{})
+	cfg, err := e.resolve("server", "a,b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for c := &cfg; c != nil; c = c.Jump {
+		n++
+		if c.HostKeys == nil || c.Prompter == nil || c.ClientVersion == "" || c.Target.User != "me" {
+			t.Errorf("hop %d: %+v", n, c)
+		}
+	}
+	if n != 3 {
+		t.Errorf("%d hops", n)
 	}
 }

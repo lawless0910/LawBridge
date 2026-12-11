@@ -110,6 +110,10 @@ func (c *Config) defaults() {
 	c.LocalUser = localUser()
 }
 
+// CurrentUser is the name of the user running LawBridge, as ssh uses it for
+// the default login name and %u.
+func CurrentUser() string { return localUser() }
+
 func localUser() string {
 	for _, k := range []string{"USER", "USERNAME", "LOGNAME"} {
 		if u := os.Getenv(k); u != "" {
