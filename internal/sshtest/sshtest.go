@@ -1,6 +1,10 @@
 // Package sshtest runs an in-process SSH server with a fake shell, for
 // tests. It listens on 127.0.0.1 only and never executes real commands.
 //
+// Exec requests go to Options.Exec, when set. Remote forwards
+// ("tcpip-forward") listen on 127.0.0.1 only and hand each connection to
+// the client as a "forwarded-tcpip" channel.
+//
 // Fake shell commands (type them followed by Enter):
 //
 //	exit [N]   exit with status N (default 0)
@@ -33,6 +37,22 @@ type Options struct {
 	KbdPassword    string          // accepted keyboard-interactive answer; "" disables it
 	AuthorizedKeys []ssh.PublicKey // accepted public keys
 	HostKeys       []ssh.Signer    // nil: one fresh ed25519 key
+
+	// Exec runs "exec" requests; nil refuses them. It returns the exit
+	// status. Stdin ends when the client closes its side.
+	Exec func(e *Exec) uint32
+	// RefuseForward, if set, refuses remote forwards on the ports it
+	// returns true for.
+	RefuseForward func(port int) bool
+}
+
+// Exec is one "exec" request.
+type Exec struct {
+	Command string
+	PTY     bool // a pty-req came first
+	Stdin   io.Reader
+	Stdout  io.Writer
+	Stderr  io.Writer
 }
 
 // Server is a running test server.
@@ -42,6 +62,7 @@ type Server struct {
 
 	ln   net.Listener
 	cfg  *ssh.ServerConfig
+	opts Options
 	mu   sync.Mutex
 	evs  []string
 	conn map[net.Conn]struct{}
@@ -65,7 +86,7 @@ func NewHostKey(t testing.TB) ssh.Signer {
 // Start starts a server and registers cleanup with t.
 func Start(t testing.TB, o Options) *Server {
 	t.Helper()
-	s := &Server{HostKeys: o.HostKeys, conn: map[net.Conn]struct{}{}}
+	s := &Server{HostKeys: o.HostKeys, opts: o, conn: map[net.Conn]struct{}{}}
 	if len(s.HostKeys) == 0 {
 		s.HostKeys = []ssh.Signer{NewHostKey(t)}
 	}
@@ -202,11 +223,29 @@ func (s *Server) serveConn(nc net.Conn) {
 		return
 	}
 	defer sconn.Close()
+	fw := &forwards{lns: map[string]net.Listener{}}
+	defer fw.closeAll()
 	go func() {
 		for req := range reqs {
 			s.record("global " + req.Type)
+			ok := false
+			switch req.Type {
+			case "keepalive@openssh.com":
+				ok = true
+			case "tcpip-forward":
+				ok = s.forward(sconn, fw, req.Payload)
+			case "cancel-tcpip-forward":
+				var p struct {
+					Addr string
+					Port uint32
+				}
+				if ssh.Unmarshal(req.Payload, &p) == nil {
+					ok = fw.close(net.JoinHostPort(p.Addr, strconv.Itoa(int(p.Port))))
+					s.record(fmt.Sprintf("forward closed %s:%d", p.Addr, p.Port))
+				}
+			}
 			if req.WantReply {
-				req.Reply(req.Type == "keepalive@openssh.com", nil)
+				req.Reply(ok, nil)
 			}
 		}
 	}()
@@ -226,9 +265,104 @@ func (s *Server) serveConn(nc net.Conn) {
 	wg.Wait()
 }
 
+// forwards are one connection's remote-forward listeners.
+type forwards struct {
+	mu  sync.Mutex
+	lns map[string]net.Listener
+}
+
+func (f *forwards) add(addr string, ln net.Listener) {
+	f.mu.Lock()
+	f.lns[addr] = ln
+	f.mu.Unlock()
+}
+
+func (f *forwards) close(addr string) bool {
+	f.mu.Lock()
+	ln := f.lns[addr]
+	delete(f.lns, addr)
+	f.mu.Unlock()
+	if ln == nil {
+		return false
+	}
+	ln.Close()
+	return true
+}
+
+func (f *forwards) closeAll() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for a, ln := range f.lns {
+		ln.Close()
+		delete(f.lns, a)
+	}
+}
+
+// forward serves a "tcpip-forward" request: like sshd with GatewayPorts
+// off, it binds loopback whatever address was asked for, and it records
+// the address asked for so tests can check it.
+func (s *Server) forward(sconn *ssh.ServerConn, fw *forwards, payload []byte) bool {
+	var p struct {
+		Addr string
+		Port uint32
+	}
+	if ssh.Unmarshal(payload, &p) != nil || p.Port == 0 || p.Port > 65535 {
+		return false
+	}
+	if s.opts.RefuseForward != nil && s.opts.RefuseForward(int(p.Port)) {
+		s.record(fmt.Sprintf("forward refused %s:%d", p.Addr, p.Port))
+		return false
+	}
+	ln, err := net.Listen("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(int(p.Port))))
+	if err != nil {
+		s.record(fmt.Sprintf("forward failed %s:%d", p.Addr, p.Port))
+		return false
+	}
+	s.record(fmt.Sprintf("forward %s:%d", p.Addr, p.Port))
+	fw.add(net.JoinHostPort(p.Addr, strconv.Itoa(int(p.Port))), ln)
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go s.forwardConn(sconn, p.Addr, p.Port, c)
+		}
+	}()
+	return true
+}
+
+func (s *Server) forwardConn(sconn *ssh.ServerConn, addr string, port uint32, c net.Conn) {
+	defer c.Close()
+	ra := c.RemoteAddr().(*net.TCPAddr)
+	ch, reqs, err := sconn.OpenChannel("forwarded-tcpip", ssh.Marshal(struct {
+		Addr       string
+		Port       uint32
+		OriginAddr string
+		OriginPort uint32
+	}{addr, port, ra.IP.String(), uint32(ra.Port)}))
+	if err != nil {
+		return
+	}
+	go ssh.DiscardRequests(reqs)
+	defer ch.Close()
+	done := make(chan struct{})
+	go func() {
+		io.Copy(c, ch)
+		if tc, ok := c.(*net.TCPConn); ok {
+			tc.CloseWrite()
+		}
+		close(done)
+	}()
+	io.Copy(ch, c)
+	ch.CloseWrite()
+	<-done
+}
+
 type ptySize struct {
 	mu         sync.Mutex
 	cols, rows uint32
+	pty        bool
 }
 
 func (s *Server) session(ch ssh.Channel, reqs <-chan *ssh.Request, nc net.Conn) {
@@ -236,6 +370,7 @@ func (s *Server) session(ch ssh.Channel, reqs <-chan *ssh.Request, nc net.Conn) 
 	size := &ptySize{cols: 80, rows: 24}
 	started := make(chan struct{})
 	var startOnce sync.Once
+	var execCmd string // written before started is closed
 	go func() {
 		for req := range reqs {
 			ok := true
@@ -252,7 +387,7 @@ func (s *Server) session(ch ssh.Channel, reqs <-chan *ssh.Request, nc net.Conn) 
 					break
 				}
 				size.mu.Lock()
-				size.cols, size.rows = p.Cols, p.Rows
+				size.cols, size.rows, size.pty = p.Cols, p.Rows, true
 				size.mu.Unlock()
 				s.record(fmt.Sprintf("pty %s %dx%d", p.Term, p.Cols, p.Rows))
 			case "window-change":
@@ -273,6 +408,18 @@ func (s *Server) session(ch ssh.Channel, reqs <-chan *ssh.Request, nc net.Conn) 
 			case "shell":
 				s.record("shell")
 				startOnce.Do(func() { close(started) })
+			case "exec":
+				var e struct{ Command string }
+				if ssh.Unmarshal(req.Payload, &e) != nil || s.opts.Exec == nil {
+					s.record("exec refused " + e.Command)
+					ok = false
+					break
+				}
+				s.record("exec " + e.Command)
+				startOnce.Do(func() {
+					execCmd = e.Command
+					close(started)
+				})
 			default:
 				s.record("request " + req.Type)
 				ok = false
@@ -285,6 +432,16 @@ func (s *Server) session(ch ssh.Channel, reqs <-chan *ssh.Request, nc net.Conn) 
 	select {
 	case <-started:
 	case <-time.After(10 * time.Second):
+		return
+	}
+
+	if execCmd != "" {
+		size.mu.Lock()
+		pty := size.pty
+		size.mu.Unlock()
+		code := s.opts.Exec(&Exec{Command: execCmd, PTY: pty, Stdin: ch, Stdout: ch, Stderr: ch.Stderr()})
+		s.record(fmt.Sprintf("exec exit %d", code))
+		ch.SendRequest("exit-status", false, ssh.Marshal(struct{ Status uint32 }{code}))
 		return
 	}
 
