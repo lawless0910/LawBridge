@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -37,6 +38,9 @@ type Host struct {
 	// Leftovers are what "status" reports an earlier session left behind;
 	// "sweep" clears them.
 	Leftovers []string
+	// Modules the server has (default shell and apt); the guard applies
+	// those it is asked for and reports the others as not-found.
+	Modules []string
 
 	mu       sync.Mutex
 	files    map[string][]byte
@@ -191,8 +195,25 @@ func (h *Host) guard(e *sshtest.Exec) uint32 {
 		}
 	}
 	ttl, _ := strconv.Atoi(hs["ttl"])
-	fmt.Fprintf(e.Stdout, "READY distro=ubuntu version=24.04 mode=systemd applied=firewall,%s skipped= expires=%d\n",
-		hs["apply"], time.Now().Unix()+int64(ttl))
+	has := h.Modules
+	if has == nil {
+		has = []string{"shell", "apt"}
+	}
+	applied, skipped := "firewall", ""
+	for _, m := range strings.Split(hs["apply"], ",") {
+		switch {
+		case m == "":
+		case slices.Contains(has, m):
+			applied += "," + m
+		default:
+			if skipped != "" {
+				skipped += ","
+			}
+			skipped += m + ":not-found"
+		}
+	}
+	fmt.Fprintf(e.Stdout, "READY distro=ubuntu version=24.04 mode=systemd applied=%s skipped=%s expires=%d\n",
+		applied, skipped, time.Now().Unix()+int64(ttl))
 	for {
 		line, err := br.ReadString('\n')
 		if err != nil {

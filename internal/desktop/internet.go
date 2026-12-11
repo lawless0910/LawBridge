@@ -335,11 +335,14 @@ func (t *tab) printReady(gen int, s *uplink.Session) {
 	until := r.Expires.Format("15:04")
 	lines := []string{green("[Internet] Đã bật: " + t.target.Host + " dùng Internet qua máy này đến " + until + ".")}
 	applied := strings.Join(r.Applied, ", ")
-	if len(r.Skipped) > 0 {
-		var sk []string
-		for _, x := range r.Skipped {
+	var sk []string
+	for _, x := range r.Skipped {
+		// Modules the server does not have (podman, usually) are no news.
+		if x.Reason != "not-found" {
 			sk = append(sk, x.Module+" ("+x.Reason+")")
 		}
+	}
+	if len(sk) > 0 {
 		applied += " · bỏ qua: " + strings.Join(sk, ", ")
 	}
 	lines = append(lines, dim("[Internet] Đã áp dụng: "+applied))

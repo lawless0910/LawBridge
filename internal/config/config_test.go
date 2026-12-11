@@ -36,7 +36,7 @@ func TestEmptyFileGivesDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !c.Defaults.AutoDistroProfile || len(c.Profiles) != 3 {
+	if !c.Defaults.AutoDistroProfile || len(c.Profiles) != len(Default().Profiles) {
 		t.Errorf("got %+v", c)
 	}
 }
@@ -108,7 +108,10 @@ func TestProfilesForDistro(t *testing.T) {
 		{"ID=ubuntu\nID_LIKE=debian\nVERSION_ID=\"24.04\"\n", []string{"base", "ubuntu"}},
 		{"ID=debian\nVERSION_ID=\"12\"\n", []string{"base", "debian"}},
 		{"ID=linuxmint\nID_LIKE=\"ubuntu debian\"\n", []string{"base", "ubuntu"}},
-		{"ID=\"rocky\"\nID_LIKE=\"rhel centos fedora\"\n", []string{"base"}},
+		{"ID=\"rocky\"\nID_LIKE=\"rhel centos fedora\"\n", []string{"base", "rocky"}},
+		{"ID=\"almalinux\"\nID_LIKE=\"rhel centos fedora\"\n", []string{"almalinux", "base"}},
+		{"ID=ol\nID_LIKE=fedora\n", []string{"base", "ol"}},
+		{"ID=alpine\n", []string{"base"}},
 		{"", []string{"base"}},
 	} {
 		if got := c.ProfilesFor("h", ParseOSRelease(tc.os)); !slices.Equal(got, tc.want) {
@@ -122,15 +125,15 @@ func TestProfilesForDistro(t *testing.T) {
 
 func TestDistroModules(t *testing.T) {
 	for os, want := range map[string]string{
-		"ID=ubuntu\nID_LIKE=debian\n": "shell,apt",
-		"ID=debian\n":                 "shell,apt",
-		"ID=rocky\nID_LIKE=\"rhel centos fedora\"\nVERSION_ID=9.4\n": "shell,dnf",
-		"ID=centos\nID_LIKE=\"rhel fedora\"\nVERSION_ID=7\n":         "shell,yum",
-		"ID=ol\nID_LIKE=fedora\nVERSION_ID=7.9\n":                    "shell,yum",
-		"ID=ol\nVERSION_ID=8.9\n":                                    "shell,dnf",
-		"ID=rhel\nVERSION_ID=70.1\n":                                 "shell,dnf",
-		"ID=alpine\n":                                                "shell",
-		"":                                                           "shell",
+		"ID=ubuntu\nID_LIKE=debian\n": "shell,apt,podman",
+		"ID=debian\n":                 "shell,apt,podman",
+		"ID=rocky\nID_LIKE=\"rhel centos fedora\"\nVERSION_ID=9.4\n": "shell,dnf,podman",
+		"ID=centos\nID_LIKE=\"rhel fedora\"\nVERSION_ID=7\n":         "shell,yum,podman",
+		"ID=ol\nID_LIKE=fedora\nVERSION_ID=7.9\n":                    "shell,yum,podman",
+		"ID=ol\nVERSION_ID=8.9\n":                                    "shell,dnf,podman",
+		"ID=rhel\nVERSION_ID=70.1\n":                                 "shell,dnf,podman",
+		"ID=alpine\n":                                                "shell,podman",
+		"":                                                           "shell,podman",
 	} {
 		if got := strings.Join(ParseOSRelease(os).Modules(), ","); got != want {
 			t.Errorf("%q: %s, want %s", os, got, want)

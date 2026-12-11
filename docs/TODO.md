@@ -45,9 +45,21 @@ Tested end to end on an Ubuntu 26.04 VM (`go test -tags lab`, see
   foreground only.
 - Legacy mode for servers without systemd 239 (EL7, spec §8.4). The guard
   refuses them with `no_systemd`.
-- Modules `dnf`, `yum`, `podman`, `docker`, `containerd` (spec §8.5). The
-  guard reports them as `not-supported-yet`. RHEL-like servers also need
-  profiles in `config.yaml`, and SELinux checks (`restorecon`, spec §9).
+- Modules `docker` and `containerd` (spec §8.5): the guard reports them as
+  `not-supported-yet`.
+- `dnf`, `yum` and `podman` are built and run on the lab VM against stand-in
+  files and commands (`go test -tags lab`, scenario "dnf and podman"), not
+  yet on a real EL server. To check there (spec §15): that `proxy=` (empty)
+  in a repo section makes dnf go direct (yum gets `proxy=_none_`); that
+  podman 3.2 and later read `containers.conf.d` and pass `[engine] env` to
+  `podman pull` (cephadm too); SELinux contexts after `restorecon`; what
+  `dnf` without sudo does while `dnf.conf` is 0600.
+- The RHEL-family profiles (`ol`, `rocky`, `almalinux`, `centos`, `rhel`,
+  `fedora`) are named after the os-release ID so they are picked
+  automatically; the spec's samples were `oracle` and `rhel-like`. Their
+  domains are unverified. Repos that use `mirrorlist` or `metalink` (Rocky,
+  Alma, CentOS Stream, EPEL) get mirrors on hosts outside the allowlist;
+  such servers need `baseurl` repos or more domains.
 - Lab runs on the other Tier 1 distros: Debian 12, RHEL/OL/Rocky 8 and 9,
   Proxmox VE (spec §14, §15). Only Ubuntu 26.04 has been run so far.
 - `restart_ok` is always 0: nothing restarts a service yet.

@@ -14,7 +14,8 @@ server returns to exactly its original state.
 
 > Status: early development. The desktop SSH client works, and the uplink
 > works from it and from the `lawbridge` command, for apt on Ubuntu and Debian
-> servers with systemd. dnf/yum and container engines are not built yet (see
+> servers with systemd, and dnf/yum and podman on the RHEL family (not yet
+> tried on a real EL server). docker and containerd are not built yet (see
 > docs/TODO.md).
 
 See [docs/SPEC.md](docs/SPEC.md) for the full specification (Vietnamese) and

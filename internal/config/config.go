@@ -95,9 +95,21 @@ func Default() *Config {
 			SecretFileMode:    "0600",
 		},
 		Profiles: map[string]Profile{
-			"base":   {Domains: []string{}},
-			"ubuntu": {Domains: []string{"archive.ubuntu.com", "*.archive.ubuntu.com", "security.ubuntu.com", "ports.ubuntu.com"}, HTTP: true},
-			"debian": {Domains: []string{"deb.debian.org", "security.debian.org"}, HTTP: true},
+			"base": {Domains: []string{}},
+			// Named after the os-release ID, so AutoDistroProfile picks them.
+			"ubuntu":    {Domains: []string{"archive.ubuntu.com", "*.archive.ubuntu.com", "security.ubuntu.com", "ports.ubuntu.com"}, HTTP: true},
+			"debian":    {Domains: []string{"deb.debian.org", "security.debian.org"}, HTTP: true},
+			"ol":        {Domains: []string{"yum.oracle.com", "*.yum.oracle.com"}},
+			"rocky":     {Domains: []string{"*.rockylinux.org"}},
+			"almalinux": {Domains: []string{"*.almalinux.org"}},
+			"centos":    {Domains: []string{"*.centos.org"}},
+			"rhel":      {Domains: []string{"cdn.redhat.com", "subscription.rhsm.redhat.com"}},
+			"fedora":    {Domains: []string{"mirrors.fedoraproject.org", "dl.fedoraproject.org", "download.fedoraproject.org"}},
+			// Added by hand (--profile, or hosts: in config.yaml).
+			"proxmox": {Domains: []string{"download.proxmox.com", "enterprise.proxmox.com"}, HTTP: true},
+			"ceph":    {Domains: []string{"download.ceph.com", "quay.io", "*.quay.io"}},
+			"docker":  {Domains: []string{"registry-1.docker.io", "auth.docker.io", "production.cloudflare.docker.com", "download.docker.com"}},
+			"pypi":    {Domains: []string{"pypi.org", "files.pythonhosted.org"}},
 		},
 		AllowCIDRs: []string{},
 	}
@@ -236,19 +248,19 @@ func (d Distro) Is(names ...string) bool {
 }
 
 // Modules picks the guard modules for a session on this distro (spec 7.2):
-// the shell and the package manager. The guard reports the ones it cannot
-// apply on the server.
+// the shell, the package manager and podman. The guard reports the ones it
+// cannot apply on the server (podman: not-found when it is not there).
 func (d Distro) Modules() []string {
 	switch {
 	case d.Is("debian", "ubuntu"):
-		return []string{"shell", "apt"}
+		return []string{"shell", "apt", "podman"}
 	case d.Is("rhel", "fedora", "centos", "ol"):
 		if d.Version == "7" || strings.HasPrefix(d.Version, "7.") {
-			return []string{"shell", "yum"}
+			return []string{"shell", "yum", "podman"}
 		}
-		return []string{"shell", "dnf"}
+		return []string{"shell", "dnf", "podman"}
 	}
-	return []string{"shell"}
+	return []string{"shell", "podman"}
 }
 
 // ProfilesFor lists the profiles for a server: the defaults, the host's

@@ -107,7 +107,7 @@ func (e *Env) connect(host string, f connectFlags) int {
 	if err != nil {
 		return e.fail("%s", describe(err, t))
 	}
-	e.printReady(t, sess, domains)
+	e.printReady(t, sess, domains, f.apply)
 
 	ctl, err := startControl(e.Paths.Run, t.String(), sess.ID)
 	if err != nil {
@@ -231,7 +231,9 @@ func (e *Env) startSession(ctx context.Context, c *sshx.Client, t sshx.Target, a
 	return sess, domains, err
 }
 
-func (e *Env) printReady(t sshx.Target, s *uplink.Session, domains []string) {
+// printReady describes the session. Modules that are not on the server are
+// left out unless asked for by name (explicit).
+func (e *Env) printReady(t sshx.Target, s *uplink.Session, domains, explicit []string) {
 	r := s.Ready
 	w := e.Stdout
 	fmt.Fprintf(w, "Internet is on for %s through this machine until %s (session %s).\n", t, r.Expires.Local().Format("15:04"), s.ID)
@@ -239,9 +241,13 @@ func (e *Env) printReady(t sshx.Target, s *uplink.Session, domains []string) {
 	if len(r.Skipped) > 0 {
 		var sk []string
 		for _, x := range r.Skipped {
-			sk = append(sk, x.Module+" ("+x.Reason+")")
+			if x.Reason != "not-found" || slices.Contains(explicit, x.Module) {
+				sk = append(sk, x.Module+" ("+x.Reason+")")
+			}
 		}
-		applied += "; skipped: " + strings.Join(sk, ", ")
+		if len(sk) > 0 {
+			applied += "; skipped: " + strings.Join(sk, ", ")
+		}
 	}
 	fmt.Fprintf(w, "  applied: %s\n", applied)
 	fmt.Fprintf(w, "  allowed: %s\n", strings.Join(domains, ", "))

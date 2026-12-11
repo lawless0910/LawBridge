@@ -261,6 +261,9 @@ func TestConnectCtrlC(t *testing.T) {
 	if strings.Contains(r.out.String(), "profile.d") {
 		t.Errorf("--no-shell still mentions the shell setup:\n%s", r.out)
 	}
+	if strings.Contains(r.out.String(), "podman") {
+		t.Errorf("podman is not on the server and was not asked for by name:\n%s", r.out)
+	}
 	r.interrupt <- os.Interrupt
 	if code := r.wait(t); code != ExitOK {
 		t.Errorf("exit %d\n%s\n%s", code, r.out, r.err)
@@ -373,4 +376,13 @@ func known(t *testing.T, s *server) {
 	if code, _, errOut := s.run("yes\npw\n", "status", s.target); code != ExitOK {
 		t.Fatalf("status: exit %d\n%s", code, errOut)
 	}
+}
+
+func TestConnectExplicitModuleMissing(t *testing.T) {
+	s := newServer(t, &uplinktest.Host{Installed: true})
+	known(t, s)
+	r := s.connect("pw\n", "--apply", "shell,podman")
+	contains(t, "connect stdout", r.out.String(), "applied: firewall, shell; skipped: podman (not-found)")
+	r.interrupt <- os.Interrupt
+	r.wait(t)
 }
