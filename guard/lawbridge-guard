@@ -1,0 +1,819 @@
+#!/bin/bash
+# lawbridge-guard: the server side of a LawBridge session (docs/SPEC.md, section 8).
+#
+# Installed by `lawbridge install` as /usr/local/sbin/lawbridge-guard
+# (root:root 0755). The user who installed it may run, through sudo and with
+# no other arguments:
+#
+#   lawbridge-guard start    read the handshake from the app and run
+#                            "session" in a transient systemd unit, wired
+#                            to this channel (the session sweeps leftovers)
+#   lawbridge-guard status   report the running session and any leftovers
+#   lawbridge-guard sweep    revert everything still listed in the manifest
+#
+# Internal (root only, not allowed by sudoers):
+#
+#   session ID               sweep leftovers, apply, heartbeat loop, revert
+#   revert                   revert the current session (ExecStopPost)
+#   sweep --boot             sweep at boot (lawbridge-sweep.service)
+#
+# Rules this script keeps (spec 8.3, 8.5, 10):
+#   - input from the app is validated with strict patterns and never
+#     evaluated; every variable is quoted;
+#   - the token never appears in argv, logs, unit properties or
+#     world-readable files;
+#   - every change is written to the manifest (and synced) before it is made,
+#     and revert/sweep are idempotent and never stop half-way;
+#   - nothing under /etc/pve is touched and no service is restarted.
+
+set -u
+umask 077
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+export LC_ALL=C
+trap '' PIPE # the app may be gone; writes then fail instead of killing us
+
+readonly GUARD=/usr/local/sbin/lawbridge-guard
+readonly RUN=/run/lawbridge
+readonly LIB=/var/lib/lawbridge
+readonly MANIFEST=$LIB/manifest
+readonly BACKUP=$LIB/backup
+readonly LOCK=$RUN/lock
+readonly MLOCK=$RUN/manifest.lock
+readonly STASH=$RUN/handshake # .<session>: start hands the handshake to session
+readonly SESSION_FILE=$RUN/session
+readonly REVERTED_FLAG=$RUN/reverted
+readonly PROFILE_FILE=/etc/profile.d/zz-lawbridge.sh
+readonly APT_FILE=/etc/apt/apt.conf.d/99lawbridge
+readonly UNIT=lawbridge-session
+readonly NFT_TABLE='inet lawbridge'
+readonly IPT_CHAIN=LAWBRIDGE
+readonly MAX_LINE=1024
+readonly MAX_LINES=32
+readonly HB_TIMEOUT=20
+readonly VERIFY_EVERY=30
+readonly MODULES='shell apt dnf yum podman docker containerd'
+readonly SID_RE='^[0-9a-f]{16}$'
+readonly UID_RE='^[0-9]{1,10}$'
+readonly USER_RE='^[a-z_][a-z0-9_.-]{0,31}[$]?$'
+
+# --- output and logging -------------------------------------------------------
+
+say() { printf '%s\n' "$*" 2>/dev/null || true; } # to the app
+log() { logger -t lawbridge -p authpriv.notice -- "$*" 2>/dev/null || true; }
+warn() { # module text
+	say "WARN $1 $2"
+	log "WARN $1 $2"
+}
+die() { # code text: refuse before anything was applied
+	say "ERR $1 $2"
+	log "ERR $1 $2"
+	exit 1
+}
+
+need_root() {
+	[[ $(id -u) == 0 ]] || {
+		echo "lawbridge-guard must run as root" >&2
+		exit 1
+	}
+}
+
+init_dirs() {
+	install -d -o root -g root -m 0711 "$RUN"
+	install -d -o root -g root -m 0700 "$LIB" "$BACKUP"
+	[[ -e $MANIFEST ]] || install -o root -g root -m 0600 /dev/null "$MANIFEST"
+}
+
+# --- handshake (spec 8.3) -----------------------------------------------------
+
+declare -A HS=()
+
+# valid KEY VALUE: the only place app input is checked. Patterns are anchored
+# and kept in variables so bash applies them as regular expressions.
+valid() {
+	local re
+	case $1 in
+	v) [[ $2 == 1 ]] ;;
+	session) [[ $2 =~ $SID_RE ]] ;;
+	port)
+		re='^[0-9]{5}$'
+		[[ $2 =~ $re ]] && ((10#$2 >= 20000 && 10#$2 <= 60999))
+		;;
+	token)
+		re='^[A-Za-z0-9]{32}$'
+		[[ $2 =~ $re ]]
+		;;
+	ttl)
+		re='^[0-9]{2,5}$'
+		[[ $2 =~ $re ]] && ((10#$2 >= 60 && 10#$2 <= 86400))
+		;;
+	apply)
+		re='^[a-z,]{0,64}$'
+		[[ $2 =~ $re ]] || return 1
+		local m seen=,
+		local -a list
+		IFS=, read -r -a list <<<"$2"
+		for m in "${list[@]}"; do
+			[[ " $MODULES " == *" $m "* ]] || return 1
+			[[ $seen == *",$m,"* ]] && return 1
+			seen+="$m,"
+		done
+		;;
+	restart_ok) [[ $2 == 0 || $2 == 1 ]] ;;
+	client)
+		re='^([0-9]{1,3}\.){3}[0-9]{1,3}$'
+		local re6='^[0-9A-Fa-f:.]{2,45}$'
+		[[ $2 =~ $re ]] || { [[ $2 == *:* && $2 =~ $re6 ]]; }
+		;;
+	no_proxy_extra)
+		# Length apart: some regex libraries cap repeat counts at 255.
+		re='^[A-Za-z0-9.,:/_-]*$'
+		((${#2} <= 512)) && [[ $2 =~ $re ]]
+		;;
+	*) return 1 ;;
+	esac
+}
+
+# read_handshake: key=value lines ending with "go". Any unknown, repeated,
+# missing or invalid key, or a line over MAX_LINE bytes, refuses the session
+# before anything is applied.
+read_handshake() {
+	local line key val n=0 re='^[a-z_]{1,32}$'
+	while :; do
+		((n++ < MAX_LINES)) || die bad_handshake "too many lines"
+		line=
+		IFS= read -r -t 30 -n $((MAX_LINE + 1)) line || die bad_handshake "handshake not finished"
+		((${#line} <= MAX_LINE)) || die bad_handshake "line too long"
+		[[ $line == go ]] && break
+		[[ $line == *=* ]] || die bad_handshake "expected key=value"
+		key=${line%%=*}
+		val=${line#*=}
+		[[ $key =~ $re ]] || die bad_handshake "bad key"
+		[[ -z ${HS[$key]+x} ]] || die bad_handshake "repeated key $key"
+		valid "$key" "$val" || die bad_handshake "invalid $key"
+		HS[$key]=$val
+	done
+	for key in v session port token ttl apply restart_ok client; do
+		[[ -n ${HS[$key]+x} ]] || die bad_handshake "missing $key"
+	done
+	HS[no_proxy_extra]=${HS[no_proxy_extra]-}
+}
+
+# --- manifest (spec 8.6) ------------------------------------------------------
+
+# Lines: session|module|action|path|orig_mode|written_sha256|backup_path
+manifest_add() {
+	(
+		flock 8
+		printf '%s\n' "$1" >>"$MANIFEST"
+		sync "$MANIFEST" 2>/dev/null || sync
+	) 8>"$MLOCK"
+}
+
+# manifest_drop SESSION|"*": remove that session's lines (all for "*").
+manifest_drop() {
+	(
+		flock 8
+		local tmp
+		tmp=$(mktemp "$LIB/.manifest.XXXXXX") || exit 1
+		if [[ $1 == '*' ]]; then
+			: >"$tmp"
+		else
+			awk -F'|' -v sid="$1" '$1 != sid' "$MANIFEST" >"$tmp" || true
+		fi
+		chmod 0600 "$tmp"
+		mv -f "$tmp" "$MANIFEST"
+		sync "$MANIFEST" 2>/dev/null || sync
+	) 8>"$MLOCK"
+}
+
+sha_of() { sha256sum -- "$1" 2>/dev/null | cut -d' ' -f1; }
+
+# create_file MODULE PATH MODE OWNER CONTENT: write a file that must not
+# exist yet, recording it in the manifest first.
+create_file() {
+	local module=$1 path=$2 mode=$3 owner=$4 content=$5 sha tmp
+	if [[ -e $path || -L $path ]]; then
+		warn "$module" "$path already exists, left alone"
+		return 1
+	fi
+	sha=$(printf '%s' "$content" | sha256sum | cut -d' ' -f1)
+	manifest_add "$SID|$module|create|$path|-|$sha|-"
+	tmp=$(mktemp "${path%/*}/.lawbridge.XXXXXX") || return 1
+	if printf '%s' "$content" >"$tmp" && chown "$owner" "$tmp" && chmod "$mode" "$tmp" &&
+		mv -f -T "$tmp" "$path"; then
+		return 0
+	fi
+	rm -f -- "$tmp"
+	return 1
+}
+
+# revert_line LINE: undo one manifest entry. Never fails; problems are WARNed.
+revert_line() {
+	local sid module action path orig sha backup
+	IFS='|' read -r sid module action path orig sha backup <<<"$1"
+	case $action in
+	create)
+		if [[ ! -e $path && ! -L $path ]]; then
+			return 0
+		fi
+		if [[ $path == "$RUN"/* || $(sha_of "$path") == "$sha" ]]; then
+			rm -f -- "$path" || warn "$module" "could not remove $path"
+		else
+			warn "$module" "$path was changed by someone else, left in place"
+		fi
+		;;
+	fw)
+		case $path in
+		nft) fw_nft_remove ;;
+		iptables:*) fw_ipt_remove "${path#iptables:}" ;;
+		esac
+		;;
+	*) warn "$module" "unknown manifest action $action" ;;
+	esac
+}
+
+# revert_session SID|"*": undo entries newest first, then drop them.
+# Prints nothing to the app; callers report the result.
+revert_session() {
+	local sid=$1 line i
+	local -a lines=()
+	[[ -s $MANIFEST ]] || return 0
+	mapfile -t lines <"$MANIFEST"
+	for ((i = ${#lines[@]} - 1; i >= 0; i--)); do
+		line=${lines[i]}
+		[[ -n $line ]] || continue
+		[[ $sid == '*' || $line == "$sid|"* ]] || continue
+		revert_line "$line"
+	done
+	manifest_drop "$sid"
+}
+
+# --- firewall (always on) -----------------------------------------------------
+
+fw_nft_remove() {
+	if nft list table $NFT_TABLE >/dev/null 2>&1; then
+		nft delete table $NFT_TABLE 2>/dev/null || warn firewall "could not delete nft table"
+	fi
+}
+
+fw_ipt_remove() { # [port]: without one, every jump to our chain is removed
+	local port=$1 re='^[0-9]{1,5}$' rule p
+	command -v iptables >/dev/null 2>&1 || return 0
+	if [[ -z $port ]]; then
+		# Our jump rules look like "-A OUTPUT -o lo -p tcp -m tcp --dport N
+		# --tcp-flags FIN,SYN,RST,ACK SYN -j LAWBRIDGE".
+		while read -r rule; do
+			p=$(sed -n 's/.*--dport \([0-9]\{1,5\}\) .*/\1/p' <<<"$rule")
+			[[ $p =~ $re ]] && fw_ipt_remove_jump "$p"
+		done < <(iptables -S OUTPUT 2>/dev/null | grep -E -- "-j $IPT_CHAIN\$")
+	elif [[ $port =~ $re ]]; then
+		fw_ipt_remove_jump "$port"
+	fi
+	if iptables -n -L "$IPT_CHAIN" >/dev/null 2>&1; then
+		iptables -F "$IPT_CHAIN" 2>/dev/null
+		iptables -X "$IPT_CHAIN" 2>/dev/null || warn firewall "could not delete iptables chain"
+	fi
+}
+
+fw_ipt_remove_jump() { # port
+	while iptables -D OUTPUT -o lo -p tcp --dport "$1" --syn -j "$IPT_CHAIN" 2>/dev/null; do :; done
+}
+
+fw_kind() {
+	if command -v nft >/dev/null 2>&1; then
+		echo nft
+	elif command -v iptables >/dev/null 2>&1 && iptables -m owner -h >/dev/null 2>&1; then
+		echo iptables
+	fi
+}
+
+# Only these UIDs may connect to the forwarded port on lo; everyone else is
+# rejected. The list is computed here, never taken from the app (spec 8.3).
+#
+# Packets the kernel sends without a user socket (the last ACK of a closed
+# connection, a RST) carry no UID. nft skips "meta skuid" for them, so the
+# spec's single "!=" rule leaves them alone; iptables would reject them, so
+# there only connection attempts (--syn) go through the chain.
+fw_apply() {
+	local uidset
+	uidset=$(IFS=,; echo "${UIDS[*]}")
+	case $FW in
+	nft)
+		fw_nft_remove
+		nft -f - <<EOF
+table $NFT_TABLE {
+	chain output {
+		type filter hook output priority 0; policy accept;
+		oifname "lo" tcp dport $PORT meta skuid != { $uidset } reject with tcp reset
+	}
+}
+EOF
+		;;
+	iptables)
+		fw_ipt_remove "$PORT"
+		iptables -N "$IPT_CHAIN" || return 1
+		local u
+		for u in "${UIDS[@]}"; do
+			iptables -A "$IPT_CHAIN" -m owner --uid-owner "$u" -j RETURN || return 1
+		done
+		iptables -A "$IPT_CHAIN" -p tcp -j REJECT --reject-with tcp-reset || return 1
+		iptables -I OUTPUT 1 -o lo -p tcp --dport "$PORT" --syn -j "$IPT_CHAIN"
+		;;
+	*) return 1 ;;
+	esac
+}
+
+fw_verify() {
+	case $FW in
+	nft) nft list chain $NFT_TABLE output 2>/dev/null | grep -q "dport $PORT .*reject" ;;
+	iptables) iptables -C OUTPUT -o lo -p tcp --dport "$PORT" --syn -j "$IPT_CHAIN" 2>/dev/null ;;
+	*) return 1 ;;
+	esac
+}
+
+# forward_is_local: the forwarded port must listen on 127.0.0.1 only. sshd
+# binds it to every address when GatewayPorts is "yes", which would put the
+# proxy on the network; refuse the session then (spec 10, bind 127.0.0.1).
+forward_is_local() {
+	local addr seen=0
+	command -v ss >/dev/null 2>&1 || {
+		warn firewall "ss not found, could not check where the forwarded port listens"
+		return 0
+	}
+	while read -r addr; do
+		[[ -n $addr ]] || continue
+		seen=1
+		[[ $addr == "127.0.0.1:$PORT" ]] || return 1
+	done < <(ss -ltn "sport = :$PORT" 2>/dev/null | awk 'NR > 1 {print $4}')
+	((seen)) || return 2
+}
+
+# --- proxy settings shared by the modules -------------------------------------
+
+proxy_url() { printf 'http://lawbridge:%s@127.0.0.1:%s' "$TOKEN" "$PORT"; }
+
+# no_proxy is built here (spec 8.3): loopback, this host's names, the
+# networks on its interfaces, and what the app added.
+compute_no_proxy() {
+	local -a items=(localhost 127.0.0.1 ::1)
+	local h re='^[A-Za-z0-9.:/_-]+$' a
+	for h in "$(hostname 2>/dev/null)" "$(hostname -f 2>/dev/null)"; do
+		[[ -n $h && ${#h} -le 255 && $h =~ $re ]] && items+=("$h")
+	done
+	while read -r a; do
+		[[ ${#a} -le 255 && $a =~ $re ]] || continue
+		case $a in 127.* | ::1/*) continue ;; esac
+		items+=("$a")
+	done < <(ip -o addr show 2>/dev/null | awk '{print $4}')
+	if [[ -n $NO_PROXY_EXTRA ]]; then
+		local -a extra
+		IFS=, read -r -a extra <<<"$NO_PROXY_EXTRA"
+		for h in "${extra[@]}"; do [[ -n $h ]] && items+=("$h"); done
+	fi
+	local out=
+	declare -A seen=()
+	for h in "${items[@]}"; do
+		[[ -n ${seen[$h]+x} ]] && continue
+		seen[$h]=1
+		out+="${out:+,}$h"
+	done
+	printf '%s' "$out"
+}
+
+# --- module: shell ------------------------------------------------------------
+
+shell_detect() { [[ -d /etc/profile.d ]] || { echo no-profile.d; return 1; }; }
+
+shell_apply() {
+	local u content url banner_until
+	url=$(proxy_url)
+	banner_until=$(date -d "@$EXPIRES" +%H:%M 2>/dev/null || echo '?')
+	# The profile script holds no secret: it only loads the per-UID file.
+	content="# lawbridge: internet through ${CLIENT} until ${banner_until} (session ${SID}).
+# Created by lawbridge-guard for the session only; removed when it ends.
+if [ -r \"/run/lawbridge/env.\$(id -u)\" ]; then
+	. \"/run/lawbridge/env.\$(id -u)\"
+	case \$- in *i*) echo \"[lawbridge] internet via ${CLIENT} until ${banner_until}\" ;; esac
+fi
+"
+	create_file shell "$PROFILE_FILE" 0644 root:root "$content" || return 1
+	for u in "${SHELL_UIDS[@]}"; do
+		content="export http_proxy='$url' https_proxy='$url' HTTP_PROXY='$url' HTTPS_PROXY='$url'
+export no_proxy='$NOPROXY' NO_PROXY='$NOPROXY'
+"
+		create_file shell "$RUN/env.$u" 0400 "$u" "$content" || return 1
+	done
+}
+
+shell_verify() {
+	[[ -e $PROFILE_FILE ]] || return 1
+	local u
+	for u in "${SHELL_UIDS[@]}"; do [[ -e $RUN/env.$u ]] || return 1; done
+}
+
+# --- module: apt --------------------------------------------------------------
+
+apt_detect() {
+	command -v apt-get >/dev/null 2>&1 || { echo not-found; return 1; }
+	[[ -d /etc/apt/apt.conf.d ]] || { echo no-apt.conf.d; return 1; }
+}
+
+is_private_ip() {
+	case $1 in
+	10.* | 127.* | 192.168.* | 169.254.*) return 0 ;;
+	172.1[6-9].* | 172.2[0-9].* | 172.3[01].*) return 0 ;;
+	100.6[4-9].* | 100.[7-9][0-9].* | 100.1[01][0-9].* | 100.12[0-7].*) return 0 ;;
+	::1 | [fF][cCdD]* | [fF][eE]80:*) return 0 ;;
+	esac
+	return 1
+}
+
+# Repo hosts from sources.list, *.list and deb822 *.sources.
+apt_repo_hosts() {
+	{
+		cat /etc/apt/sources.list /etc/apt/sources.list.d/*.list 2>/dev/null |
+			grep -E '^[[:space:]]*deb(-src)?[[:space:]]'
+		cat /etc/apt/sources.list.d/*.sources 2>/dev/null | grep -iE '^[[:space:]]*URIs:'
+	} | grep -oE 'https?://[^/[:space:]]+' | sed -E 's#^https?://##; s#^.*@##; s#:[0-9]+$##' | sort -u
+}
+
+# A repo host is internal when it has no dot or resolves to a private IP; apt
+# then reaches it directly instead of through the proxy.
+apt_internal_hosts() {
+	local h ip re='^[A-Za-z0-9.-]+$'
+	while read -r h; do
+		[[ ${#h} -le 253 && $h =~ $re ]] || continue
+		if [[ $h != *.* ]] || is_private_ip "$h"; then
+			echo "$h"
+			continue
+		fi
+		while read -r ip _; do
+			if is_private_ip "$ip"; then
+				echo "$h"
+				break
+			fi
+		done < <(timeout 3 getent ahosts "$h" 2>/dev/null)
+	done < <(apt_repo_hosts)
+}
+
+apt_apply() {
+	local url content h
+	url=$(proxy_url)
+	content="// lawbridge session ${SID}: removed when the session ends.
+Acquire::http::Proxy \"$url\";
+Acquire::https::Proxy \"$url\";
+"
+	while read -r h; do
+		[[ -n $h ]] || continue
+		content+="Acquire::http::Proxy::$h \"DIRECT\";
+Acquire::https::Proxy::$h \"DIRECT\";
+"
+	done < <(apt_internal_hosts)
+	# Holds the token, so root only (secret_file_mode 0600).
+	create_file apt "$APT_FILE" 0600 root:root "$content" || return 1
+	warn apt "apt without sudo (apt list, apt-cache) cannot read $APT_FILE while the session is open"
+}
+
+apt_verify() { [[ -e $APT_FILE ]]; }
+
+# --- session ------------------------------------------------------------------
+
+# load_stash FILE: the handshake start saved for this session. Only root can
+# write it, but every value is checked again all the same. The file is
+# removed once read.
+load_stash() {
+	local file=$1 key val ok=1
+	[[ -f $file && ! -L $file ]] || return 1
+	while IFS='=' read -r key val; do
+		case $key in
+		session | port | token | ttl | apply | restart_ok | client | no_proxy_extra)
+			valid "$key" "$val" || ok=0
+			;;
+		sudo_uid) [[ $val =~ $UID_RE ]] || ok=0 ;;
+		sudo_user) [[ $val =~ $USER_RE ]] || ok=0 ;;
+		*) continue ;;
+		esac
+		HS[$key]=$val
+	done <"$file"
+	rm -f -- "$file"
+	((ok)) || return 1
+	for key in session port token ttl apply restart_ok client sudo_uid sudo_user; do
+		[[ -n ${HS[$key]+x} ]] || return 1
+	done
+	HS[no_proxy_extra]=${HS[no_proxy_extra]-}
+}
+
+compute_uids() {
+	UIDS=(0)
+	SHELL_UIDS=(0)
+	local apt_uid
+	apt_uid=$(id -u _apt 2>/dev/null) && UIDS+=("$apt_uid")
+	if [[ ${HS[sudo_uid]} != 0 ]]; then
+		UIDS+=("${HS[sudo_uid]}")
+		SHELL_UIDS+=("${HS[sudo_uid]}")
+	fi
+}
+
+os_field() { # KEY: one field of /etc/os-release, read without sourcing it
+	local v re='^[A-Za-z0-9._-]{1,64}$'
+	v=$(sed -n "s/^$1=//p" /etc/os-release 2>/dev/null | head -n1 | tr -d '"'"'")
+	[[ $v =~ $re ]] && printf '%s' "$v" || printf 'unknown'
+}
+
+APPLIED=()
+FAILED=0
+REVERT_DONE=0
+
+session_end() {
+	((REVERT_DONE)) && return
+	REVERT_DONE=1
+	revert_session "$SID"
+	rm -f -- "$RUN"/env.* "$SESSION_FILE"
+	: >"$REVERTED_FLAG"
+	log "session $SID reverted ($1)"
+}
+
+cmd_session() { # SESSION: runs in the transient unit, stdin/stdout = the app
+	need_root
+	init_dirs
+	[[ ${1-} =~ $SID_RE ]] || die internal "bad session argument"
+	# The lock is held for the whole session; whoever holds it owns the
+	# state, so the sweep below can never touch a live session.
+	exec 9>"$LOCK"
+	flock -n 9 || busy_info
+	load_stash "$STASH.$1" || die internal "no handshake for session $1"
+	[[ ${HS[session]} == "$1" ]] || die internal "handshake does not match session $1"
+	SID=${HS[session]} PORT=${HS[port]} TOKEN=${HS[token]} TTL=${HS[ttl]}
+	CLIENT=${HS[client]} NO_PROXY_EXTRA=${HS[no_proxy_extra]}
+
+	# Leftovers of an earlier session that did not end cleanly.
+	if [[ -s $MANIFEST ]]; then
+		say "INFO sweeping leftovers of an earlier session"
+		revert_session '*'
+		log "sweep before session $SID"
+	fi
+	rm -f -- "$RUN"/env.* "$SESSION_FILE" "$REVERTED_FLAG"
+
+	EXPIRES=$(($(date +%s) + 10#$TTL))
+	printf 'session=%s\nuser=%s\nsince=%s\nexpires=%s\nclient=%s\n' \
+		"$SID" "${HS[sudo_user]}" "$(date +%s)" "$EXPIRES" "$CLIENT" >"$SESSION_FILE"
+	trap 'session_end exit' EXIT
+	trap 'exit 1' HUP INT TERM
+
+	compute_uids
+	NOPROXY=$(compute_no_proxy)
+	local distro version rc=0
+	distro=$(os_field ID)
+	version=$(os_field VERSION_ID)
+	log "session $SID start user=${HS[sudo_user]} uid=${HS[sudo_uid]} client=$CLIENT ttl=$TTL apply=${HS[apply]}"
+
+	forward_is_local || rc=$?
+	case $rc in
+	1) die exposed "sshd listens on port $PORT beyond 127.0.0.1 (GatewayPorts?); refusing to open the proxy to the network" ;;
+	2) die no_forward "nothing listens on 127.0.0.1:$PORT; the port forward from the app is missing" ;;
+	esac
+
+	# Firewall first; without it there is no session (fail closed).
+	FW=$(fw_kind)
+	[[ -n $FW ]] || die no_firewall "neither nft nor iptables with the owner match is available"
+	if [[ $FW == nft ]]; then
+		manifest_add "$SID|firewall|fw|nft|-|-|-"
+	else
+		manifest_add "$SID|firewall|fw|iptables:$PORT|-|-|-"
+	fi
+	fw_apply && fw_verify || die firewall "could not set up the $FW firewall"
+	APPLIED+=(firewall)
+	log "session $SID firewall $FW uids=$(IFS=,; echo "${UIDS[*]}")"
+
+	local m why skipped=
+	local -a want
+	IFS=, read -r -a want <<<"${HS[apply]}"
+	for m in "${want[@]}"; do
+		case $m in
+		shell | apt)
+			if why=$("${m}_detect"); then
+				if "${m}_apply"; then
+					APPLIED+=("$m")
+					log "session $SID applied $m"
+				else
+					skipped+="${skipped:+,}$m:apply-failed"
+					warn "$m" "could not be applied"
+				fi
+			else
+				skipped+="${skipped:+,}$m:$why"
+			fi
+			;;
+		*) skipped+="${skipped:+,}$m:not-supported-yet" ;;
+		esac
+	done
+	if [[ -d /etc/pve ]] || command -v pveversion >/dev/null 2>&1; then
+		warn proxmox pveam-not-covered
+	fi
+
+	say "READY distro=$distro version=$version mode=systemd applied=$(IFS=,; echo "${APPLIED[*]}") skipped=$skipped expires=$EXPIRES"
+
+	local msg reason= last_verify=$SECONDS
+	while :; do
+		if IFS= read -r -t "$HB_TIMEOUT" -n 64 msg; then
+			case $msg in
+			hb) ;;
+			stop)
+				reason=stop
+				break
+				;;
+			*) log "session $SID ignored unknown message" ;;
+			esac
+		else
+			rc=$?
+			if ((rc > 128)); then reason=no-heartbeat; else reason=eof; fi
+			break
+		fi
+		if (($(date +%s) >= EXPIRES)); then
+			reason=ttl
+			break
+		fi
+		if ((SECONDS - last_verify >= VERIFY_EVERY)); then
+			last_verify=$SECONDS
+			if ! fw_verify; then
+				warn firewall "rule was removed, setting it up again"
+				if ! { fw_apply && fw_verify; }; then
+					reason=firewall-lost
+					warn firewall "could not set it up again, ending the session"
+					break
+				fi
+			fi
+			for m in "${APPLIED[@]}"; do
+				[[ $m == firewall ]] && continue
+				"${m}_verify" || warn "$m" "settings were removed during the session"
+			done
+		fi
+	done
+
+	say "INFO ending: $reason"
+	session_end "$reason"
+	if [[ -s $MANIFEST ]] && grep -q -F -- "$SID|" "$MANIFEST"; then
+		say "REVERTED partial entries left in $MANIFEST"
+	else
+		say "REVERTED ok"
+	fi
+}
+
+# --- start ----------------------------------------------------------------------
+
+systemd_ok() {
+	command -v systemd-run >/dev/null 2>&1 || return 1
+	[[ -d /run/systemd/system ]] || return 1
+	local v
+	v=$(systemctl --version 2>/dev/null | awk 'NR==1{print $2}')
+	[[ $v =~ ^[0-9]+$ ]] && ((v >= 239))
+}
+
+lock_busy() {
+	(flock -n 8) 8>"$LOCK" && return 1
+	return 0
+}
+
+busy_info() {
+	local key val sid=? user=? since=?
+	while IFS='=' read -r key val; do
+		case $key in session) sid=$val ;; user) user=$val ;; since) since=$val ;; esac
+	done 2>/dev/null <"$SESSION_FILE"
+	say "ERR busy session=$sid user=$user since=$since"
+	exit 1
+}
+
+cmd_start() {
+	need_root
+	init_dirs
+	[[ ${SUDO_UID-} =~ $UID_RE ]] || die no_sudo "run through sudo"
+	[[ ${SUDO_USER-} =~ $USER_RE ]] || die no_sudo "run through sudo"
+	lock_busy && busy_info
+	read_handshake
+	systemd_ok || die no_systemd "systemd 239 or newer with systemd-run is required (legacy mode is not supported yet)"
+
+	# The session reads the handshake from a root-only file: the token must
+	# not travel through argv or unit properties. One file per session, so
+	# two starts at once cannot swap handshakes; the session sweeps leftovers
+	# itself, under the lock.
+	local stash=$STASH.${HS[session]} key rc=0
+	if ! (
+		set -o noclobber
+		{
+			for key in session port token ttl apply restart_ok client no_proxy_extra; do
+				printf '%s=%s\n' "$key" "${HS[$key]}"
+			done
+			printf 'sudo_uid=%s\nsudo_user=%s\n' "$SUDO_UID" "$SUDO_USER"
+		} >"$stash"
+	) 2>/dev/null; then
+		die internal "could not save the handshake"
+	fi
+
+	systemctl reset-failed "$UNIT.service" >/dev/null 2>&1
+	systemd-run --unit="$UNIT" --pipe --wait --collect --quiet \
+		-p RuntimeMaxSec="$((10#${HS[ttl]} + 15))" \
+		-p ExecStopPost="$GUARD revert" \
+		"$GUARD" session "${HS[session]}" || rc=$?
+	# The session removes the file as soon as it reads it; still there means
+	# it never ran (most likely another session holds the unit).
+	if [[ -e $stash ]]; then
+		rm -f -- "$stash"
+		say "ERR busy the session unit did not start (another session is starting?)"
+		exit 1
+	fi
+	exit "$rc"
+}
+
+# --- revert, sweep, status --------------------------------------------------------
+
+cmd_revert() {
+	need_root
+	init_dirs
+	# ExecStopPost runs after the session process is gone. If the lock is
+	# held anyway, a sweep or a newer session owns the state: leave it alone.
+	exec 9>"$LOCK"
+	flock -n 9 || return 0
+	local key val sid=
+	if [[ -f $SESSION_FILE ]]; then
+		while IFS='=' read -r key val; do [[ $key == session ]] && sid=$val; done <"$SESSION_FILE"
+	fi
+	if [[ $sid =~ $SID_RE ]]; then
+		revert_session "$sid"
+		log "revert $sid (after the session unit stopped)"
+	fi
+	rm -f -- "$RUN"/env.* "$SESSION_FILE"
+	: >"$REVERTED_FLAG"
+}
+
+cmd_sweep() {
+	need_root
+	init_dirs
+	exec 9>"$LOCK"
+	if ! flock -n 9; then
+		if [[ ${1-} == --boot ]]; then
+			# A session got here first and swept the leftovers itself.
+			log "boot sweep skipped: a session is running"
+			exit 0
+		fi
+		busy_info
+	fi
+	revert_session '*'
+	# Our own names, in case the manifest was lost.
+	fw_nft_remove 2>/dev/null
+	fw_ipt_remove "" 2>/dev/null
+	rm -f -- "$RUN"/env.* "$SESSION_FILE"
+	# Handshakes a start left behind (it was killed before cleaning up);
+	# younger ones may belong to a start in progress.
+	find "$RUN" -maxdepth 1 -name 'handshake.*' -mmin +1 -delete 2>/dev/null
+	find "$BACKUP" -mindepth 1 -maxdepth 1 -mtime +30 -exec rm -rf -- {} + 2>/dev/null
+	log "sweep ${1-}"
+	say "SWEPT ok"
+}
+
+cmd_status() {
+	need_root
+	init_dirs
+	local key val sid= user= since= expires= client= clean=yes line
+	if lock_busy && [[ -f $SESSION_FILE ]]; then
+		while IFS='=' read -r key val; do
+			case $key in
+			session) sid=$val ;; user) user=$val ;; since) since=$val ;;
+			expires) expires=$val ;; client) client=$val ;;
+			esac
+		done <"$SESSION_FILE"
+		say "SESSION id=$sid user=$user since=$since expires=$expires client=$client"
+	else
+		say "SESSION none"
+		while IFS= read -r line; do
+			[[ -n $line ]] || continue
+			say "LEFTOVER $(cut -d'|' -f2,3,4 <<<"$line")"
+			clean=no
+		done <"$MANIFEST"
+		for f in "$PROFILE_FILE" "$APT_FILE" "$RUN"/env.*; do
+			[[ -e $f ]] && { say "LEFTOVER file $f"; clean=no; }
+		done
+		if command -v nft >/dev/null 2>&1 && nft list table $NFT_TABLE >/dev/null 2>&1; then
+			say "LEFTOVER firewall nft"
+			clean=no
+		fi
+	fi
+	say "CLEAN $clean"
+}
+
+main() {
+	case ${1-} in
+	start) cmd_start ;;
+	session) cmd_session "${2-}" ;;
+	revert) cmd_revert ;;
+	sweep) cmd_sweep "${2-}" ;;
+	status) cmd_status ;;
+	*)
+		echo "usage: lawbridge-guard start|status|sweep" >&2
+		exit 2
+		;;
+	esac
+}
+
+# Tests source this file to reach the functions; only a direct run acts.
+if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
+	main "$@"
+fi

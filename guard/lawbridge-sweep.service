@@ -1,0 +1,11 @@
+[Unit]
+Description=LawBridge: remove what a session cut off by a reboot left behind
+After=local-fs.target
+Before=apt-daily.service apt-daily-upgrade.service dnf-makecache.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/lawbridge-guard sweep --boot
+
+[Install]
+WantedBy=multi-user.target
