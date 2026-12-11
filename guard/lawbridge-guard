@@ -438,22 +438,29 @@ apt_repo_hosts() {
 }
 
 # A repo host is internal when it has no dot or resolves to a private IP; apt
-# then reaches it directly instead of through the proxy.
+# then reaches it directly instead of through the proxy. The lookups run in
+# parallel: on a server whose DNS does not answer, each one waits for its
+# timeout.
 apt_internal_hosts() {
-	local h ip re='^[A-Za-z0-9.-]+$'
+	local h re='^[A-Za-z0-9.-]+$'
+	local -a pids=()
 	while read -r h; do
 		[[ ${#h} -le 253 && $h =~ $re ]] || continue
 		if [[ $h != *.* ]] || is_private_ip "$h"; then
 			echo "$h"
 			continue
 		fi
-		while read -r ip _; do
-			if is_private_ip "$ip"; then
-				echo "$h"
-				break
-			fi
-		done < <(timeout 3 getent ahosts "$h" 2>/dev/null)
+		(
+			while read -r ip _; do
+				if is_private_ip "$ip"; then
+					echo "$h"
+					break
+				fi
+			done < <(timeout 3 getent ahosts "$h" 2>/dev/null)
+		) &
+		pids+=("$!")
 	done < <(apt_repo_hosts)
+	((${#pids[@]} == 0)) || wait "${pids[@]}"
 }
 
 apt_apply() {
