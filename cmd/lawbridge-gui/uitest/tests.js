@@ -1,0 +1,289 @@
+// UI tests for the desktop frontend. scripts/uitest.ps1 runs them in
+// headless Edge against the real index.html and app.js, with mock.js in
+// place of Go. Tests run in order and share one page.
+(() => {
+  const T = window.__lb;
+  const $ = (id) => document.getElementById(id);
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  async function until(fn, what) {
+    for (let i = 0; i < 300; i++) {
+      if (fn()) return;
+      await sleep(10);
+    }
+    throw new Error('timed out waiting for ' + (typeof what === 'function' ? what() : what));
+  }
+  function eq(got, want, what) {
+    const g = JSON.stringify(got);
+    const w = JSON.stringify(want);
+    if (g !== w) throw new Error(`${what}: got ${g}, want ${w}`);
+  }
+  function ok(v, what) {
+    if (!v) throw new Error(what);
+  }
+
+  const calls = (name) => T.calls.filter((c) => c.name === name);
+  const writes = (id) => calls('Write').filter((c) => c.args[0] === id).map((c) => c.args[1]).join('');
+  const acked = (id) => calls('Ack').filter((c) => c.args[0] === id).reduce((n, c) => n + c.args[1], 0);
+  const activeTerm = () => T.terms.find((t) => t.element && t.element.isConnected
+    && t.element.parentElement.classList.contains('active'));
+
+  function screenText(term) {
+    const b = term.buffer.active;
+    const lines = [];
+    for (let i = 0; i < b.length; i++) lines.push(b.getLine(i).translateToString(true));
+    return lines;
+  }
+
+  // keydown with a keyCode, which xterm reads and KeyboardEvent's
+  // constructor cannot set.
+  function key(target, init) {
+    const ev = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init });
+    Object.defineProperty(ev, 'keyCode', { get: () => init.keyCode || 0 });
+    target.dispatchEvent(ev);
+  }
+
+  const rightClick = (el, extra) => el.dispatchEvent(new MouseEvent('contextmenu',
+    { bubbles: true, cancelable: true, clientX: 100, clientY: 20, ...extra }));
+
+  const tests = [];
+  const test = (name, fn) => tests.push({ name, fn });
+
+  test('welcome screen lists saved servers', async () => {
+    await until(() => $('session-list').children.length === 2, 'session list');
+    eq([...document.querySelectorAll('#session-list .session-name')].map((e) => e.textContent),
+      ['alpha', 'beta'], 'names');
+    eq([...document.querySelectorAll('#session-list .session-addr')].map((e) => e.textContent),
+      ['root@10.10.0.11', 'admin@[fd00::25]:2222'], 'addresses');
+    eq($('recent').children.length, 2, 'recent cards');
+    eq($('version').textContent, 'vTEST', 'version');
+    ok(!$('welcome').hidden, 'welcome screen visible');
+  });
+
+  test('quick connect shows the error from Go', async () => {
+    $('welcome-input').value = '10.0.0.5';
+    $('welcome-form').requestSubmit();
+    await until(() => !$('welcome-error').hidden, 'error');
+    eq($('welcome-error').textContent, 'Hãy nhập cả user, ví dụ root@10.0.0.5', 'error text');
+    eq($('tabs').children.length, 0, 'tabs');
+    eq(document.querySelectorAll('.term').length, 0, 'terminals left behind');
+  });
+
+  test('opening a server applies events sent before Connect returned', async () => {
+    $('session-list').children[0].dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    await until(() => $('tabs').children.length === 1, 'tab');
+    const id = T.lastTab;
+    const tab = $('tabs').children[0];
+    eq(calls('Connect').at(-1).args[0].session_id, 's1', 'connect request');
+    ok(tab.querySelector('.dot').classList.contains('connecting'), 'connecting dot');
+    await until(() => screenText(activeTerm()).some((l) => l.includes('Đang kết nối…')), 'early output');
+    ok($('welcome').hidden, 'welcome screen hidden');
+
+    T.emit('tab:state', {
+      id, title: 'alpha', target: 'root@10.10.0.11', session_id: 's1', state: 'connected',
+      host_key: 'ssh-ed25519 SHA256:abc', connected_at: Date.now(),
+    });
+    eq($('status-text').textContent, 'Đã kết nối · root@10.10.0.11', 'status');
+    eq($('status-key').textContent, 'ssh-ed25519 SHA256:abc', 'host key');
+    ok(tab.isConnected, 'tab element replaced instead of updated');
+    ok(tab.querySelector('.dot').classList.contains('connected'), 'connected dot');
+    eq(calls('WindowSetTitle').at(-1).args[0], 'alpha — LawBridge', 'window title');
+  });
+
+  test('keystrokes reach Go one call at a time, in order', async () => {
+    const id = T.lastTab;
+    const term = activeTerm();
+    const want = 'the quick brown fox jumps\r';
+    for (const ch of want) {
+      term.input(ch);
+      if (Math.random() < 0.5) await sleep(1);
+    }
+    await until(() => writes(id) === want, () => 'input, have ' + JSON.stringify(writes(id)));
+    eq(T.maxInflight, 1, 'Write calls in flight at once');
+  });
+
+  test('rendered output is acknowledged', async () => {
+    const id = T.lastTab;
+    T.data(id, 'x'.repeat(100000) + '\r\n');
+    await until(() => acked(id) === T.emitted[id], () => `ack, have ${acked(id)} of ${T.emitted[id]}`);
+  });
+
+  test('host key prompt focuses Cancel; Esc rejects it', async () => {
+    T.emit('prompt', {
+      id: 'p1', tab_id: T.lastTab, kind: 'hostkey', title: 'Server lần đầu kết nối', message: 'm',
+      host: '10.10.0.11', key_type: 'ssh-ed25519', fingerprint: 'SHA256:xyz', confirm: 'Tin tưởng và kết nối',
+    });
+    ok($('prompt-dialog').open, 'dialog open');
+    ok(!$('prompt-fingerprint').hidden, 'fingerprint shown');
+    eq($('fp-value').textContent, 'SHA256:xyz', 'fingerprint');
+    eq($('prompt-ok').textContent, 'Tin tưởng và kết nối', 'confirm label');
+    ok(document.activeElement === $('prompt-cancel'), 'Cancel focused');
+    $('prompt-dialog').dispatchEvent(new Event('cancel', { cancelable: true }));
+    ok(!$('prompt-dialog').open, 'dialog closed');
+    eq(calls('AnswerPrompt').at(-1).args, ['p1', false, []], 'answer');
+  });
+
+  test('password prompt sends the typed value, then drops it', async () => {
+    T.emit('prompt', {
+      id: 'p2', tab_id: T.lastTab, kind: 'secret', title: 'Đăng nhập', message: 'Mật khẩu cho root@10.10.0.11',
+      fields: [{ label: 'Mật khẩu', secret: true }], confirm: 'Đăng nhập',
+    });
+    const input = $('prompt-fields').querySelector('input');
+    ok(input && input.type === 'password', 'password field');
+    ok(document.activeElement === input, 'field focused');
+    input.value = 'hunter2';
+    $('prompt-form').requestSubmit();
+    eq(calls('AnswerPrompt').at(-1).args, ['p2', true, ['hunter2']], 'answer');
+    eq($('prompt-fields').children.length, 0, 'fields left in the DOM');
+    ok(!$('prompt-dialog').open, 'dialog closed');
+  });
+
+  test('prompt:done withdraws an open prompt', async () => {
+    const before = calls('AnswerPrompt').length;
+    T.emit('prompt', {
+      id: 'p3', tab_id: T.lastTab, kind: 'secret', title: 't', message: 'm',
+      fields: [{ label: 'x', secret: true }],
+    });
+    ok($('prompt-dialog').open, 'dialog open');
+    T.emit('prompt:done', 'p3');
+    ok(!$('prompt-dialog').open, 'dialog closed');
+    eq(calls('AnswerPrompt').length, before, 'answers sent');
+  });
+
+  test('multi-line paste asks first unless bracketed paste is on', async () => {
+    const id = T.lastTab;
+    const term = activeTerm();
+    const el = document.querySelector('.term.active');
+    T.clipboard = 'ls\nrm -rf /tmp/x\n';
+    const before = writes(id).length;
+    rightClick(el);
+    await until(() => $('confirm-dialog').open, 'confirm dialog');
+    $('confirm-dialog').close('cancel');
+    await sleep(50);
+    eq(writes(id).slice(before), '', 'written after Cancel');
+
+    T.data(id, '\x1b[?2004h');
+    await until(() => term.modes.bracketedPasteMode, 'bracketed paste mode');
+    rightClick(el);
+    await until(() => writes(id).includes('\x1b[201~'), 'bracketed paste');
+    ok(!$('confirm-dialog').open, 'asked although bracketed paste is on');
+    eq(writes(id).slice(before), '\x1b[200~ls\rrm -rf /tmp/x\r\x1b[201~', 'pasted');
+    T.data(id, '\x1b[?2004l');
+  });
+
+  test('right click is left to a remote program that uses the mouse', async () => {
+    const id = T.lastTab;
+    const term = activeTerm();
+    const el = document.querySelector('.term.active');
+    T.data(id, '\x1b[?1000h');
+    await until(() => term.modes.mouseTrackingMode !== 'none', 'mouse tracking');
+    T.clipboard = 'pasted-text';
+    rightClick(el);
+    await sleep(50);
+    ok(!writes(id).includes('pasted-text'), 'pasted while the program owns the mouse');
+    rightClick(el, { shiftKey: true });
+    await until(() => writes(id).includes('pasted-text'), 'Shift+right click paste');
+    T.data(id, '\x1b[?1000l');
+    await until(() => term.modes.mouseTrackingMode === 'none', 'mouse tracking off');
+  });
+
+  test('Ctrl+C copies a selection, otherwise sends ^C', async () => {
+    const id = T.lastTab;
+    const term = activeTerm();
+    T.data(id, '\r\nhello world\r\n');
+    await until(() => screenText(term).includes('hello world'), 'text on screen');
+    const before = writes(id).length;
+    term.select(0, screenText(term).lastIndexOf('hello world'), 5);
+    ok(term.hasSelection(), 'selection');
+    T.clipboard = ''; // before copy-on-select (150 ms) could fill it
+    key(term.textarea, { key: 'c', code: 'KeyC', ctrlKey: true, keyCode: 67 });
+    await until(() => !term.hasSelection(), 'selection cleared by the copy');
+    eq(T.clipboard, 'hello', 'clipboard');
+    eq($('toast').textContent, 'Đã copy', 'toast');
+    await sleep(30);
+    eq(writes(id).slice(before), '', 'sent while copying');
+
+    key(term.textarea, { key: 'c', code: 'KeyC', ctrlKey: true, keyCode: 67 });
+    await until(() => writes(id).length > before, '^C');
+    eq(writes(id).slice(before), '\x03', 'sent');
+  });
+
+  test('session dialog saves and connects', async () => {
+    $('new-session').click();
+    ok($('session-dialog').open, 'dialog open');
+    const f = $('session-form');
+    const fld = (n) => f.elements.namedItem(n);
+    fld('name').value = 'gamma';
+    fld('host').value = 'h1';
+    fld('port').value = '2200';
+    fld('user').value = 'u1';
+    f.querySelector('button[value="connect"]').click();
+    await until(() => calls('SaveSession').length === 1, 'save');
+    eq(calls('SaveSession')[0].args[0],
+      { id: '', name: 'gamma', host: 'h1', port: 2200, user: 'u1', key_path: '' }, 'saved');
+    await until(() => $('session-list').children.length === 3, 'list refresh');
+    ok(!$('session-dialog').open, 'dialog closed');
+    await until(() => calls('Connect').some((c) => c.args[0].session_id === T.lastSaved), 'connect');
+    await until(() => $('tabs').children.length === 2, 'second tab');
+  });
+
+  test('a quick-connect tab can be saved as a server', async () => {
+    $('quick-input').value = 'root@[fd00::1]:2200';
+    $('quick-form').requestSubmit();
+    await until(() => $('tabs').children.length === 3, 'third tab');
+    rightClick($('tabs').children[2]);
+    const item = [...$('menu').querySelectorAll('button')].find((b) => b.textContent === 'Lưu thành server…');
+    ok(item, 'menu item');
+    item.click();
+    ok($('session-dialog').open, 'dialog open');
+    const f = $('session-form');
+    eq(['host', 'port', 'user'].map((n) => f.elements.namedItem(n).value), ['fd00::1', '2200', 'root'], 'fields');
+    $('session-dialog').close();
+  });
+
+  test('Ctrl+Shift+W closes tabs, then the welcome screen returns', async () => {
+    const ids = [];
+    while ($('tabs').children.length) {
+      const n = $('tabs').children.length;
+      key(activeTerm().textarea, { key: 'W', code: 'KeyW', ctrlKey: true, shiftKey: true, keyCode: 87 });
+      await sleep(30);
+      eq($('tabs').children.length, n - 1, 'tabs after one Ctrl+Shift+W');
+      ids.push(calls('CloseTab').at(-1).args[0]);
+    }
+    eq(ids.length, 3, 'tabs closed');
+    ok(!$('welcome').hidden, 'welcome screen visible');
+    eq($('status-text').textContent, 'Chưa có phiên nào', 'status');
+    eq(document.querySelectorAll('.term').length, 0, 'terminals left behind');
+    // Late events for a closed tab are dropped.
+    T.emit('tab:state', { id: ids[0], title: 'x', target: 'y', state: 'closed' });
+    T.data(ids[0], 'late');
+    await sleep(30);
+    eq($('tabs').children.length, 0, 'tabs after late events');
+  });
+
+  async function run() {
+    const results = [];
+    for (const t of tests) {
+      try {
+        await t.fn();
+        results.push({ name: t.name, ok: true });
+      } catch (e) {
+        results.push({ name: t.name, ok: false, err: String((e && e.message) || e) });
+      }
+    }
+    const out = document.createElement('pre');
+    out.id = 'uitest-results';
+    // ASCII only, so the console encoding of the runner cannot mangle it.
+    out.textContent = JSON.stringify(results)
+      .replace(/[\u007f-￿]/g, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
+    document.body.append(out);
+  }
+
+  window.addEventListener('error', (e) => {
+    const out = document.createElement('pre');
+    out.id = 'uitest-page-error';
+    out.textContent = String(e.message);
+    document.body.append(out);
+  });
+  document.addEventListener('DOMContentLoaded', () => setTimeout(run, 50));
+})();
