@@ -56,6 +56,7 @@ func defaultPaths() (appPaths, error) {
 }
 
 func main() {
+	holdAppMutex()
 	paths, err := defaultPaths()
 	if err != nil {
 		fatal(paths, err)
