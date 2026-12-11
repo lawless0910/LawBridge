@@ -1,7 +1,15 @@
-# Builds standalone lawbridge binaries into dist/.
+# Builds standalone LawBridge binaries into dist/.
 #
-# The output is a single static executable per target (CGO disabled): copy it
-# to any machine of that OS/arch and run it; nothing else needs installing.
+# Every binary is a single static executable (CGO disabled): copy it to any
+# machine of that OS/arch and run it; nothing else needs installing.
+#
+#   LawBridge-windows-<arch>.exe     desktop app, Windows targets only (it
+#                                    uses the WebView2 runtime that ships
+#                                    with Windows 10/11)
+#   lawbridge-cli-<os>-<arch>[.exe]  command-line tool
+#
+# The names differ by more than case: Windows file names are not
+# case-sensitive.
 #
 # Usage:
 #   powershell -ExecutionPolicy Bypass -File scripts\build.ps1
@@ -27,20 +35,30 @@ try {
 
     $saved = @{ GOOS = $env:GOOS; GOARCH = $env:GOARCH; CGO_ENABLED = $env:CGO_ENABLED }
     $env:CGO_ENABLED = '0'
-    $ldflags = "-s -w -X github.com/lawless0910/LawBridge/internal/buildinfo.Version=$Version"
+    $setVersion = "-X github.com/lawless0910/LawBridge/internal/buildinfo.Version=$Version"
     $built = @()
     try {
         foreach ($t in $Targets) {
             $os, $arch = $t.Split('/')
-            $ext = ''
-            if ($os -eq 'windows') { $ext = '.exe' }
-            $out = Join-Path $dist "lawbridge-$os-$arch$ext"
             $env:GOOS = $os
             $env:GOARCH = $arch
-            & go build -trimpath -ldflags $ldflags -o $out ./cmd/lawbridge
-            if ($LASTEXITCODE -ne 0) { throw "build failed for $t" }
+            $ext = ''
+            if ($os -eq 'windows') { $ext = '.exe' }
+
+            $out = Join-Path $dist "lawbridge-cli-$os-$arch$ext"
+            & go build -trimpath -ldflags "-s -w $setVersion" -o $out ./cmd/lawbridge
+            if ($LASTEXITCODE -ne 0) { throw "CLI build failed for $t" }
             $built += $out
             Write-Host "built $out"
+
+            # Wails needs cgo on every OS except Windows.
+            if ($os -eq 'windows') {
+                $out = Join-Path $dist "LawBridge-$os-$arch.exe"
+                & go build -tags desktop,production -trimpath -ldflags "-s -w -H windowsgui $setVersion" -o $out ./cmd/lawbridge-gui
+                if ($LASTEXITCODE -ne 0) { throw "desktop app build failed for $t" }
+                $built += $out
+                Write-Host "built $out"
+            }
         }
     }
     finally {
@@ -51,7 +69,7 @@ try {
     }
 
     # Checksums so a copied binary can be verified on the target machine:
-    #   Get-FileHash lawbridge-windows-amd64.exe -Algorithm SHA256
+    #   Get-FileHash LawBridge-windows-amd64.exe -Algorithm SHA256
     $sums = foreach ($f in $built) {
         '{0}  {1}' -f (Get-FileHash $f -Algorithm SHA256).Hash.ToLower(), (Split-Path -Leaf $f)
     }
