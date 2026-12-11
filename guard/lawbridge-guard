@@ -544,6 +544,11 @@ REVERT_DONE=0
 session_end() {
 	((REVERT_DONE)) && return
 	REVERT_DONE=1
+	# Nothing may cut the revert short. At shutdown the stop signal comes
+	# while the connection drops: its trap would exit in the middle, and
+	# the EXIT trap then skips a revert already started. SIGKILL is left
+	# to ExecStopPost.
+	trap '' HUP INT TERM
 	revert_session "$SID"
 	rm -f -- "$RUN"/env.* "$SESSION_FILE"
 	: >"$REVERTED_FLAG"
