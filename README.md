@@ -24,6 +24,11 @@ LawBridge for Windows: saved servers on the left, one SSH terminal per tab.
 
 - Log in with an SSH key, the Windows OpenSSH agent, or a password typed when
   connecting. Passwords and passphrases are never stored.
+- Choose a key file per saved server, or for quick connect (`user@host[:port]`)
+  with the key button beside the box; quick connect keeps using that key until
+  you clear it. Without a key file, LawBridge tries the agent, then
+  `id_ed25519`, `id_ecdsa` and `id_rsa` in `~/.ssh`. PuTTY `.ppk` keys must be
+  exported to OpenSSH format with PuTTYgen first.
 - The first connection to a server shows its host key fingerprint for you to
   confirm. If a server's key changes later, LawBridge refuses to connect; there
   is no override.

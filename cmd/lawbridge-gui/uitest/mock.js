@@ -19,6 +19,7 @@
     maxInflight: 0,
     lastTab: '',
     lastSaved: '',
+    pickResult: '', // what the key file dialog returns ('' = cancelled)
     sessions: [
       { id: 's1', name: 'alpha', host: '10.10.0.11', port: 22, user: 'root', key_path: '' },
       { id: 's2', name: 'beta', host: 'fd00::25', port: 2222, user: 'admin', key_path: '' },
@@ -112,7 +113,10 @@
     Ack: async (...a) => record('Ack', ...a),
     CloseTab: async (...a) => record('CloseTab', ...a),
     AnswerPrompt: async (...a) => record('AnswerPrompt', ...a),
-    PickKeyFile: async () => '',
+    PickKeyFile: async () => {
+      record('PickKeyFile');
+      return T.pickResult;
+    },
     OpenConfigDir: async () => {},
   } } };
 })();

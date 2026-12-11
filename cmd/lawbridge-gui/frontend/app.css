@@ -116,6 +116,25 @@ input[type=number]::-webkit-inner-spin-button { opacity: .4; }
 .quick .label { display: block; margin-bottom: 6px; }
 .quick-row { display: flex; gap: 6px; }
 
+/* Key chosen for quick connect */
+.key-pick { color: var(--text-2); }
+.key-pick.on { color: var(--accent); border-color: rgba(47, 211, 190, .45); background: var(--accent-soft); }
+.key-chip {
+  display: flex; align-items: center; gap: 6px; max-width: 100%;
+  margin: 8px 0 0; padding: 2px 3px 2px 8px;
+  background: var(--accent-soft); border: 1px solid rgba(47, 211, 190, .3); border-radius: 999px;
+}
+.key-chip > .ico { width: 13px; height: 13px; color: var(--accent); }
+.key-chip-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; color: var(--text); text-align: left; }
+.key-chip-clear {
+  display: inline-flex; align-items: center; justify-content: center; flex: none;
+  width: 20px; height: 20px; padding: 0; border: 0; border-radius: 50%;
+  background: none; color: var(--text-3); cursor: pointer;
+}
+.key-chip-clear:hover { background: var(--surface-3); color: var(--text); }
+.key-chip-clear .ico { width: 12px; height: 12px; }
+.welcome .key-chip { display: inline-flex; max-width: min(420px, 100%); margin-top: 10px; }
+
 .section-head { display: flex; align-items: center; justify-content: space-between; padding: 12px 10px 6px 14px; }
 .count { font-weight: 500; color: var(--text-3); letter-spacing: 0; }
 .filter-wrap { position: relative; margin: 0 14px 8px; }
@@ -185,7 +204,8 @@ input[type=number]::-webkit-inner-spin-button { opacity: .4; }
 .term .xterm .xterm-viewport { background-color: var(--term-bg); scrollbar-width: thin; }
 
 /* ---------- Welcome ---------- */
-.welcome { position: absolute; inset: 0; overflow-y: auto; display: grid; place-items: center; padding: 32px 24px; background: var(--term-bg); }
+/* minmax(0, 1fr): long unbreakable content (a key file name) must not widen the column past the window */
+.welcome { position: absolute; inset: 0; overflow-y: auto; display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; padding: 32px 24px; background: var(--term-bg); }
 .welcome-inner { width: min(560px, 100%); text-align: center; }
 .welcome-logo { width: 64px; height: 64px; }
 .welcome h1 { margin: 14px 0 6px; font-size: 22px; font-weight: 650; }

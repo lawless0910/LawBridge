@@ -49,9 +49,17 @@
       <label class="label" for="quick-input">Kết nối nhanh</label>
       <div class="quick-row">
         <input id="quick-input" class="input mono" placeholder="root@10.0.0.5:22" spellcheck="false">
+        <button class="btn btn-square key-pick" id="quick-key-pick" type="button" aria-label="Chọn SSH key">
+          <svg class="ico"><use href="#i-key"/></svg>
+        </button>
         <button class="btn btn-primary btn-square" type="submit" title="Kết nối (Enter)" aria-label="Kết nối">
           <svg class="ico"><use href="#i-arrow"/></svg>
         </button>
+      </div>
+      <div class="key-chip" id="quick-key" hidden>
+        <svg class="ico" aria-hidden="true"><use href="#i-key"/></svg>
+        <span class="key-chip-name mono"></span>
+        <button class="key-chip-clear" type="button" title="Bỏ key này" aria-label="Bỏ key này"><svg class="ico"><use href="#i-x"/></svg></button>
       </div>
       <p class="field-error" id="quick-error" hidden></p>
     </form>
@@ -94,8 +102,16 @@
           <p class="muted">Nhập <span class="mono">user@host</span> hoặc chọn một server đã lưu. Mỗi phiên SSH mở trong một tab riêng.</p>
           <form class="welcome-form" id="welcome-form" autocomplete="off">
             <input id="welcome-input" class="input input-lg mono" placeholder="root@10.0.0.5:22" spellcheck="false">
+            <button class="btn btn-lg key-pick" id="welcome-key-pick" type="button">
+              <svg class="ico"><use href="#i-key"/></svg> SSH key
+            </button>
             <button class="btn btn-primary btn-lg" type="submit">Kết nối</button>
           </form>
+          <div class="key-chip" id="welcome-key" hidden>
+            <svg class="ico" aria-hidden="true"><use href="#i-key"/></svg>
+            <span class="key-chip-name mono"></span>
+            <button class="key-chip-clear" type="button" title="Bỏ key này" aria-label="Bỏ key này"><svg class="ico"><use href="#i-x"/></svg></button>
+          </div>
           <p class="field-error" id="welcome-error" hidden></p>
           <div class="recent" id="recent"></div>
           <dl class="shortcuts">

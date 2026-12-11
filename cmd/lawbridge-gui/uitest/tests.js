@@ -241,6 +241,57 @@
     $('session-dialog').close();
   });
 
+  test('quick connect uses the chosen SSH key until it is cleared', async () => {
+    const key = 'C:\\Users\\me\\.ssh\\prod_ed25519';
+    const chips = () => ['quick-key', 'welcome-key'].map((id) => $(id));
+    const lastConnect = () => calls('Connect').at(-1).args[0];
+    const menuItem = (tab, label) => {
+      rightClick(tab);
+      return [...$('menu').querySelectorAll('button')].find((b) => b.textContent === label);
+    };
+    ok(chips().every((c) => c.hidden), 'no key chosen at first');
+
+    T.pickResult = key;
+    $('quick-key-pick').click();
+    await until(() => !$('quick-key').hidden, 'chip');
+    for (const c of chips()) {
+      ok(!c.hidden, c.id + ' shown');
+      eq(c.querySelector('.key-chip-name').textContent, 'prod_ed25519', c.id + ' name');
+    }
+    ok($('quick-key-pick').classList.contains('on') && $('welcome-key-pick').classList.contains('on'), 'buttons marked');
+    ok(document.activeElement === $('quick-input'), 'focus back in the input');
+
+    $('quick-input').value = 'u@h1';
+    $('quick-form').requestSubmit();
+    await until(() => $('tabs').children.length === 4, 'tab with key');
+    eq([lastConnect().target, lastConnect().key_path], ['u@h1', key], 'connect request');
+    ok(!$('quick-key').hidden, 'key still chosen after connecting');
+    eq(localStorage.getItem('lb.quickKey'), key, 'remembered');
+
+    // The tab keeps its key when duplicated or saved as a server.
+    menuItem($('tabs').children[3], 'Nhân bản tab').click();
+    await until(() => $('tabs').children.length === 5, 'duplicate');
+    eq([lastConnect().target, lastConnect().key_path], ['u@h1', key], 'duplicate request');
+    menuItem($('tabs').children[3], 'Lưu thành server…').click();
+    eq($('session-form').elements.namedItem('key_path').value, key, 'saved server key');
+    $('session-dialog').close();
+
+    // Cancelling the file dialog keeps the key; the chip's × clears it.
+    T.pickResult = '';
+    $('welcome-key-pick').click();
+    await until(() => calls('PickKeyFile').length === 2, 'second pick');
+    await sleep(10);
+    ok(!$('quick-key').hidden, 'kept after cancel');
+    $('quick-key').querySelector('.key-chip-clear').click();
+    ok(chips().every((c) => c.hidden), 'chips hidden after clearing');
+    ok(!$('quick-key-pick').classList.contains('on'), 'button unmarked');
+    eq(localStorage.getItem('lb.quickKey'), '', 'forgotten');
+    $('quick-input').value = 'u@h2';
+    $('quick-form').requestSubmit();
+    await until(() => $('tabs').children.length === 6, 'tab without key');
+    eq([lastConnect().target, 'key_path' in lastConnect()], ['u@h2', false], 'connect without key');
+  });
+
   test('Ctrl+Shift+W closes tabs, then the welcome screen returns', async () => {
     const ids = [];
     while ($('tabs').children.length) {
@@ -250,7 +301,7 @@
       eq($('tabs').children.length, n - 1, 'tabs after one Ctrl+Shift+W');
       ids.push(calls('CloseTab').at(-1).args[0]);
     }
-    eq(ids.length, 3, 'tabs closed');
+    eq(ids.length, 6, 'tabs closed');
     ok(!$('welcome').hidden, 'welcome screen visible');
     eq($('status-text').textContent, 'Chưa có phiên nào', 'status');
     eq(document.querySelectorAll('.term').length, 0, 'terminals left behind');
@@ -259,6 +310,20 @@
     T.data(ids[0], 'late');
     await sleep(30);
     eq($('tabs').children.length, 0, 'tabs after late events');
+  });
+
+  test('a long key file name is cut short, not widening the welcome screen', async () => {
+    const w = $('welcome');
+    ok(!w.hidden, 'welcome screen visible');
+    T.pickResult = 'C:\\keys\\' + 'k'.repeat(300);
+    $('welcome-key-pick').click();
+    await until(() => !$('welcome-key').hidden, 'chip');
+    const name = $('welcome-key').querySelector('.key-chip-name');
+    ok(name.scrollWidth > name.clientWidth, 'name cut short');
+    ok(w.scrollWidth <= w.clientWidth, `welcome screen ${w.scrollWidth}px wide, room for ${w.clientWidth}px`);
+    $('welcome-key').querySelector('.key-chip-clear').click();
+    ok($('welcome-key').hidden, 'cleared');
+    ok(document.activeElement === $('welcome-input'), 'focus in the welcome input');
   });
 
   async function run() {

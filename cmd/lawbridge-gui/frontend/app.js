@@ -108,6 +108,7 @@
     withdrawn: new Set(), // prompt:done that arrived before its prompt
     fontSize: clamp(parseInt(pref('lb.fontSize') || '14', 10) || 14, 9, 28),
     windowTitle: '',
+    quickKey: pref('lb.quickKey') || '', // key file for quick connect, kept until cleared
   };
 
   const FONT = '"Cascadia Mono", "Cascadia Code", Consolas, "DejaVu Sans Mono", monospace';
@@ -335,7 +336,7 @@
       throw e;
     }
     const tab = {
-      id: st.id, state: st, el, term, fit,
+      id: st.id, req, state: st, el, term, fit,
       btn: null, dot: null, label: null,
       queue: [], sending: false,
       unacked: 0, ackTimer: 0, resizeTimer: 0, copyTimer: 0,
@@ -494,8 +495,9 @@
 
   function duplicateTab(tab) {
     const s = tab.state;
-    openTab(s.session_id ? { session_id: s.session_id } : { target: s.target })
-      .catch((e) => toast(errText(e), true));
+    const req = s.session_id ? { session_id: s.session_id } : { target: s.target };
+    if (!s.session_id && tab.req.key_path) req.key_path = tab.req.key_path;
+    openTab(req).catch((e) => toast(errText(e), true));
   }
 
   function reconnectTab(tab) {
@@ -513,7 +515,7 @@
     if (!s.session_id) {
       items.push({
         label: 'Lưu thành server…',
-        run: () => openSessionDialog(null, { ...splitTarget(s.target), name: '' }),
+        run: () => openSessionDialog(null, { ...splitTarget(s.target), name: '', key_path: tab.req.key_path || '' }),
       });
     }
     items.push('-', { label: 'Đóng tab', run: () => closeTab(tab.id) });
@@ -708,6 +710,40 @@
     renderTargetHistory();
   }
 
+  const baseName = (p) => p.split(/[\\/]/).pop() || p;
+
+  // The key chosen for quick connect shows under both quick-connect boxes
+  // and stays chosen, across restarts, until cleared. Without one, Go tries
+  // ssh-agent and the default keys in ~/.ssh.
+  function setQuickKey(path) {
+    S.quickKey = (path || '').trim();
+    pref('lb.quickKey', S.quickKey);
+    renderQuickKey();
+  }
+
+  function renderQuickKey() {
+    const k = S.quickKey;
+    for (const chip of document.querySelectorAll('.key-chip')) {
+      chip.hidden = !k;
+      chip.title = k ? 'Kết nối nhanh dùng key ' + k : '';
+      chip.querySelector('.key-chip-name').textContent = k ? baseName(k) : '';
+    }
+    for (const b of document.querySelectorAll('.key-pick')) {
+      b.classList.toggle('on', !!k);
+      b.title = k ? `Đổi SSH key (đang dùng ${baseName(k)})` : 'Chọn SSH key cho kết nối nhanh';
+    }
+  }
+
+  async function pickQuickKey(input) {
+    try {
+      const p = await api().PickKeyFile();
+      if (p) setQuickKey(p);
+    } catch (e) {
+      toast(errText(e), true);
+    }
+    input.focus();
+  }
+
   async function quickConnect(input, errEl) {
     const target = input.value.trim();
     errEl.hidden = true;
@@ -715,8 +751,10 @@
       input.focus();
       return;
     }
+    const req = { target };
+    if (S.quickKey) req.key_path = S.quickKey;
     try {
-      await openTab({ target });
+      await openTab(req);
       rememberTarget(target);
       input.value = '';
     } catch (e) {
@@ -915,6 +953,14 @@
     });
     $('quick-input').setAttribute('list', 'recent-targets');
     $('welcome-input').setAttribute('list', 'recent-targets');
+    $('quick-key-pick').addEventListener('click', () => pickQuickKey($('quick-input')));
+    $('welcome-key-pick').addEventListener('click', () => pickQuickKey($('welcome-input')));
+    for (const b of document.querySelectorAll('.key-chip-clear')) {
+      b.addEventListener('click', () => {
+        setQuickKey('');
+        b.closest('form, .welcome-inner').querySelector('input').focus();
+      });
+    }
 
     $('new-session').addEventListener('click', () => openSessionDialog());
     $('tab-new').addEventListener('click', focusQuick);
@@ -1006,6 +1052,7 @@
     bindUI();
     toggleSidebar(pref('lb.sidebarHidden') === '1');
     renderTargetHistory();
+    renderQuickKey();
     showStage(false);
     updateStatus();
     try {
