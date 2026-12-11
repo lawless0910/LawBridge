@@ -11,6 +11,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -425,5 +426,48 @@ func TestExitMessage(t *testing.T) {
 	}
 	if got := exitMessage(&ssh.ExitMissingError{}); got != "Mất kết nối tới server" {
 		t.Error(got)
+	}
+}
+
+func TestConnectAliasThroughJump(t *testing.T) {
+	bastion := sshtest.Start(t, sshtest.Options{Password: "pw", DirectTCPIP: true})
+	target := sshtest.Start(t, sshtest.Options{Password: "pw"})
+	m, ui, st := setup(t, target)
+	ui.answer = trustAndPassword("pw")
+	conf := filepath.Join(t.TempDir(), "config")
+	os.WriteFile(conf, []byte(fmt.Sprintf(
+		"Host lab\n  HostName 127.0.0.1\n  Port %d\n  User tester\n  ProxyJump bastion\n"+
+			"Host bastion\n  HostName 127.0.0.1\n  Port %d\n  User tester\n", target.Port(), bastion.Port())), 0o600)
+	m.opts.SSHConfig = conf
+
+	s, err := m.Connect(ConnectRequest{Target: "lab", Cols: 80, Rows: 24})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Title != "lab" || s.Target != fmt.Sprintf("tester@127.0.0.1:%d", target.Port()) {
+		t.Errorf("title %q target %q", s.Title, s.Target)
+	}
+	ui.waitState(s.ID, StateConnected)
+	ui.waitOutput(s.ID, fmt.Sprintf("qua tester@127.0.0.1:%d", bastion.Port()))
+	want := fmt.Sprintf("direct-tcpip 127.0.0.1:%d", target.Port())
+	if !slices.Contains(bastion.Events(), want) {
+		t.Errorf("bastion events %v, want %q", bastion.Events(), want)
+	}
+
+	// A saved session's own jump list replaces the config's.
+	saved, err := st.Save(store.Session{Host: "lab", User: "tester", Port: target.Port(), Jump: "none"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s2, err := m.Connect(ConnectRequest{SessionID: saved.ID, Cols: 80, Rows: 24})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ui.waitState(s2.ID, StateConnected)
+	if c := strings.Count(strings.Join(bastion.Events(), "\n"), "direct-tcpip "); c != 1 {
+		t.Errorf("jump none still went through the bastion (%d channels)", c)
+	}
+	if _, err := st.Save(store.Session{Host: "h", User: "u", Jump: "a@"}); err == nil {
+		t.Error("bad jump host saved")
 	}
 }

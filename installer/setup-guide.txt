@@ -66,13 +66,20 @@ này (hoặc riêng file .exe) sang máy cần dùng rồi làm theo các bướ
   - Key có passphrase: LawBridge hỏi passphrase khi kết nối, không lưu lại.
   - Key PuTTY (.ppk) chưa dùng được: mở PuTTYgen, Load file .ppk, chọn
     Conversions > Export OpenSSH key, rồi chọn file vừa xuất trong LawBridge.
+  - File %UserProfile%\.ssh\config (nếu có) được dùng như OpenSSH: gõ tên
+    Host trong đó (vd: node1) vào ô kết nối nhanh, LawBridge lấy HostName,
+    User, Port, IdentityFile và ProxyJump từ file này.
 
 
 5. LƯU SERVER HAY DÙNG
 
   - Bấm dấu + cạnh "Server đã lưu" (hoặc Ctrl+Shift+N), điền Tên hiển thị,
-    Host, Port, User, SSH key (tuỳ chọn), rồi bấm "Lưu" hoặc
-    "Lưu và kết nối".
+    Host, Port, User, SSH key (tuỳ chọn), Máy trung gian (tuỳ chọn), rồi bấm
+    "Lưu" hoặc "Lưu và kết nối".
+  - Máy trung gian (ProxyJump): server chỉ vào được qua một máy khác thì
+    điền máy đó, vd root@bastion; nhiều máy thì cách nhau dấu phẩy. Để trống
+    là theo ~/.ssh/config; "none" là đi thẳng. Host key của từng máy đều được
+    kiểm tra.
   - Mở một server đã lưu: bấm đúp vào tên, hoặc bấm nút "Mở" cạnh tên.
     Chuột phải vào tên để Sửa, Nhân bản hoặc Xoá.
   - Đang ở tab kết nối nhanh: chuột phải vào tab, chọn "Lưu thành server…".

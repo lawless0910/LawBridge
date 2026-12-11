@@ -246,6 +246,7 @@
     fld('port').value = v.port && v.port !== 22 ? String(v.port) : '';
     fld('user').value = v.user || '';
     fld('key_path').value = v.key_path || '';
+    fld('jump').value = v.jump || '';
     $('session-error').hidden = true;
     $('session-dialog').showModal();
     (v.host ? fld('name') : fld('host')).focus();
@@ -278,6 +279,7 @@
         port,
         user,
         key_path: fld('key_path').value.trim(),
+        jump: fld('jump').value.trim(),
       });
       $('session-dialog').close();
       await loadSessions();

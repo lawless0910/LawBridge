@@ -48,6 +48,7 @@ func (a *App) startup(ctx context.Context) {
 		Store:         a.store,
 		HostKeys:      sshx.NewHostKeys(a.paths.KnownHosts, a.paths.UserKnownHosts),
 		KeyDir:        a.paths.KeyDir,
+		SSHConfig:     a.paths.SSHConfig,
 		UseAgent:      true,
 		ClientVersion: clientVersion(buildinfo.Version),
 		Uplink: &desktop.UplinkOptions{

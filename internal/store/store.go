@@ -15,6 +15,7 @@ import (
 	"sync"
 	"unicode/utf8"
 
+	"github.com/lawless0910/LawBridge/internal/sshhost"
 	"github.com/lawless0910/LawBridge/internal/sshx"
 )
 
@@ -26,6 +27,8 @@ type Session struct {
 	Port    int    `json:"port"`
 	User    string `json:"user"`
 	KeyPath string `json:"key_path,omitempty"`
+	// Jump is the ProxyJump list (host,host or none); "" uses ~/.ssh/config.
+	Jump string `json:"jump,omitempty"`
 }
 
 // Target returns the session's SSH target.
@@ -145,10 +148,14 @@ func (s *Store) Save(in Session) (Session, error) {
 	in.Host = strings.TrimSpace(in.Host)
 	in.User = strings.TrimSpace(in.User)
 	in.KeyPath = strings.TrimSpace(in.KeyPath)
+	in.Jump = strings.TrimSpace(in.Jump)
 	if in.Port == 0 {
 		in.Port = sshx.DefaultPort
 	}
 	if err := in.Target().Validate(); err != nil {
+		return Session{}, err
+	}
+	if err := sshhost.ValidJump(in.Jump); err != nil {
 		return Session{}, err
 	}
 	if in.Name == "" {

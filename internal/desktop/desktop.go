@@ -17,10 +17,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/lawless0910/LawBridge/internal/sshhost"
 	"github.com/lawless0910/LawBridge/internal/sshx"
 	"github.com/lawless0910/LawBridge/internal/store"
 	"github.com/lawless0910/LawBridge/internal/uplink"
@@ -60,16 +62,20 @@ type Emitter interface {
 
 // Options configures a Manager.
 type Options struct {
-	Emitter       Emitter
-	Store         *store.Store
-	HostKeys      *sshx.HostKeys
-	KeyDir        string // default identities (~/.ssh); "" disables
+	Emitter  Emitter
+	Store    *store.Store
+	HostKeys *sshx.HostKeys
+	KeyDir   string // default identities (~/.ssh); "" disables
+	// SSHConfig is the OpenSSH client config (~/.ssh/config) that
+	// aliases, users, ports, keys and ProxyJump come from; "" means none.
+	SSHConfig     string
 	UseAgent      bool
 	ClientVersion string
 
 	FlowLimit int
 	FlowWait  time.Duration
-	// DialConfig, if set, adjusts each connection's config (tests).
+	// DialConfig, if set, adjusts the config of every host a tab
+	// connects to, jump hosts included (tests).
 	DialConfig func(*sshx.Config)
 	// Uplink enables the Internet button; nil disables it.
 	Uplink *UplinkOptions
@@ -154,6 +160,7 @@ type tab struct {
 // Connect creates a tab and starts connecting it in the background.
 func (m *Manager) Connect(req ConnectRequest) (TabState, error) {
 	t := &tab{m: m, id: newID(), cols: 80, rows: 24}
+	var arg, jump string
 	if req.SessionID != "" {
 		if m.opts.Store == nil {
 			return TabState{}, errors.New("không có kho phiên đã lưu")
@@ -162,26 +169,50 @@ func (m *Manager) Connect(req ConnectRequest) (TabState, error) {
 		if err != nil {
 			return TabState{}, fmt.Errorf("không tìm thấy phiên đã lưu: %w", err)
 		}
-		t.target, t.keyPath, t.title, t.session = s.Target(), s.KeyPath, s.Name, s.ID
+		// The port only when it is not 22, so a Port line in
+		// ~/.ssh/config still applies to sessions saved with the default.
+		arg, jump = s.Target().String(), s.Jump
+		t.keyPath, t.title, t.session = s.KeyPath, s.Name, s.ID
 	} else {
-		target, err := sshx.ParseTarget(req.Target)
+		typed, err := sshx.ParseTarget(req.Target)
 		if err != nil {
 			return TabState{}, fmt.Errorf("địa chỉ không hợp lệ: %v", err)
 		}
-		if target.User == "" {
-			return TabState{}, errors.New("hãy nhập cả user, ví dụ root@10.0.0.5")
-		}
-		t.target, t.keyPath, t.title = target, strings.TrimSpace(req.KeyPath), target.String()
+		arg = strings.TrimSpace(req.Target)
+		t.keyPath, t.title = strings.TrimSpace(req.KeyPath), typed.String()
 	}
-	if err := t.target.Validate(); err != nil {
-		return TabState{}, fmt.Errorf("địa chỉ không hợp lệ: %v", err)
+	cfg, err := m.resolver().Resolve(arg, jump)
+	switch {
+	case errors.Is(err, sshhost.ErrNoUser):
+		return TabState{}, errors.New("hãy nhập cả user, ví dụ root@10.0.0.5 (hoặc đặt User cho máy này trong ~/.ssh/config)")
+	case err != nil:
+		return TabState{}, fmt.Errorf("không kết nối được tới %s: %v", arg, err)
 	}
+	if t.keyPath != "" {
+		cfg.Auth.KeyFiles = append([]string{t.keyPath}, cfg.Auth.KeyFiles...)
+	}
+	t.dial, t.target = cfg, cfg.Target
 	t.state = TabState{ID: t.id, Title: t.title, Target: t.target.String(), SessionID: t.session, State: StateClosed}
 	m.mu.Lock()
 	m.tabs[t.id] = t
 	m.mu.Unlock()
 	t.start(req.Cols, req.Rows)
 	return t.snapshot(), nil
+}
+
+func (m *Manager) resolver() sshhost.Resolver {
+	return sshhost.Resolver{ConfigPath: m.opts.SSHConfig, KeyDir: m.opts.KeyDir, UseAgent: m.opts.UseAgent}
+}
+
+// cloneChain copies a config and its jump hosts, so each connection
+// attempt fills in its own.
+func cloneChain(c sshx.Config) sshx.Config {
+	c.Auth.KeyFiles = slices.Clone(c.Auth.KeyFiles)
+	if c.Jump != nil {
+		j := cloneChain(*c.Jump)
+		c.Jump = &j
+	}
+	return c
 }
 
 func (m *Manager) get(id string) (*tab, error) {
@@ -396,25 +427,24 @@ func (t *tab) run(ctx context.Context, cancel context.CancelFunc, gen int) {
 		s.State, s.Message, s.HostKey, s.ServerVersion, s.ConnectedAt = StateConnecting, "", "", "", 0
 		s.Internet = InternetState{}
 	})
-	t.print(gen, dim(fmt.Sprintf("Đang kết nối tới %s …", t.target))+"\r\n")
+	cfg := cloneChain(t.dial)
+	var via []string
+	for c := cfg.Jump; c != nil; c = c.Jump {
+		via = append([]string{c.Target.String()}, via...)
+	}
+	start := fmt.Sprintf("Đang kết nối tới %s", t.target)
+	if len(via) > 0 {
+		start += " qua " + strings.Join(via, " → ")
+	}
+	t.print(gen, dim(start+" …")+"\r\n")
 
-	cfg := sshx.Config{
-		Target:   t.target,
-		HostKeys: t.m.opts.HostKeys,
-		Prompter: &tabPrompter{p: t.m.prompts, tabID: t.id},
-		Auth: sshx.AuthOptions{
-			DefaultKeyDir: t.m.opts.KeyDir,
-			UseAgent:      t.m.opts.UseAgent,
-			AllowPassword: true,
-		},
-		ClientVersion: t.m.opts.ClientVersion,
-	}
-	if t.keyPath != "" {
-		cfg.Auth.KeyFiles = []string{t.keyPath}
-	}
-	if t.m.opts.DialConfig != nil {
-		t.m.opts.DialConfig(&cfg)
-	}
+	prompter := &tabPrompter{p: t.m.prompts, tabID: t.id}
+	sshhost.Each(&cfg, func(c *sshx.Config) {
+		c.HostKeys, c.Prompter, c.ClientVersion = t.m.opts.HostKeys, prompter, t.m.opts.ClientVersion
+		if t.m.opts.DialConfig != nil {
+			t.m.opts.DialConfig(c)
+		}
+	})
 
 	client, err := sshx.Dial(ctx, cfg)
 	if err != nil {
