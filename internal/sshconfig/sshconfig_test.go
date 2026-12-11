@@ -159,6 +159,9 @@ func TestMissingFileIsEmpty(t *testing.T) {
 	if h := c.Lookup("x"); h.HostName != "x" || h.User != "" || h.Port != 0 {
 		t.Errorf("%+v", h)
 	}
+	if c, err := Load(""); err != nil || c.Lookup("x").HostName != "x" {
+		t.Errorf("no path: %v", err)
+	}
 }
 
 func TestBadLines(t *testing.T) {

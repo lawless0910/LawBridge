@@ -73,11 +73,15 @@ type entry struct {
 // maxDepth bounds Include nesting, as in OpenSSH.
 const maxDepth = 16
 
-// Load reads path (normally ~/.ssh/config). A missing file is an empty
-// configuration. Relative Include paths are taken from the folder of path.
+// Load reads path (normally ~/.ssh/config). A missing file, or no path, is
+// an empty configuration. Relative Include paths are taken from the folder
+// of path.
 func Load(path string) (*Config, error) {
 	c := &Config{}
 	c.defaults()
+	if path == "" {
+		return c, nil
+	}
 	f, err := os.Open(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return c, nil
