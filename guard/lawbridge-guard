@@ -357,7 +357,7 @@ proxy_url() { printf 'http://lawbridge:%s@127.0.0.1:%s' "$TOKEN" "$PORT"; }
 compute_no_proxy() {
 	local -a items=(localhost 127.0.0.1 ::1)
 	local h re='^[A-Za-z0-9.:/_-]+$' a
-	for h in "$(hostname 2>/dev/null)" "$(hostname -f 2>/dev/null)"; do
+	for h in "$(hostname 2>/dev/null)" "$(timeout 3 hostname -f 2>/dev/null)"; do
 		[[ -n $h && ${#h} -le 255 && $h =~ $re ]] && items+=("$h")
 	done
 	while read -r a; do
