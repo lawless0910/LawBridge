@@ -5,11 +5,9 @@ import (
 	"fmt"
 	"io"
 	"runtime"
-)
 
-// Version is the release version, set at build time with
-// -ldflags "-X github.com/lawless0910/LawBridge/internal/cli.Version=v0.1.0".
-var Version = "dev"
+	"github.com/lawless0910/LawBridge/internal/buildinfo"
+)
 
 // Exit codes.
 const (
@@ -73,7 +71,7 @@ func usage(w io.Writer) {
 }
 
 func runVersion(_ []string, stdout, _ io.Writer) int {
-	fmt.Fprintf(stdout, "lawbridge %s (%s, %s/%s)\n", Version, runtime.Version(), runtime.GOOS, runtime.GOARCH)
+	fmt.Fprintf(stdout, "lawbridge %s (%s, %s/%s)\n", buildinfo.Version, runtime.Version(), runtime.GOOS, runtime.GOARCH)
 	return ExitOK
 }
 

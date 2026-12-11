@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"strings"
 	"testing"
+
+	"github.com/lawless0910/LawBridge/internal/buildinfo"
 )
 
 func run(args ...string) (code int, stdout, stderr string) {
@@ -18,7 +20,7 @@ func TestVersion(t *testing.T) {
 		if code != ExitOK {
 			t.Fatalf("%s: exit %d", arg, code)
 		}
-		if !strings.HasPrefix(out, "lawbridge "+Version+" ") {
+		if !strings.HasPrefix(out, "lawbridge "+buildinfo.Version+" ") {
 			t.Fatalf("%s: unexpected output %q", arg, out)
 		}
 	}

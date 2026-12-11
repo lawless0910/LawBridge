@@ -27,7 +27,7 @@ try {
 
     $saved = @{ GOOS = $env:GOOS; GOARCH = $env:GOARCH; CGO_ENABLED = $env:CGO_ENABLED }
     $env:CGO_ENABLED = '0'
-    $ldflags = "-s -w -X github.com/lawless0910/LawBridge/internal/cli.Version=$Version"
+    $ldflags = "-s -w -X github.com/lawless0910/LawBridge/internal/buildinfo.Version=$Version"
     $built = @()
     try {
         foreach ($t in $Targets) {
