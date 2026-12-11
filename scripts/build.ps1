@@ -1,25 +1,84 @@
-# Builds standalone LawBridge binaries into dist/.
+# Builds LawBridge into dist/, which holds build output only and is
+# recreated on every run:
 #
-# Every binary is a single static executable (CGO disabled): copy it to any
-# machine of that OS/arch and run it; nothing else needs installing.
+#   dist\LawBridge-<version>\            the desktop app as a portable folder:
+#       LawBridge.exe                    Windows x64 (also runs on Windows 11
+#                                        on Arm)
+#       ARM64\LawBridge.exe              Windows on Arm
+#       README.txt                       for end users (Vietnamese)
+#       THIRD_PARTY_NOTICES.txt          licenses of the code compiled in
+#   dist\LawBridge-Setup-<version>.exe   installer made from that folder by
+#                                        installer\LawBridge.iss (needs Inno
+#                                        Setup 6.6+; skipped with a warning
+#                                        if ISCC.exe is not found)
+#   dist\cli\lawbridge-cli-<os>-<arch>[.exe]   command-line tool
+#   dist\SHA256SUMS
 #
-#   LawBridge-windows-<arch>.exe     desktop app, Windows targets only (it
-#                                    uses the WebView2 runtime that ships
-#                                    with Windows 10/11)
-#   lawbridge-cli-<os>-<arch>[.exe]  command-line tool
-#
-# The names differ by more than case: Windows file names are not
-# case-sensitive.
+# Every executable is static (CGO disabled). The desktop app needs only the
+# WebView2 runtime that ships with Windows 10/11.
 #
 # Usage:
 #   powershell -ExecutionPolicy Bypass -File scripts\build.ps1
 #   powershell -ExecutionPolicy Bypass -File scripts\build.ps1 -Targets windows/amd64,linux/amd64 -Version v0.1.0
+#   powershell -ExecutionPolicy Bypass -File scripts\build.ps1 -Iscc 'D:\Inno Setup 6\ISCC.exe'
 param(
     [string[]]$Targets = @('windows/amd64', 'windows/arm64'),
-    [string]$Version
+    [string]$Version,
+    [string]$Iscc
 )
 
 $root = Split-Path -Parent $PSScriptRoot
+
+# Text for Windows users: UTF-8 with BOM and CRLF line ends, so that every
+# Notepad version shows the Vietnamese text correctly.
+function Write-WindowsText([string]$Path, [string]$Text) {
+    $Text = ($Text -replace "`r`n", "`n") -replace "`n", "`r`n"
+    [IO.File]::WriteAllText($Path, $Text, (New-Object System.Text.UTF8Encoding $true))
+}
+
+# Licenses of everything compiled into the desktop app: Go itself, the Go
+# modules it imports and the vendored xterm.js. GOOS/GOARCH must be set to a
+# Windows target, since imports differ between platforms.
+function Get-Notices {
+    $parts = New-Object System.Collections.Generic.List[string]
+    $add = {
+        param([string]$Title, [string[]]$Files)
+        $body = ($Files | ForEach-Object { [IO.File]::ReadAllText($_).Trim() }) -join "`n`n"
+        $parts.Add(('=' * 78) + "`n" + $Title + "`n" + ('=' * 78) + "`n`n" + $body)
+    }
+    & $add "Go $(& go env GOVERSION) (runtime and standard library)" @(Join-Path (& go env GOROOT) 'LICENSE')
+    $mods = & go list -deps -tags desktop,production -f '{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}}|{{.Dir}}{{end}}{{end}}' ./cmd/lawbridge-gui
+    if ($LASTEXITCODE -ne 0) { throw 'go list failed' }
+    foreach ($m in $mods | Sort-Object -Unique) {
+        $name, $dir = $m.Split('|')
+        $files = @(Get-ChildItem -LiteralPath $dir -File | Where-Object Name -Match '^(LICEN[CS]E|COPYING|NOTICE)' | ForEach-Object FullName)
+        if (-not $files) { throw "no license file for $name in $dir" }
+        & $add $name $files
+    }
+    $vendor = Join-Path $root 'cmd\lawbridge-gui\frontend\vendor\xterm'
+    $versions = @{}
+    foreach ($line in Get-Content (Join-Path $vendor 'VERSIONS.txt')) {
+        if ($line -match '^\s*(@xterm/\S+)\s+(\S+)') { $versions[$Matches[1]] = $Matches[2] }
+    }
+    foreach ($f in Get-ChildItem (Join-Path $vendor 'LICENSE-*.txt')) {
+        $pkg = '@xterm/' + ($f.BaseName -replace '^LICENSE-', '')
+        if (-not $versions[$pkg]) { throw "no version for $pkg in VERSIONS.txt" }
+        & $add "$pkg $($versions[$pkg]) (npm)" @($f.FullName)
+    }
+    "LawBridge includes the following third-party software, under the licenses shown.`n`n" + ($parts -join "`n`n") + "`n"
+}
+
+function Find-Iscc {
+    $cmd = Get-Command ISCC.exe -ErrorAction SilentlyContinue
+    if ($cmd) { return $cmd.Source }
+    # Default locations of a per-user and a machine-wide install.
+    foreach ($base in @("$env:LOCALAPPDATA\Programs", ${env:ProgramFiles(x86)}, $env:ProgramFiles)) {
+        if (-not $base) { continue }
+        $p = Join-Path $base 'Inno Setup 6\ISCC.exe'
+        if (Test-Path -LiteralPath $p) { return $p }
+    }
+}
+
 Push-Location $root
 try {
     if (-not $Version) {
@@ -30,13 +89,27 @@ try {
     }
     $ErrorActionPreference = 'Stop'
 
+    # File names and the installer use "0.1.0" for a tag "v0.1.0"; any other
+    # version (such as a commit hash) is used as is. Windows version info
+    # needs four numbers: 0.1.0.0, or 0.0.0.0 without a version tag.
+    $appVersion = $Version -replace '^v(?=\d)', ''
+    if ($appVersion -notmatch '^[0-9A-Za-z][0-9A-Za-z._+-]*$') { throw "unusable version '$Version'" }
+    $versionInfo = '0.0.0.0'
+    if ($appVersion -match '^(\d+)\.(\d+)\.(\d+)') {
+        $versionInfo = '{0}.{1}.{2}.0' -f $Matches[1], $Matches[2], $Matches[3]
+    }
+
     $dist = Join-Path $root 'dist'
-    New-Item -ItemType Directory -Force $dist | Out-Null
+    if (Test-Path -LiteralPath $dist) { Remove-Item -LiteralPath $dist -Recurse -Force }
+    $portable = Join-Path $dist "LawBridge-$appVersion"
+    $cliDir = Join-Path $dist 'cli'
+    New-Item -ItemType Directory -Force $portable, $cliDir | Out-Null
 
     $saved = @{ GOOS = $env:GOOS; GOARCH = $env:GOARCH; CGO_ENABLED = $env:CGO_ENABLED }
     $env:CGO_ENABLED = '0'
     $setVersion = "-X github.com/lawless0910/LawBridge/internal/buildinfo.Version=$Version"
     $built = @()
+    $notices = $null
     try {
         foreach ($t in $Targets) {
             $os, $arch = $t.Split('/')
@@ -45,19 +118,23 @@ try {
             $ext = ''
             if ($os -eq 'windows') { $ext = '.exe' }
 
-            $out = Join-Path $dist "lawbridge-cli-$os-$arch$ext"
+            $out = Join-Path $cliDir "lawbridge-cli-$os-$arch$ext"
             & go build -trimpath -ldflags "-s -w $setVersion" -o $out ./cmd/lawbridge
             if ($LASTEXITCODE -ne 0) { throw "CLI build failed for $t" }
             $built += $out
             Write-Host "built $out"
 
-            # Wails needs cgo on every OS except Windows.
-            if ($os -eq 'windows') {
-                $out = Join-Path $dist "LawBridge-$os-$arch.exe"
+            # The desktop app: Windows x64 and Arm64 (Wails needs cgo on other
+            # OSes; the installer supports no other Windows architecture).
+            $guiDir = @{ amd64 = $portable; arm64 = (Join-Path $portable 'ARM64') }[$arch]
+            if ($os -eq 'windows' -and $guiDir) {
+                New-Item -ItemType Directory -Force $guiDir | Out-Null
+                $out = Join-Path $guiDir 'LawBridge.exe'
                 & go build -tags desktop,production -trimpath -ldflags "-s -w -H windowsgui $setVersion" -o $out ./cmd/lawbridge-gui
                 if ($LASTEXITCODE -ne 0) { throw "desktop app build failed for $t" }
                 $built += $out
                 Write-Host "built $out"
+                if (-not $notices) { $notices = Get-Notices }
             }
         }
     }
@@ -68,10 +145,29 @@ try {
         if (-not $saved.CGO_ENABLED) { Remove-Item env:CGO_ENABLED -ErrorAction SilentlyContinue }
     }
 
-    # Checksums so a copied binary can be verified on the target machine:
-    #   Get-FileHash LawBridge-windows-amd64.exe -Algorithm SHA256
+    if ($notices) {
+        Write-WindowsText (Join-Path $portable 'THIRD_PARTY_NOTICES.txt') $notices
+        Write-WindowsText (Join-Path $portable 'README.txt') ([IO.File]::ReadAllText((Join-Path $root 'installer\portable-readme.txt')))
+        if (-not $Iscc) { $Iscc = Find-Iscc }
+        if ($Iscc) {
+            & $Iscc /Q "/DAppVersion=$appVersion" "/DVersionInfo=$versionInfo" "/DAppDir=$portable" "/O$dist" (Join-Path $root 'installer\LawBridge.iss')
+            if ($LASTEXITCODE -ne 0) { throw 'installer build failed' }
+            $out = Join-Path $dist "LawBridge-Setup-$appVersion.exe"
+            $built += $out
+            Write-Host "built $out"
+        }
+        else {
+            Write-Warning 'Inno Setup 6 (ISCC.exe) not found, so no installer was built. Install it with: winget install JRSoftware.InnoSetup'
+        }
+    }
+    else {
+        Remove-Item -LiteralPath $portable -Recurse # no Windows desktop target
+    }
+
+    # Checksums so that a copied file can be verified on the target machine:
+    #   Get-FileHash LawBridge.exe -Algorithm SHA256
     $sums = foreach ($f in $built) {
-        '{0}  {1}' -f (Get-FileHash $f -Algorithm SHA256).Hash.ToLower(), (Split-Path -Leaf $f)
+        '{0}  {1}' -f (Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash.ToLower(), ($f.Substring($dist.Length + 1) -replace '\\', '/')
     }
     $sums | Set-Content -Encoding ascii (Join-Path $dist 'SHA256SUMS')
     Write-Host "version $Version; checksums in dist\SHA256SUMS"
