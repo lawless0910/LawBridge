@@ -79,18 +79,18 @@ hosts:
 
 func TestBadFiles(t *testing.T) {
 	for name, text := range map[string]string{
-		"unknown key":        "defaults:\n  tll: 2h\n",
-		"bad duration":       "defaults:\n  ttl: soon\n",
-		"ttl too long":       "defaults:\n  ttl: 48h\n",
-		"ttl too short":      "defaults:\n  ttl: 10s\n",
-		"unknown profile":    "defaults:\n  profiles: [nope]\n",
-		"host profile":       "hosts:\n  a:\n    profiles: [nope]\n",
-		"bad domain":         "profiles:\n  x: { domains: ['bad domain'] }\n",
-		"bad wildcard":       "profiles:\n  x: { domains: ['*.com'] }\n",
-		"bad cidr":           "allow_cidrs: [10.0.0.0/33]\n",
-		"secret mode 0644":   "defaults:\n  secret_file_mode: \"0644\"\n",
-		"not yaml":           "defaults: [\n",
-		"profiles not a map": "profiles: [a, b]\n",
+		"unknown key":         "defaults:\n  tll: 2h\n",
+		"bad duration":        "defaults:\n  ttl: soon\n",
+		"ttl too long":        "defaults:\n  ttl: 48h\n",
+		"ttl too short":       "defaults:\n  ttl: 10s\n",
+		"unknown profile":     "defaults:\n  profiles: [nope]\n",
+		"host profile":        "hosts:\n  a:\n    profiles: [nope]\n",
+		"bad domain":          "profiles:\n  x: { domains: ['bad domain'] }\n",
+		"bad wildcard":        "profiles:\n  x: { domains: ['*.com'] }\n",
+		"bad cidr":            "allow_cidrs: [10.0.0.0/33]\n",
+		"secret mode 0644":    "defaults:\n  secret_file_mode: \"0644\"\n",
+		"not yaml":            "defaults: [\n",
+		"profiles not a map":  "profiles: [a, b]\n",
 		"negative rate limit": "defaults:\n  rate_limit_mbps: -1\n",
 	} {
 		if _, err := Load(write(t, text)); err == nil {
