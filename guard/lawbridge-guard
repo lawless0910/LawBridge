@@ -233,10 +233,13 @@ revert_line() {
 }
 
 # revert_session SID|"*": undo entries newest first, then drop them.
-# Prints nothing to the app; callers report the result.
+# Prints nothing to the app; callers report the result. For their log line
+# (spec 11) it leaves what it did in REVERTED: "N change(s) of <sessions>".
+REVERTED='0 changes'
 revert_session() {
-	local sid=$1 line i
-	local -a lines=()
+	local sid=$1 line i n=0 s
+	local -a lines=() sids=()
+	REVERTED='0 changes'
 	[[ -s $MANIFEST ]] || return 0
 	mapfile -t lines <"$MANIFEST"
 	for ((i = ${#lines[@]} - 1; i >= 0; i--)); do
@@ -244,7 +247,14 @@ revert_session() {
 		[[ -n $line ]] || continue
 		[[ $sid == '*' || $line == "$sid|"* ]] || continue
 		revert_line "$line"
+		n=$((n + 1))
+		s=${line%%|*}
+		if [[ $s =~ $SID_RE ]] && [[ " ${sids[*]-} " != *" $s "* ]]; then
+			sids+=("$s")
+		fi
 	done
+	REVERTED="$n change(s)"
+	((${#sids[@]} == 0)) || REVERTED+=" of $(IFS=,; echo "${sids[*]}")"
 	manifest_drop "$sid"
 }
 
@@ -537,7 +547,7 @@ session_end() {
 	revert_session "$SID"
 	rm -f -- "$RUN"/env.* "$SESSION_FILE"
 	: >"$REVERTED_FLAG"
-	log "session $SID reverted ($1)"
+	log "session $SID reverted $REVERTED ($1)"
 }
 
 cmd_session() { # SESSION: runs in the transient unit, stdin/stdout = the app
@@ -557,7 +567,7 @@ cmd_session() { # SESSION: runs in the transient unit, stdin/stdout = the app
 	if [[ -s $MANIFEST ]]; then
 		say "INFO sweeping leftovers of an earlier session"
 		revert_session '*'
-		log "sweep before session $SID"
+		log "sweep before session $SID: reverted $REVERTED"
 	fi
 	rm -f -- "$RUN"/env.* "$SESSION_FILE" "$REVERTED_FLAG"
 
@@ -745,7 +755,7 @@ cmd_revert() {
 	fi
 	if [[ $sid =~ $SID_RE ]]; then
 		revert_session "$sid"
-		log "revert $sid (after the session unit stopped)"
+		log "revert $sid after the session unit stopped: reverted $REVERTED"
 	fi
 	rm -f -- "$RUN"/env.* "$SESSION_FILE"
 	: >"$REVERTED_FLAG"
@@ -772,7 +782,7 @@ cmd_sweep() {
 	# younger ones may belong to a start in progress.
 	find "$RUN" -maxdepth 1 -name 'handshake.*' -mmin +1 -delete 2>/dev/null
 	find "$BACKUP" -mindepth 1 -maxdepth 1 -mtime +30 -exec rm -rf -- {} + 2>/dev/null
-	log "sweep ${1-}"
+	log "sweep ${1-}: reverted $REVERTED"
 	say "SWEPT ok"
 }
 
