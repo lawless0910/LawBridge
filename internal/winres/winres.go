@@ -5,6 +5,8 @@
 // The output is a COFF object with one ".rsrc" section: the resource
 // directory tree, data entries (relocated against the section, type
 // ADDR32NB) and the data itself.
+//
+// ICO writes the same icon images as a standalone .ico file.
 package winres
 
 import (
@@ -126,23 +128,14 @@ func (r Resources) leaves() ([]leaf, error) {
 			return nil, errors.New("winres: IconGroupID is required with icons")
 		}
 		var group bytes.Buffer
-		le := binary.LittleEndian
-		binary.Write(&group, le, [3]uint16{0, 1, uint16(len(r.Icons))}) // reserved, type=icon, count
+		writeIconDirHeader(&group, len(r.Icons))
 		for i, img := range r.Icons {
 			data, err := encodeIconImage(img)
 			if err != nil {
 				return nil, err
 			}
-			size := img.Bounds().Dx()
-			dim := byte(size)
-			if size >= 256 {
-				dim = 0 // 0 means 256
-			}
-			group.Write([]byte{dim, dim, 0, 0})  // width, height, colors, reserved
-			binary.Write(&group, le, uint16(1))  // planes
-			binary.Write(&group, le, uint16(32)) // bit count
-			binary.Write(&group, le, uint32(len(data)))
-			binary.Write(&group, le, uint16(i+1)) // RT_ICON ID
+			writeIconDirEntry(&group, img, len(data))
+			binary.Write(&group, binary.LittleEndian, uint16(i+1)) // RT_ICON ID
 			out = append(out, leaf{typ: rtIcon, name: uint32(i + 1), data: data})
 		}
 		out = append(out, leaf{typ: rtGroupIcon, name: uint32(r.IconGroupID), data: group.Bytes()})
@@ -154,6 +147,49 @@ func (r Resources) leaves() ([]leaf, error) {
 		return nil, errors.New("winres: nothing to write")
 	}
 	return out, nil
+}
+
+// ICO returns an .ico file holding images, one per size (1..256 pixels,
+// square), encoded as in Syso.
+func ICO(images []image.Image) ([]byte, error) {
+	if len(images) == 0 {
+		return nil, errors.New("winres: no icon images")
+	}
+	var head, body bytes.Buffer
+	writeIconDirHeader(&head, len(images))
+	dataStart := 6 + 16*len(images)
+	for _, img := range images {
+		data, err := encodeIconImage(img)
+		if err != nil {
+			return nil, err
+		}
+		writeIconDirEntry(&head, img, len(data))
+		binary.Write(&head, binary.LittleEndian, uint32(dataStart+body.Len())) // image offset
+		body.Write(data)
+	}
+	head.Write(body.Bytes())
+	return head.Bytes(), nil
+}
+
+// writeIconDirHeader writes the ICONDIR header shared by .ico files and
+// RT_GROUP_ICON resources.
+func writeIconDirHeader(b *bytes.Buffer, count int) {
+	binary.Write(b, binary.LittleEndian, [3]uint16{0, 1, uint16(count)}) // reserved, type=icon, count
+}
+
+// writeIconDirEntry writes the fields that .ico entries and RT_GROUP_ICON
+// entries share. The caller adds the last field: a uint32 file offset in an
+// .ico, a uint16 RT_ICON ID in a group.
+func writeIconDirEntry(b *bytes.Buffer, img image.Image, dataLen int) {
+	dim := byte(img.Bounds().Dx())
+	if img.Bounds().Dx() >= 256 {
+		dim = 0 // 0 means 256
+	}
+	le := binary.LittleEndian
+	b.Write([]byte{dim, dim, 0, 0}) // width, height, colors, reserved
+	binary.Write(b, le, uint16(1))  // planes
+	binary.Write(b, le, uint16(32)) // bit count
+	binary.Write(b, le, uint32(dataLen))
 }
 
 // encodeIconImage stores 256px images as PNG and smaller ones as 32-bit

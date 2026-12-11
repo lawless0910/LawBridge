@@ -116,6 +116,52 @@ func TestSyso(t *testing.T) {
 	}
 }
 
+func TestICO(t *testing.T) {
+	images := []image.Image{testIcon(16), testIcon(48), testIcon(256)}
+	ico, err := ICO(images)
+	if err != nil {
+		t.Fatal(err)
+	}
+	le := binary.LittleEndian
+	if le.Uint16(ico) != 0 || le.Uint16(ico[2:]) != 1 || le.Uint16(ico[4:]) != 3 {
+		t.Fatalf("ICONDIR: % x", ico[:6])
+	}
+	// Images follow the directory back to back, in entry order.
+	end := 6 + 16*len(images)
+	for i, img := range images {
+		e := ico[6+16*i:]
+		dim := img.Bounds().Dx() % 256 // 256 is stored as 0
+		if int(e[0]) != dim || int(e[1]) != dim || le.Uint16(e[4:]) != 1 || le.Uint16(e[6:]) != 32 {
+			t.Fatalf("entry %d: % x", i, e[:16])
+		}
+		want, err := encodeIconImage(img)
+		if err != nil {
+			t.Fatal(err)
+		}
+		size, off := int(le.Uint32(e[8:])), int(le.Uint32(e[12:]))
+		if off != end || off+size > len(ico) || !bytes.Equal(ico[off:off+size], want) {
+			t.Fatalf("entry %d: data at %d+%d, want %d+%d in %d bytes", i, off, size, end, len(want), len(ico))
+		}
+		end += size
+	}
+	if end != len(ico) {
+		t.Fatalf("data ends at %d, file is %d bytes", end, len(ico))
+	}
+	big := ico[le.Uint32(ico[6+16*2+12:]):]
+	if _, err := png.Decode(bytes.NewReader(big)); err != nil {
+		t.Fatalf("256px image is not PNG: %v", err)
+	}
+}
+
+func TestICORejects(t *testing.T) {
+	if _, err := ICO(nil); err == nil {
+		t.Error("no images accepted")
+	}
+	if _, err := ICO([]image.Image{image.NewNRGBA(image.Rect(0, 0, 16, 8))}); err == nil {
+		t.Error("non-square image accepted")
+	}
+}
+
 func TestSysoRejects(t *testing.T) {
 	if _, err := (Resources{}).Syso(AMD64); err == nil {
 		t.Error("empty resources accepted")
