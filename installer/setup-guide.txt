@@ -26,7 +26,7 @@ này (hoặc riêng file .exe) sang máy cần dùng rồi làm theo các bướ
   2) Nếu Windows hiện "Windows protected your PC" (Windows đã bảo vệ PC
      của bạn): bộ cài chưa được ký số. Chỉ khi file đến từ nguồn bạn tin
      tưởng, bấm "More info" (Thông tin thêm) rồi "Run anyway" (Vẫn chạy).
-     Muốn kiểm tra file, xem mục 8.
+     Muốn kiểm tra file, xem mục 9.
   3) Hộp "Chọn chế độ cài đặt": bấm "Chỉ cài đặt cho tôi" (không cần quyền
      admin). "Cài đặt cho tất cả người dùng" thì cần quyền admin.
   4) Bấm "Tiếp theo" qua các bước, chọn có "Tạo lối tắt trên màn hình nền"
@@ -92,13 +92,50 @@ này (hoặc riêng file .exe) sang máy cần dùng rồi làm theo các bướ
     tất cả các phiên.
 
 
-7. DỮ LIỆU, CẬP NHẬT, GỠ CÀI ĐẶT
+7. CHO SERVER DÙNG INTERNET QUA MÁY NÀY
+
+  Server không ra được Internet (ví dụ "apt update" bị treo) có thể tạm
+  dùng Internet của máy đang chạy LawBridge, qua chính phiên SSH đang mở.
+
+  - Bật: ở tab SSH tới server đó, bấm "Internet: tắt" trên thanh trạng
+    thái dưới cùng, hoặc chuột phải vào tab và chọn "Bật Internet cho
+    server".
+  - Lần đầu với mỗi server, LawBridge đề nghị cài lawbridge-guard lên
+    server và hỏi mật khẩu sudo một lần. Mật khẩu không được lưu. User
+    trên server phải có quyền sudo; server phải là Linux có systemd
+    (Ubuntu, Debian...).
+  - Bật xong, tab in ra các domain được phép và giờ tự tắt. "sudo apt
+    update" và "sudo apt install" dùng được ngay. Shell mở sau đó tự có
+    biến proxy cho curl, wget...; shell đang mở thì chạy:
+        . /etc/profile.d/zz-lawbridge.sh
+  - Chỉ đi được tới các domain được phép. Mặc định đó là kho apt của
+    Ubuntu hoặc Debian, theo distro của server. Muốn thêm domain, sửa file
+    config.yaml trong thư mục dữ liệu (mục 8).
+  - Tắt: bấm lại nút đó. Internet cũng tự tắt khi bạn đóng tab, khi mất
+    kết nối, khi thoát app, sau 30 phút không dùng hoặc sau 8 giờ.
+  - Khi tắt, server trở về đúng như trước khi bật: file cấu hình proxy và
+    quy tắc firewall tạm đều được gỡ. Nếu mạng giữa hai máy bị đứt, guard
+    trên server tự gỡ sau khoảng 20 giây. Nếu server khởi động lại giữa
+    chừng, guard dọn ngay lúc khởi động.
+  - Shell nào đã nạp biến proxy thì vẫn giữ biến đó sau khi tắt; gõ
+        unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY
+    hoặc mở shell mới.
+  - Trên server, chỉ user đã bật, root và apt dùng được đường này. User
+    khác bị firewall chặn.
+  - Gỡ lawbridge-guard khỏi server: chuột phải vào tab, chọn "Gỡ
+    lawbridge-guard khỏi server…".
+
+
+8. DỮ LIỆU, CẬP NHẬT, GỠ CÀI ĐẶT
 
   - Danh sách server và các host key đã tin tưởng nằm trong
     %AppData%\lawbridge (nút "Thư mục dữ liệu" ở góc dưới bên trái của app
     mở thư mục này). Chép file sessions.json trong đó sang máy khác là có
     cùng danh sách server; server nào dùng SSH key thì máy kia cũng cần có
     file key đó ở đúng đường dẫn cũ.
+  - Cũng trong thư mục đó: config.yaml (domain được phép, thời gian tự tắt
+    Internet cho server) và audit.jsonl (nhật ký các lần bật Internet và
+    các request đi qua).
   - Cập nhật: chạy bộ cài của bản mới. Nếu hiện "LawBridge đã được phát hiện
     đang chạy", đóng LawBridge rồi bấm OK. Dữ liệu giữ nguyên.
   - Gỡ cài đặt: Settings (Cài đặt) > Apps (Ứng dụng) > LawBridge >
@@ -106,7 +143,7 @@ này (hoặc riêng file .exe) sang máy cần dùng rồi làm theo các bướ
     xoá thư mục đó nếu muốn xoá sạch.
 
 
-8. KIỂM TRA FILE BỘ CÀI (không bắt buộc)
+9. KIỂM TRA FILE BỘ CÀI (không bắt buộc)
 
   Mở PowerShell trong thư mục này rồi chạy:
 

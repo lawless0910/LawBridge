@@ -12,8 +12,9 @@ server returns to exactly its original state.
 - The server cannot reach back into the laptop or its LAN.
 - Audit logs on both sides.
 
-> Status: early development. The desktop SSH client works; the uplink itself
-> (milestone M1) is not built yet.
+> Status: early development. The desktop SSH client works, and so does the
+> uplink from it, for apt on Ubuntu and Debian servers with systemd. The CLI,
+> dnf/yum and container engines are not built yet (see docs/TODO.md).
 
 See [docs/SPEC.md](docs/SPEC.md) for the full specification (Vietnamese) and
 [docs/TODO.md](docs/TODO.md) for deferred work.
@@ -38,6 +39,16 @@ LawBridge for Windows: saved servers on the left, one SSH terminal per tab.
 - Select text to copy it, right-click to paste. Ctrl+C copies when text is
   selected and otherwise interrupts. Pasting text that contains line breaks
   asks first, unless the shell uses bracketed paste.
+- Internet for the server in a tab: the "Internet" switch in the status bar
+  (or the tab's menu). The first time, LawBridge offers to install
+  `lawbridge-guard` on the server, which needs the sudo password once. The
+  server's apt and new login shells then go through a proxy in the app, for
+  the domains in `config.yaml` only (by default the Ubuntu or Debian
+  archives), until you switch it off, close the tab, disconnect, or after
+  30 minutes idle or 8 hours. The guard then puts the server back as it was;
+  if the connection is lost it does so on its own within about 20 seconds,
+  and after a reboot at boot. The tab's menu also removes the guard.
+  `config.yaml` and the audit log `audit.jsonl` are in `%AppData%\lawbridge`.
 
 Two ways to put it on a Windows 10/11 PC, both made by `scripts\build.ps1`:
 

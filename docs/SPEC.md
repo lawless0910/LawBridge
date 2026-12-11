@@ -266,6 +266,7 @@ Defaults!/usr/local/sbin/lawbridge-guard !requiretty
 <user> ALL=(root) NOPASSWD: /usr/local/sbin/lawbridge-guard start, /usr/local/sbin/lawbridge-guard status, /usr/local/sbin/lawbridge-guard sweep
 ```
 
+- sudo-rs (mặc định từ Ubuntu 25.10) không có thiết lập `requiretty`, không bao giờ đòi tty, và `visudo` của nó từ chối cả file nếu gặp dòng `Defaults` ở trên. `install` thử file có dòng đó trước; `visudo -cf` không nhận thì đặt file chỉ có dòng NOPASSWD (đã kiểm chứng trên Ubuntu 26.04, sudo-rs 0.2.13).
 - `install` cần sudo đầy đủ đúng một lần: app mở PTY để người dùng gõ mật khẩu sudo nếu có.
 - Cài xong, app ghi `guard_sha256` vào config local.
 - `uninstall` chạy sweep trước, sau đó gỡ sạch mọi file ở bảng trên.
@@ -458,6 +459,7 @@ session|module|action|path|orig_mode|written_sha256|backup_path
 **Ubuntu / Debian**
 - apt tải gói dưới user `_apt`, nên UID này PHẢI nằm trong danh sách UID được phép; nếu không, firewall sẽ chặn chính apt.
 - Repo có thể ở định dạng deb822 (`*.sources`), parser phải đọc được cả hai định dạng.
+- Ubuntu 25.10 trở đi dùng sudo-rs: `sudo -n` báo "interactive authentication is required", không phải "a password is required"; xem thêm mục 8.1 về `requiretty`.
 
 **Proxmox VE**
 - os-release ghi là Debian; nhận diện thêm qua `pveversion`.
