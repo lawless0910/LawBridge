@@ -15,3 +15,6 @@
 .claude/settings.local.json
 .vscode/
 .idea/
+
+# Local test environment: lab VM key, known_hosts, ssh_config
+/testenv/
