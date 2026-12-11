@@ -265,6 +265,10 @@ func writePNG(name string, img image.Image) {
 }
 
 func main() {
+	// Every output path is relative to this directory.
+	if _, err := os.Stat("gen_resources.go"); err != nil {
+		log.Fatal("run from cmd/lawbridge-gui: go generate ./cmd/lawbridge-gui")
+	}
 	var icons []image.Image
 	for _, s := range []int{16, 20, 24, 32, 40, 48, 64, 256} {
 		icons = append(icons, renderIcon(s))
