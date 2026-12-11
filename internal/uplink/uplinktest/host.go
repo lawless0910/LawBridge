@@ -34,6 +34,9 @@ type Host struct {
 	// Probe runs in the guard before READY, with the forwarded port and
 	// the token, like a tool on the server using the proxy.
 	Probe func(port int, token string) error
+	// Leftovers are what "status" reports an earlier session left behind;
+	// "sweep" clears them.
+	Leftovers []string
 
 	mu       sync.Mutex
 	files    map[string][]byte
@@ -82,6 +85,10 @@ func (h *Host) Exec(e *sshtest.Exec) uint32 {
 		return h.sudo(e, strings.TrimPrefix(cmd, "sudo -p "+SudoPrompt+" "))
 	case cmd == "sudo -n "+guard.Path+" start":
 		return h.guard(e)
+	case cmd == "sudo -n "+guard.Path+" status":
+		return h.status(e)
+	case cmd == "sudo -n "+guard.Path+" sweep":
+		return h.sweep(e)
 	}
 	fmt.Fprintf(e.Stderr, "uplinktest: unexpected command %q\n", cmd)
 	return 127
@@ -222,4 +229,45 @@ func (h *Host) IsInstalled() bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.Installed
+}
+
+// status plays lawbridge-guard status.
+func (h *Host) status(e *sshtest.Exec) uint32 {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if !h.Installed {
+		io.WriteString(e.Stderr, "sudo: a password is required\n")
+		return 1
+	}
+	if h.running {
+		io.WriteString(e.Stdout, "SESSION id=0123456789abcdef user=tester since=1 expires=2 client=127.0.0.1\n")
+	} else {
+		io.WriteString(e.Stdout, "SESSION none\n")
+	}
+	for _, l := range h.Leftovers {
+		io.WriteString(e.Stdout, "LEFTOVER "+l+"\n")
+	}
+	if len(h.Leftovers) == 0 {
+		io.WriteString(e.Stdout, "CLEAN yes\n")
+	} else {
+		io.WriteString(e.Stdout, "CLEAN no\n")
+	}
+	return 0
+}
+
+// sweep plays lawbridge-guard sweep.
+func (h *Host) sweep(e *sshtest.Exec) uint32 {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if !h.Installed {
+		io.WriteString(e.Stderr, "sudo: a password is required\n")
+		return 1
+	}
+	if h.running {
+		io.WriteString(e.Stdout, "ERR busy session=0123456789abcdef user=tester since=1\n")
+		return 1
+	}
+	h.Leftovers = nil
+	io.WriteString(e.Stdout, "SWEPT ok\n")
+	return 0
 }
