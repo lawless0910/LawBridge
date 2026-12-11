@@ -3,3 +3,6 @@
 * text=auto eol=lf
 *.png binary
 *.syso binary
+*.ico binary
+# Vendored as-is (CRLF), so its hash matches the upstream file.
+*.isl -text
