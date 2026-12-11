@@ -1,0 +1,4 @@
+# Everything is LF: the guard is a bash script that runs on Linux servers,
+# and CRLF would break it.
+* text=auto eol=lf
+*.png binary
