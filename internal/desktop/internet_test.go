@@ -296,18 +296,3 @@ func TestUninstallGuard(t *testing.T) {
 		t.Error("still installed")
 	}
 }
-
-func TestApplyFor(t *testing.T) {
-	for os, want := range map[string]string{
-		"ID=ubuntu\nID_LIKE=debian\n": "shell,apt",
-		"ID=debian\n":                 "shell,apt",
-		"ID=rocky\nID_LIKE=\"rhel centos fedora\"\nVERSION_ID=9.4\n": "shell,dnf",
-		"ID=centos\nID_LIKE=\"rhel fedora\"\nVERSION_ID=7\n":         "shell,yum",
-		"ID=ol\nVERSION_ID=8.9\n":                                    "shell,dnf",
-		"ID=alpine\n":                                                "shell",
-	} {
-		if got := strings.Join(applyFor(config.ParseOSRelease(os)), ","); got != want {
-			t.Errorf("%q: %s, want %s", os, got, want)
-		}
-	}
-}

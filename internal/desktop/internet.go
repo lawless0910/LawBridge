@@ -228,7 +228,7 @@ func (t *tab) startInternet(ctx context.Context, client *sshx.Client, gen int) (
 		Policy: pol,
 		TTL:    time.Duration(cfg.Defaults.TTL),
 		Idle:   time.Duration(cfg.Defaults.Idle),
-		Apply:  applyFor(distro),
+		Apply:  distro.Modules(),
 		Audit:  uo.Audit,
 		OnMessage: func(msg uplink.Message) {
 			if msg.Kind == "WARN" {
@@ -243,31 +243,6 @@ func (t *tab) startInternet(ctx context.Context, client *sshx.Client, gen int) (
 	}
 	t.netNote(gen, "Đang bật Internet (profile: "+strings.Join(profiles, ", ")+")…")
 	return uplink.Start(ctx, client, o)
-}
-
-// applyFor picks the guard modules for a distro (spec 7.2: shell and the
-// package manager). The guard reports the ones it cannot apply yet.
-func applyFor(d config.Distro) []string {
-	ids := append([]string{d.ID}, d.IDLike...)
-	has := func(names ...string) bool {
-		for _, id := range ids {
-			for _, n := range names {
-				if id == n {
-					return true
-				}
-			}
-		}
-		return false
-	}
-	switch {
-	case has("debian", "ubuntu"):
-		return []string{"shell", "apt"}
-	case has("rhel", "fedora", "centos") && strings.HasPrefix(d.Version, "7"):
-		return []string{"shell", "yum"}
-	case has("rhel", "fedora", "centos", "ol"):
-		return []string{"shell", "dnf"}
-	}
-	return []string{"shell"}
 }
 
 // installGuard asks before installing the guard, then installs it with

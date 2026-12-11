@@ -219,6 +219,29 @@ func ParseOSRelease(text string) Distro {
 	return d
 }
 
+// Is reports whether the distro is one of names, by ID or ID_LIKE.
+func (d Distro) Is(names ...string) bool {
+	return slices.ContainsFunc(append([]string{d.ID}, d.IDLike...), func(id string) bool {
+		return id != "" && slices.Contains(names, id)
+	})
+}
+
+// Modules picks the guard modules for a session on this distro (spec 7.2):
+// the shell and the package manager. The guard reports the ones it cannot
+// apply on the server.
+func (d Distro) Modules() []string {
+	switch {
+	case d.Is("debian", "ubuntu"):
+		return []string{"shell", "apt"}
+	case d.Is("rhel", "fedora", "centos", "ol"):
+		if d.Version == "7" || strings.HasPrefix(d.Version, "7.") {
+			return []string{"shell", "yum"}
+		}
+		return []string{"shell", "dnf"}
+	}
+	return []string{"shell"}
+}
+
 // ProfilesFor lists the profiles for a server: the defaults, the host's
 // own, and the distro's when AutoDistroProfile is on and one is defined
 // (by ID first, then ID_LIKE). host is matched as written in the config.
