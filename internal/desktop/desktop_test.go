@@ -1,11 +1,15 @@
 package desktop
 
 import (
+	"crypto/ed25519"
+	"crypto/rand"
 	"encoding/base64"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -267,6 +271,56 @@ func TestSavedSession(t *testing.T) {
 		t.Fatalf("state %+v", ts)
 	}
 	ui.waitState(ts.ID, StateConnected)
+}
+
+// writeKey writes a new unencrypted ed25519 private key in OpenSSH format.
+func writeKey(t *testing.T) (path string, pub ssh.PublicKey) {
+	t.Helper()
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	block, err := ssh.MarshalPrivateKey(priv, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	path = filepath.Join(t.TempDir(), "prod_key")
+	if err := os.WriteFile(path, pem.EncodeToMemory(block), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	signer, err := ssh.NewSignerFromKey(priv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return path, signer.PublicKey()
+}
+
+func TestQuickConnectWithKey(t *testing.T) {
+	path, pub := writeKey(t)
+	srv := sshtest.Start(t, sshtest.Options{AuthorizedKeys: []ssh.PublicKey{pub}})
+	m, ui, _ := setup(t, srv)
+	ui.answer = trustAndPassword("unused")
+
+	// The server takes only that key, so without it the login fails.
+	st, err := m.Connect(ConnectRequest{Target: quick(srv), Cols: 80, Rows: 24})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ui.waitState(st.ID, StateFailed)
+
+	st, err = m.Connect(ConnectRequest{Target: quick(srv), KeyPath: " " + path + " ", Cols: 80, Rows: 24})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ui.waitState(st.ID, StateConnected)
+
+	// The tab keeps its key for reconnecting.
+	m.Write(st.ID, "exit\r")
+	ui.waitState(st.ID, StateClosed)
+	if err := m.Reconnect(st.ID, 80, 24); err != nil {
+		t.Fatal(err)
+	}
+	ui.waitState(st.ID, StateConnected)
 }
 
 func TestConnectValidation(t *testing.T) {
