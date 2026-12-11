@@ -12,9 +12,10 @@ server returns to exactly its original state.
 - The server cannot reach back into the laptop or its LAN.
 - Audit logs on both sides.
 
-> Status: early development. The desktop SSH client works, and so does the
-> uplink from it, for apt on Ubuntu and Debian servers with systemd. The CLI,
-> dnf/yum and container engines are not built yet (see docs/TODO.md).
+> Status: early development. The desktop SSH client works, and the uplink
+> works from it and from the `lawbridge` command, for apt on Ubuntu and Debian
+> servers with systemd. dnf/yum and container engines are not built yet (see
+> docs/TODO.md).
 
 See [docs/SPEC.md](docs/SPEC.md) for the full specification (Vietnamese) and
 [docs/TODO.md](docs/TODO.md) for deferred work.
@@ -69,6 +70,36 @@ The app uses the WebView2 runtime that ships with Windows 11 and current
 Windows 10. If that runtime is missing, the app offers to download it. Neither
 the installer nor the app is code-signed yet, so SmartScreen may warn on first
 run; check the file against `SHA256SUMS`.
+
+## Command line
+
+`lawbridge` does the same from a terminal, on Windows, Linux or macOS:
+
+```
+lawbridge install   <host>             # once per server: needs sudo (asks for the password)
+lawbridge connect   <host> [flags]     # internet for the server until Ctrl+C
+lawbridge stop      <host>             # end a connect from another terminal
+lawbridge status    <host>             # guard installed? session running? leftovers?
+lawbridge sweep     <host>             # undo what an interrupted session left
+lawbridge uninstall <host>
+lawbridge log       [--host h] [--since 1h] [--json]
+lawbridge profiles
+```
+
+`<host>` is `user@host[:port]` or a `Host` alias from `~/.ssh/config`, whose
+`HostName`, `User`, `Port`, `IdentityFile`, `ProxyJump`, `IdentitiesOnly` and
+`IdentityAgent none` are honoured (`Include` and `Match` too). `--jump a,b`
+replaces `ProxyJump`. Keys come from ssh-agent and the identity files; a
+password is asked for only when the server wants one, and never stored.
+`connect` flags: `--profile ubuntu,ceph`, `--apply shell,apt`, `--no-shell`,
+`--ttl 8h`, `--idle 30m` (0 = never), `--jump`, `--yes-restart-docker`.
+
+The first time a server is seen, its host key fingerprint is shown and you
+must type `yes`. A changed host key is always refused; there is no flag to
+skip that check. The command shares its data with the desktop app
+(`%AppData%\lawbridge` on Windows, `~/.config/lawbridge` elsewhere): trusted
+host keys, `config.yaml` and the audit log `audit.jsonl`. `~/.ssh/known_hosts`
+is read as well, never written.
 
 ## Build
 

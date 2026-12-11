@@ -8,7 +8,8 @@ Deferred work. Spec §0: every postponed NÊN item is recorded here.
   OpenSSH key from PuTTYgen.
 - Pageant as an agent. Only the Windows OpenSSH agent pipe and `SSH_AUTH_SOCK`
   are used today.
-- `~/.ssh/config` aliases and ProxyJump (spec §7.2, §7.3; milestone M3).
+- `~/.ssh/config` aliases and jump hosts in the app (spec §7.3, M3). The
+  `lawbridge` command has both (`internal/sshconfig`, `sshx.Config.Jump`).
 - Terminal extras: search in scrollback (xterm search addon), clickable links,
   bell, tab reordering, split panes.
 - SFTP file transfer.
@@ -31,14 +32,17 @@ Deferred work. Spec §0: every postponed NÊN item is recorded here.
 ## Internet uplink (spec M1 and later)
 
 Done: the guard (systemd mode; firewall, shell and apt modules), the session
-engine, guard install/uninstall from the app, and the GUI switch per tab.
+engine, guard install/uninstall from the app, the GUI switch per tab, and the
+`lawbridge` command (spec §7.2).
 Tested end to end on an Ubuntu 26.04 VM (`go test -tags lab`, see
 `internal/uplink/lab_test.go`). Still to do:
 
-- CLI commands `install`, `connect`, `stop`, `status`, `sweep` (spec §7.2).
-  They return "not implemented"; the GUI is the only way in for now. A
-  terminal password prompt for `install` needs `golang.org/x/term` (a new
-  dependency: ask first).
+- CLI: a jump host's own `ProxyJump` is not followed (only the chain of the
+  host typed); `HostKeyAlias`, `UserKnownHostsFile` and `CertificateFile` in
+  `~/.ssh/config` are not read; `ProxyCommand` is refused. Secrets are typed
+  with echo off through the console API (Windows) or termios (Linux, BSD,
+  macOS); other systems read them as typed. `connect` runs in the
+  foreground only.
 - Legacy mode for servers without systemd 239 (EL7, spec §8.4). The guard
   refuses them with `no_systemd`.
 - Modules `dnf`, `yum`, `podman`, `docker`, `containerd` (spec §8.5). The
@@ -54,8 +58,8 @@ Tested end to end on an Ubuntu 26.04 VM (`go test -tags lab`, see
 ## Decisions to confirm with the owner
 
 - First-use host key confirmation in the GUI is a button ("Tin tưởng và kết
-  nối"), with Cancel focused by default. Spec §7.3 asks the CLI to make the
-  user type `yes`.
+  nối"), with Cancel focused by default. Spec §7.3 asks for typing `yes`,
+  which the CLI does.
 - Release builds on GitHub Actions.
 - A license for LawBridge itself. The repository has none, so the installer
   shows no license page.
