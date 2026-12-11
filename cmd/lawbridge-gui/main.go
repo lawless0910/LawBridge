@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/lawless0910/LawBridge/internal/config"
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
@@ -34,6 +35,8 @@ type appPaths struct {
 	KnownHosts     string // LawBridge's own known_hosts (written)
 	UserKnownHosts string // ~/.ssh/known_hosts (read only)
 	KeyDir         string // ~/.ssh
+	Config         string // config.yaml: allowlist profiles, session TTL and idle
+	Audit          string // audit.jsonl: every internet session and proxy request
 }
 
 func defaultPaths() (appPaths, error) {
@@ -52,6 +55,8 @@ func defaultPaths() (appPaths, error) {
 		KnownHosts:     filepath.Join(dir, "known_hosts"),
 		UserKnownHosts: filepath.Join(home, ".ssh", "known_hosts"),
 		KeyDir:         filepath.Join(home, ".ssh"),
+		Config:         filepath.Join(dir, config.FileName),
+		Audit:          filepath.Join(dir, "audit.jsonl"),
 	}, nil
 }
 
@@ -96,17 +101,22 @@ func main() {
 // fatal records a startup error next to the app's data: a GUI-subsystem
 // binary has no console to print to.
 func fatal(p appPaths, err error) {
+	logError(p, fmt.Errorf("LawBridge failed to start: %w", err))
+	os.Exit(1)
+}
+
+// logError appends err to error.log in the data folder.
+func logError(p appPaths, err error) {
 	dir := p.Dir
 	if dir == "" {
 		dir = os.TempDir()
 	}
 	_ = os.MkdirAll(dir, 0o700)
-	msg := fmt.Sprintf("%s LawBridge failed to start: %v\n", time.Now().Format(time.RFC3339), err)
+	msg := fmt.Sprintf("%s %v\n", time.Now().Format(time.RFC3339), err)
 	f, ferr := os.OpenFile(filepath.Join(dir, "error.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
 	if ferr == nil {
 		f.WriteString(msg)
 		f.Close()
 	}
 	fmt.Fprint(os.Stderr, msg)
-	os.Exit(1)
 }

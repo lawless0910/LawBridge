@@ -233,6 +233,23 @@ input[type=number]::-webkit-inner-spin-button { opacity: .4; }
 .status-state { display: flex; align-items: center; gap: 8px; color: var(--text-2); min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .status-key { overflow: hidden; text-overflow: ellipsis; font-size: 11.5px; min-width: 0; }
 .status-spacer { flex: 1; }
+/* The tab's Internet switch: off is quiet, on is the accent colour. */
+.status-net {
+  display: flex; align-items: center; gap: 6px; height: 20px; padding: 0 8px; flex: none;
+  border: 1px solid var(--border-strong); border-radius: 10px; background: none;
+  color: var(--text-2); font: inherit; cursor: pointer;
+}
+.status-net[hidden] { display: none; }
+.status-net:hover:not(:disabled) { border-color: var(--accent); color: var(--text); }
+.status-net .ico { width: 13px; height: 13px; }
+.status-net.on { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
+.status-net.starting, .status-net.stopping { border-color: var(--warn); color: var(--warn); }
+.status-net.starting .ico, .status-net.stopping .ico { animation: pulse 1.1s ease-in-out infinite; }
+.status-net:disabled { cursor: default; }
+.tab-net { display: grid; place-items: center; color: var(--accent); flex: none; }
+.tab-net[hidden] { display: none; }
+.tab-net .ico { width: 13px; height: 13px; }
+.tab-net.busy { color: var(--warn); animation: pulse 1.1s ease-in-out infinite; }
 
 /* ---------- Dialogs ---------- */
 .dialog {

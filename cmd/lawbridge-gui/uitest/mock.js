@@ -118,5 +118,8 @@
       return T.pickResult;
     },
     OpenConfigDir: async () => {},
+    InternetOn: async (...a) => record('InternetOn', ...a),
+    InternetOff: async (...a) => record('InternetOff', ...a),
+    UninstallGuard: async (...a) => record('UninstallGuard', ...a),
   } } };
 })();

@@ -292,6 +292,84 @@
     eq([lastConnect().target, 'key_path' in lastConnect()], ['u@h2', false], 'connect without key');
   });
 
+  test('the Internet switch follows the active tab and calls Go', async () => {
+    const id = T.lastTab;
+    const btn = $('status-net');
+    const tabEl = () => [...$('tabs').children].find((b) => b.classList.contains('active'));
+    const menuLabels = () => {
+      rightClick(tabEl());
+      const labels = [...$('menu').querySelectorAll('button')].map((b) => b.textContent);
+      return labels;
+    };
+    const state = (internet, st) => T.emit('tab:state', {
+      id, title: 't', target: 'root@10.0.0.9', state: st || 'connected', connected_at: Date.now(), internet,
+    });
+    state({ state: '' });
+    ok(!btn.hidden, 'shown for a connected tab');
+    eq($('status-net-text').textContent, 'Internet: tắt', 'off text');
+    ok(menuLabels().includes('Bật Internet cho server'), 'menu item to turn it on');
+    key($('menu'), { key: 'Escape' });
+    btn.click();
+    eq(calls('InternetOn').at(-1).args, [id], 'InternetOn');
+
+    state({ state: 'starting' });
+    eq($('status-net-text').textContent, 'Đang bật Internet…', 'starting text');
+    ok(!tabEl().querySelector('.tab-net').hidden, 'tab icon while starting');
+    const end = new Date(2026, 0, 1, 18, 30).getTime();
+    state({ state: 'on', until: end, applied: ['firewall', 'shell', 'apt'], domains: ['archive.ubuntu.com'] });
+    eq($('status-net-text').textContent, 'Internet: bật · đến 18:30', 'on text');
+    ok(btn.classList.contains('on'), 'on style');
+    ok(btn.title.includes('archive.ubuntu.com'), 'allowed domains in the tooltip');
+    const labels = menuLabels();
+    ok(labels.includes('Tắt Internet') && !labels.some((l) => l.startsWith('Gỡ')), 'menu while on: ' + labels);
+    [...$('menu').querySelectorAll('button')].find((b) => b.textContent === 'Tắt Internet').click();
+    eq(calls('InternetOff').at(-1).args, [id], 'InternetOff');
+
+    state({ state: 'stopping' });
+    ok(btn.disabled, 'disabled while stopping');
+    btn.click();
+    eq(calls('InternetOff').length + calls('InternetOn').length, 2, 'no call while stopping');
+    state({ state: '' });
+    ok(tabEl().querySelector('.tab-net').hidden, 'tab icon gone');
+    ok(!btn.disabled, 'enabled again');
+
+    state({ state: '' }, 'closed');
+    ok(btn.hidden, 'hidden for a closed tab');
+    ok(!menuLabels().some((l) => l.includes('Internet')), 'no Internet item for a closed tab');
+    key($('menu'), { key: 'Escape' });
+  });
+
+  test('uninstalling the guard asks first', async () => {
+    const id = T.lastTab;
+    T.emit('tab:state', { id, title: 't', target: 'root@10.0.0.9', state: 'connected', internet: { state: '' } });
+    rightClick([...$('tabs').children].find((b) => b.classList.contains('active')));
+    [...$('menu').querySelectorAll('button')].find((b) => b.textContent.startsWith('Gỡ lawbridge-guard')).click();
+    await until(() => $('confirm-dialog').open, 'confirm dialog');
+    ok($('confirm-message').textContent.includes('root@10.0.0.9'), 'names the server');
+    $('confirm-dialog').close('cancel');
+    await sleep(20);
+    eq(calls('UninstallGuard').length, 0, 'not after Cancel');
+    rightClick([...$('tabs').children].find((b) => b.classList.contains('active')));
+    [...$('menu').querySelectorAll('button')].find((b) => b.textContent.startsWith('Gỡ lawbridge-guard')).click();
+    await until(() => $('confirm-dialog').open, 'confirm dialog');
+    $('confirm-dialog').close('ok');
+    await until(() => calls('UninstallGuard').length === 1, 'UninstallGuard');
+    eq(calls('UninstallGuard')[0].args, [id], 'args');
+  });
+
+  test('a yes/no prompt has no fields and focuses Cancel', async () => {
+    T.emit('prompt', {
+      id: 'p9', tab_id: T.lastTab, kind: 'confirm', title: 'Cài lawbridge-guard lên server?',
+      message: 'm', note: 'n', confirm: 'Cài đặt',
+    });
+    ok($('prompt-dialog').open, 'dialog open');
+    eq($('prompt-fields').children.length, 0, 'fields');
+    ok(document.activeElement === $('prompt-cancel'), 'Cancel focused');
+    eq($('prompt-ok').textContent, 'Cài đặt', 'confirm label');
+    $('prompt-form').requestSubmit();
+    eq(calls('AnswerPrompt').at(-1).args, ['p9', true, []], 'answer');
+  });
+
   test('Ctrl+Shift+W closes tabs, then the welcome screen returns', async () => {
     const ids = [];
     while ($('tabs').children.length) {

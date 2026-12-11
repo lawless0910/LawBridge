@@ -3,11 +3,15 @@ package main
 import (
 	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"strings"
 
+	"github.com/lawless0910/LawBridge/internal/audit"
 	"github.com/lawless0910/LawBridge/internal/buildinfo"
+	"github.com/lawless0910/LawBridge/internal/config"
 	"github.com/lawless0910/LawBridge/internal/desktop"
 	"github.com/lawless0910/LawBridge/internal/sshx"
 	"github.com/lawless0910/LawBridge/internal/store"
@@ -21,6 +25,7 @@ type App struct {
 	paths appPaths
 	store *store.Store
 	mgr   *desktop.Manager
+	audit *audit.Writer // nil when the log could not be opened
 }
 
 func newApp(p appPaths) *App {
@@ -33,6 +38,12 @@ func (e wailsEmitter) Emit(name string, args ...any) { runtime.EventsEmit(e.ctx,
 
 func (a *App) startup(ctx context.Context) {
 	a.ctx = ctx
+	var sink audit.Sink = audit.Discard
+	if w, err := audit.Open(a.paths.Audit, 0, 0); err == nil {
+		a.audit, sink = w, w
+	} else {
+		logError(a.paths, err)
+	}
 	a.mgr = desktop.NewManager(desktop.Options{
 		Emitter:       wailsEmitter{ctx},
 		Store:         a.store,
@@ -40,7 +51,20 @@ func (a *App) startup(ctx context.Context) {
 		KeyDir:        a.paths.KeyDir,
 		UseAgent:      true,
 		ClientVersion: clientVersion(buildinfo.Version),
+		Uplink: &desktop.UplinkOptions{
+			Config: a.loadConfig,
+			Audit:  sink,
+		},
 	})
+}
+
+// loadConfig reads config.yaml, writing the defaults there first so the
+// person finds a file to edit in the data folder.
+func (a *App) loadConfig() (*config.Config, error) {
+	if _, err := os.Stat(a.paths.Config); errors.Is(err, fs.ErrNotExist) {
+		_ = config.WriteDefault(a.paths.Config)
+	}
+	return config.Load(a.paths.Config)
 }
 
 // clientVersion builds the SSH identification string. RFC 4253 forbids
@@ -60,10 +84,14 @@ func (a *App) beforeClose(ctx context.Context) (prevent bool) {
 	if n == 0 {
 		return false
 	}
+	msg := fmt.Sprintf("Đang có %d phiên SSH mở. Thoát sẽ đóng tất cả các phiên.", n)
+	if k := a.mgr.InternetActive(); k > 0 {
+		msg += fmt.Sprintf(" %d server đang dùng Internet qua máy này sẽ được tắt và trả về như cũ.", k)
+	}
 	res, err := runtime.MessageDialog(ctx, runtime.MessageDialogOptions{
 		Type:    runtime.QuestionDialog,
 		Title:   "Thoát LawBridge?",
-		Message: fmt.Sprintf("Đang có %d phiên SSH mở. Thoát sẽ đóng tất cả các phiên.", n),
+		Message: msg,
 	})
 	if err != nil {
 		return false
@@ -71,7 +99,14 @@ func (a *App) beforeClose(ctx context.Context) (prevent bool) {
 	return res != "Yes" && res != "Ok"
 }
 
-func (a *App) shutdown(context.Context) { a.mgr.CloseAll() }
+// shutdown ends every tab; internet sessions are stopped first, so the
+// guards put their servers back before the connections close.
+func (a *App) shutdown(context.Context) {
+	a.mgr.CloseAll()
+	if a.audit != nil {
+		a.audit.Close()
+	}
+}
 
 // AppInfo describes the installation for the UI.
 type AppInfo struct {
@@ -129,6 +164,15 @@ func (a *App) Ack(id string, n int) { a.mgr.Ack(id, n) }
 
 // CloseTab closes a tab and its connection.
 func (a *App) CloseTab(id string) error { return a.mgr.Close(id) }
+
+// InternetOn gives the tab's server internet access through this computer.
+func (a *App) InternetOn(id string) error { return a.mgr.InternetOn(id) }
+
+// InternetOff ends it; the server goes back to how it was.
+func (a *App) InternetOff(id string) error { return a.mgr.InternetOff(id) }
+
+// UninstallGuard removes lawbridge-guard from the tab's server.
+func (a *App) UninstallGuard(id string) error { return a.mgr.UninstallGuard(id) }
 
 // AnswerPrompt answers a host key, password or passphrase prompt.
 func (a *App) AnswerPrompt(id string, ok bool, values []string) error {

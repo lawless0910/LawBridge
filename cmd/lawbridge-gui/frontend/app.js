@@ -518,6 +518,16 @@
         run: () => openSessionDialog(null, { ...splitTarget(s.target), name: '', key_path: tab.req.key_path || '' }),
       });
     }
+    const ns = netState(tab);
+    if (s.state === 'connected' || ns) {
+      items.push('-');
+      if (ns === '') items.push({ label: 'Bật Internet cho server', run: () => toggleInternet(tab) });
+      else if (ns === 'on') items.push({ label: 'Tắt Internet', run: () => toggleInternet(tab) });
+      else if (ns === 'starting') items.push({ label: 'Huỷ bật Internet', run: () => toggleInternet(tab) });
+      if (s.state === 'connected' && ns === '') {
+        items.push({ label: 'Gỡ lawbridge-guard khỏi server…', danger: true, run: () => uninstallGuard(tab) });
+      }
+    }
     items.push('-', { label: 'Đóng tab', run: () => closeTab(tab.id) });
     if (S.order.length > 1) {
       items.push({
@@ -535,6 +545,7 @@
     const id = tab.id;
     tab.dot = h('span', { class: 'dot' });
     tab.label = h('span', { class: 'tab-title' });
+    tab.netIco = h('span', { class: 'tab-net', title: 'Server này đang dùng Internet qua máy này', hidden: true }, icon('i-globe'));
     tab.btn = h('div', {
       class: 'tab',
       role: 'tab',
@@ -548,6 +559,7 @@
     },
     tab.dot,
     tab.label,
+    tab.netIco,
     h('span', {
       class: 'tab-close', role: 'button', title: 'Đóng tab (Ctrl+Shift+W)', 'aria-label': 'Đóng tab',
       onclick: (e) => { e.stopPropagation(); closeTab(id); },
@@ -569,6 +581,9 @@
       tab.btn.title = [...new Set([s.title, s.target, s.message].filter(Boolean))].join('\n');
       tab.dot.className = 'dot ' + (s.state || '');
       tab.label.textContent = s.title;
+      const ns = netState(tab);
+      tab.netIco.hidden = ns === '';
+      tab.netIco.classList.toggle('busy', ns === 'starting' || ns === 'stopping');
     }
   }
 
@@ -799,7 +814,7 @@
     const isHostKey = req.kind === 'hostkey';
 
     const ico = $('prompt-ico');
-    ico.replaceChildren(icon(isHostKey ? 'i-shield' : 'i-key').firstChild);
+    ico.replaceChildren(icon(isHostKey ? 'i-shield' : req.kind === 'confirm' ? 'i-globe' : 'i-key').firstChild);
     ico.classList.toggle('warn', isHostKey);
     $('prompt-title').textContent = req.title;
     $('prompt-tab').textContent = tab ? [...new Set([tab.state.title, tab.state.target])].join(' · ') : '';
@@ -918,6 +933,7 @@
     $('status-key').textContent = s && s.state === 'connected' && s.host_key ? s.host_key : '';
     $('status-key').title = s && s.server_version ? s.server_version : '';
     $('status-size').textContent = tab ? `${tab.term.cols}×${tab.term.rows}` : '';
+    updateNet();
     updateUptime();
     const title = tab ? `${s.title} — LawBridge` : 'LawBridge';
     if (title !== S.windowTitle) {
@@ -939,6 +955,61 @@
     }
     $('status-uptime').textContent = text;
     $('status-uptime').title = text ? 'Thời gian kết nối' : '';
+  }
+
+  // --------------------------------------------------------------- internet
+  // A tab's server can use the internet through this computer, via
+  // lawbridge-guard on the server (Go: desktop.Manager.InternetOn).
+  const NET_TEXT = {
+    '': 'Internet: tắt',
+    starting: 'Đang bật Internet…',
+    on: 'Internet: bật',
+    stopping: 'Đang tắt Internet…',
+  };
+
+  function netState(tab) {
+    return (tab && tab.state.internet && tab.state.internet.state) || '';
+  }
+
+  function hhmm(ms) {
+    const d = new Date(ms);
+    return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+  }
+
+  function updateNet() {
+    const tab = S.tabs.get(S.active);
+    const btn = $('status-net');
+    const ns = netState(tab);
+    btn.hidden = !tab || (tab.state.state !== 'connected' && ns === '');
+    if (btn.hidden) return;
+    const net = tab.state.internet || {};
+    let text = NET_TEXT[ns] || ns;
+    if (ns === 'on' && net.until) text += ' · đến ' + hhmm(net.until);
+    $('status-net-text').textContent = text;
+    btn.className = 'status-net ' + (ns || 'off');
+    btn.disabled = ns === 'stopping';
+    btn.title = {
+      '': 'Cho server dùng Internet qua máy này: chỉ các domain được phép trong config.yaml, tự tắt khi đóng tab.',
+      starting: 'Bấm để huỷ',
+      on: 'Bấm để tắt; server trở về như trước khi bật.\nChỉ cho phép: ' + (net.domains || []).join(', '),
+      stopping: '',
+    }[ns] || '';
+  }
+
+  function toggleInternet(tab) {
+    if (!tab) return;
+    const ns = netState(tab);
+    if (ns === 'stopping') return;
+    const call = ns === '' ? api().InternetOn(tab.id) : api().InternetOff(tab.id);
+    call.catch((e) => toast(errText(e), true));
+    tab.term.focus();
+  }
+
+  async function uninstallGuard(tab) {
+    const yes = await confirmDialog('Gỡ lawbridge-guard?',
+      `Gỡ lawbridge-guard, quy tắc sudoers và lawbridge-sweep.service khỏi ${tab.state.target}. `
+      + 'Cần quyền sudo. Lần bật Internet sau sẽ cài lại.', 'Gỡ cài đặt', true);
+    if (yes) api().UninstallGuard(tab.id).catch((e) => toast(errText(e), true));
   }
 
   // ------------------------------------------------------------------- init
@@ -963,6 +1034,7 @@
     }
 
     $('new-session').addEventListener('click', () => openSessionDialog());
+    $('status-net').addEventListener('click', () => toggleInternet(S.tabs.get(S.active)));
     $('tab-new').addEventListener('click', focusQuick);
     $('toggle-sidebar').addEventListener('click', () => toggleSidebar());
     $('open-config').addEventListener('click', () => {
