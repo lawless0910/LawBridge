@@ -1,0 +1,118 @@
+LawBridge - terminal SSH cho Windows
+Phiên bản {version}
+========================================================================
+
+Thư mục này là bộ cài LawBridge. Để cài chỉ cần một file:
+
+    {setup}
+
+Bộ cài dùng được cho cả máy Intel/AMD lẫn máy chip ARM. Chép cả thư mục
+này (hoặc riêng file .exe) sang máy cần dùng rồi làm theo các bước dưới.
+
+
+1. YÊU CẦU
+
+  - Windows 10 hoặc 11, 64-bit.
+  - Microsoft Edge WebView2 Runtime: có sẵn trên Windows 11 và Windows 10
+    đã cập nhật. Nếu máy thiếu, LawBridge sẽ đề nghị tải về khi mở (cần
+    Internet).
+  - Không cần quyền quản trị (admin) nếu chỉ cài cho bạn.
+  - Không cần cài OpenSSH hay PuTTY: SSH có sẵn trong LawBridge.
+
+
+2. CÀI ĐẶT
+
+  1) Bấm đúp vào {setup}.
+  2) Nếu Windows hiện "Windows protected your PC" (Windows đã bảo vệ PC
+     của bạn): bộ cài chưa được ký số. Chỉ khi file đến từ nguồn bạn tin
+     tưởng, bấm "More info" (Thông tin thêm) rồi "Run anyway" (Vẫn chạy).
+     Muốn kiểm tra file, xem mục 8.
+  3) Hộp "Chọn chế độ cài đặt": bấm "Chỉ cài đặt cho tôi" (không cần quyền
+     admin). "Cài đặt cho tất cả người dùng" thì cần quyền admin.
+  4) Bấm "Tiếp theo" qua các bước, chọn có "Tạo lối tắt trên màn hình nền"
+     hay không, bấm "Cài đặt" rồi "Hoàn thành". Để nguyên dấu chọn
+     "Chạy LawBridge" thì app mở ngay.
+
+  Những lần sau, mở LawBridge từ menu Start hoặc lối tắt trên màn hình nền.
+
+
+3. KẾT NỐI TỚI SERVER
+
+  - Gõ user@host vào ô "Kết nối nhanh" rồi Enter. Cổng khác 22 thì thêm
+    :cổng, ví dụ root@10.0.0.5:2222. Mỗi phiên SSH mở trong một tab riêng.
+  - Lần đầu kết nối tới một server, hộp "Server lần đầu kết nối" hiện
+    fingerprint (dấu vân tay) host key của server. So nó với fingerprint
+    thật của server (lệnh để xem có ghi ngay trong hộp đó, hoặc hỏi người
+    quản trị server); khớp thì bấm "Tin tưởng và kết nối".
+  - Nếu sau này server đưa ra host key khác, LawBridge chặn kết nối và hiện
+    CẢNH BÁO. Đừng tìm cách vượt qua: hỏi người quản trị server xem server
+    có vừa được cài lại không.
+  - Đăng nhập: LawBridge thử SSH key trước (mục 4). Nếu server không nhận
+    key, hộp "Đăng nhập" hiện ra để gõ mật khẩu. Mật khẩu chỉ dùng cho lần
+    đăng nhập đó, LawBridge không bao giờ lưu.
+  - Phiên bị ngắt: nhấn Enter trong tab đó để kết nối lại.
+
+
+4. SSH KEY
+
+  - Không chọn key: LawBridge thử các key trong ssh-agent của Windows (dịch
+    vụ "OpenSSH Authentication Agent", nếu đang chạy), rồi các file
+    id_ed25519, id_ecdsa, id_rsa trong thư mục %UserProfile%\.ssh.
+  - Chọn key cho kết nối nhanh: bấm nút hình chìa khoá cạnh ô "Kết nối
+    nhanh" (hoặc nút "SSH key" ở màn hình chào) rồi chọn file key. Tên key
+    hiện ngay dưới ô nhập. LawBridge nhớ key này cả khi tắt mở lại, cho tới
+    khi bạn bấm dấu × trên nhãn đó.
+  - Mỗi server đã lưu có thể dùng một key riêng (mục 5).
+  - Key có passphrase: LawBridge hỏi passphrase khi kết nối, không lưu lại.
+  - Key PuTTY (.ppk) chưa dùng được: mở PuTTYgen, Load file .ppk, chọn
+    Conversions > Export OpenSSH key, rồi chọn file vừa xuất trong LawBridge.
+
+
+5. LƯU SERVER HAY DÙNG
+
+  - Bấm dấu + cạnh "Server đã lưu" (hoặc Ctrl+Shift+N), điền Tên hiển thị,
+    Host, Port, User, SSH key (tuỳ chọn), rồi bấm "Lưu" hoặc
+    "Lưu và kết nối".
+  - Mở một server đã lưu: bấm đúp vào tên, hoặc bấm nút "Mở" cạnh tên.
+    Chuột phải vào tên để Sửa, Nhân bản hoặc Xoá.
+  - Đang ở tab kết nối nhanh: chuột phải vào tab, chọn "Lưu thành server…".
+
+
+6. DÙNG TERMINAL
+
+  - Bôi đen để copy, chuột phải để paste.
+  - Ctrl+C: copy nếu đang bôi đen, nếu không thì dừng lệnh đang chạy trên
+    server như bình thường. Ctrl+V: paste.
+  - Dán đoạn nhiều dòng: LawBridge hỏi lại trước khi gửi (trừ khi shell
+    trên server bật bracketed paste).
+  - Phím tắt: Ctrl+Shift+T kết nối mới, Ctrl+Shift+W đóng tab, Ctrl+Tab
+    chuyển tab, Ctrl+= / Ctrl+- phóng to / thu nhỏ chữ, Ctrl+Shift+B ẩn/hiện
+    danh sách server.
+  - Thoát LawBridge khi còn phiên SSH đang mở: app hỏi lại, vì thoát sẽ đóng
+    tất cả các phiên.
+
+
+7. DỮ LIỆU, CẬP NHẬT, GỠ CÀI ĐẶT
+
+  - Danh sách server và các host key đã tin tưởng nằm trong
+    %AppData%\lawbridge (nút "Thư mục dữ liệu" ở góc dưới bên trái của app
+    mở thư mục này). Chép file sessions.json trong đó sang máy khác là có
+    cùng danh sách server.
+  - Cập nhật: chạy bộ cài của bản mới. Nếu hiện "LawBridge đã được phát hiện
+    đang chạy", đóng LawBridge rồi bấm OK. Dữ liệu giữ nguyên.
+  - Gỡ cài đặt: Settings (Cài đặt) > Apps (Ứng dụng) > LawBridge >
+    Uninstall (Gỡ cài đặt). Dữ liệu trong %AppData%\lawbridge vẫn được giữ;
+    xoá thư mục đó nếu muốn xoá sạch.
+
+
+8. KIỂM TRA FILE BỘ CÀI (không bắt buộc)
+
+  Mở PowerShell trong thư mục này rồi chạy:
+
+      Get-FileHash .\{setup} -Algorithm SHA256
+
+  Cột Hash phải đúng là:
+
+      {sha256}
+
+  Nếu khác, file đã bị hỏng hoặc bị thay đổi: đừng cài, hãy xin lại file.

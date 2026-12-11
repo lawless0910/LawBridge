@@ -41,8 +41,10 @@ LawBridge for Windows: saved servers on the left, one SSH terminal per tab.
 
 Two ways to put it on a Windows 10/11 PC, both made by `scripts\build.ps1`:
 
-- Installer, `LawBridge-Setup-<version>.exe`. It installs for the current user
-  without admin rights (`%LocalAppData%\Programs\LawBridge`), or for all users
+- Installer, `LawBridge-Setup-<version>.exe`, in the folder `LawBridge-Setup\`
+  together with a user guide in Vietnamese (`HUONG-DAN-SU-DUNG.txt`). To set
+  up another PC, copy that folder (the exe alone is enough to install). It
+  installs for the current user without admin rights (`%LocalAppData%\Programs\LawBridge`), or for all users
   in Program Files if you choose that in its first dialog. It adds a Start
   menu shortcut, optionally a desktop one, and an entry in Settings > Apps to
   uninstall. It installs the x64 or the Arm64 build to match the PC. It refuses
@@ -69,7 +71,9 @@ installer with a warning.
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\build.ps1
 # -> dist\LawBridge\                            desktop app, portable (x64, ARM64\)
-#    dist\LawBridge-Setup-<version>.exe         installer made from that folder
+#    dist\LawBridge-Setup\                      folder to copy to other PCs:
+#        LawBridge-Setup-<version>.exe          installer made from dist\LawBridge\
+#        HUONG-DAN-SU-DUNG.txt                  user guide (installer\setup-guide.txt)
 #    dist\cli\lawbridge-cli-windows-<arch>.exe  command-line tool
 #    dist\SHA256SUMS
 ```

@@ -7,10 +7,13 @@
 #       ARM64\LawBridge.exe              Windows on Arm
 #       README.txt                       for end users (Vietnamese)
 #       THIRD_PARTY_NOTICES.txt          licenses of the code compiled in
-#   dist\LawBridge-Setup-<version>.exe   installer made from that folder by
-#                                        installer\LawBridge.iss (needs Inno
-#                                        Setup 6.6+; skipped with a warning
-#                                        if ISCC.exe is not found)
+#   dist\LawBridge-Setup\                the folder to copy to other PCs:
+#       LawBridge-Setup-<version>.exe    installer made from the portable
+#                                        folder by installer\LawBridge.iss
+#                                        (needs Inno Setup 6.6+; skipped with
+#                                        a warning if ISCC.exe is not found)
+#       HUONG-DAN-SU-DUNG.txt            how to install and use it
+#                                        (Vietnamese)
 #   dist\cli\lawbridge-cli-<os>-<arch>[.exe]   command-line tool
 #   dist\SHA256SUMS
 #
@@ -187,11 +190,21 @@ try {
         Write-WindowsText (Join-Path $portable 'README.txt') ([IO.File]::ReadAllText((Join-Path $root 'installer\portable-readme.txt')))
         if (-not $Iscc) { $Iscc = Find-Iscc }
         if ($Iscc) {
-            & $Iscc /Q "/DAppVersion=$appVersion" "/DVersionInfo=$versionInfo" "/DAppDir=$portable" "/O$dist" (Join-Path $root 'installer\LawBridge.iss')
+            $setupDir = Join-Path $dist 'LawBridge-Setup'
+            New-Item -ItemType Directory -Force $setupDir | Out-Null
+            & $Iscc /Q "/DAppVersion=$appVersion" "/DVersionInfo=$versionInfo" "/DAppDir=$portable" "/O$setupDir" (Join-Path $root 'installer\LawBridge.iss')
             if ($LASTEXITCODE -ne 0) { throw 'installer build failed' }
-            $out = Join-Path $dist "LawBridge-Setup-$appVersion.exe"
+            $setupName = "LawBridge-Setup-$appVersion.exe"
+            $out = Join-Path $setupDir $setupName
             $built += $out
             Write-Host "built $out"
+
+            # The guide names the installer and gives its checksum in the
+            # upper case that Get-FileHash prints.
+            $guide = [IO.File]::ReadAllText((Join-Path $root 'installer\setup-guide.txt'))
+            $guide = $guide.Replace('{version}', $appVersion).Replace('{setup}', $setupName).Replace('{sha256}', (Get-FileHash -LiteralPath $out -Algorithm SHA256).Hash.ToUpper())
+            if ($guide -match '\{\w+\}') { throw "unknown placeholder $($Matches[0]) in installer\setup-guide.txt" }
+            Write-WindowsText (Join-Path $setupDir 'HUONG-DAN-SU-DUNG.txt') $guide
         }
         else {
             Write-Warning 'Inno Setup 6 (ISCC.exe) not found, so no installer was built. Install it with: winget install JRSoftware.InnoSetup'

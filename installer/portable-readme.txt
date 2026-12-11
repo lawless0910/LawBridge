@@ -10,7 +10,7 @@ Không cần cài đặt: mở thư mục này và chạy.
 
 Có thể chép nguyên thư mục này sang USB hoặc máy khác rồi chạy luôn. Muốn
 có lối tắt trong menu Start và gỡ cài đặt trong Settings > Apps thì dùng
-bộ cài LawBridge-Setup-<phiên bản>.exe đi kèm.
+bộ cài trong thư mục LawBridge-Setup đi kèm.
 
 Yêu cầu
   - Windows 10 hoặc 11, 64-bit.
