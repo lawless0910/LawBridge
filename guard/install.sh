@@ -40,18 +40,29 @@ mv -f "$guard.new" "$guard"
 # sudoers: one line per user, checked by visudo before it is used. Files
 # whose name has a dot are ignored by sudo, so the temporary one is inert.
 tmp=$(mktemp /etc/sudoers.d/.lawbridge.XXXXXX)
-{
-	echo 'Defaults!/usr/local/sbin/lawbridge-guard !requiretty'
-	if [ -f "$sudoers" ]; then
-		grep -E '^[a-z_][a-z0-9_.-]* ALL=\(root\) NOPASSWD: /usr/local/sbin/lawbridge-guard start, ' "$sudoers" |
-			grep -v "^$user " || true
+write_sudoers() { # with-requiretty: yes|no
+	{
+		if [ "$1" = yes ]; then
+			echo 'Defaults!/usr/local/sbin/lawbridge-guard !requiretty'
+		fi
+		if [ -f "$sudoers" ]; then
+			grep -E '^[a-z_][a-z0-9_.-]* ALL=\(root\) NOPASSWD: /usr/local/sbin/lawbridge-guard start, ' "$sudoers" |
+				grep -v "^$user " || true
+		fi
+		echo "$user ALL=(root) NOPASSWD: $guard start, $guard status, $guard sweep"
+	} >"$tmp"
+	chmod 0440 "$tmp"
+}
+# "!requiretty" is for classic sudo set to require a tty (old EL). sudo-rs
+# (Ubuntu 25.10 and later) has no such setting, never requires a tty, and
+# rejects the whole file because of it: drop the line when visudo refuses.
+write_sudoers yes
+if ! visudo -cf "$tmp" >/dev/null 2>&1; then
+	write_sudoers no
+	if ! visudo -cf "$tmp" >/dev/null; then
+		rm -f "$tmp"
+		fail "visudo rejected the sudoers rule"
 	fi
-	echo "$user ALL=(root) NOPASSWD: $guard start, $guard status, $guard sweep"
-} >"$tmp"
-chmod 0440 "$tmp"
-if ! visudo -cf "$tmp" >/dev/null; then
-	rm -f "$tmp"
-	fail "visudo rejected the sudoers rule"
 fi
 mv -f "$tmp" "$sudoers"
 

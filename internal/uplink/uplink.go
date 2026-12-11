@@ -339,11 +339,8 @@ func (s *Session) startFailure() error {
 		s.waitExit(2 * time.Second)
 	}
 	msg := strings.TrimSpace(s.stderr.String())
-	low := strings.ToLower(msg)
-	for _, k := range []string{"password is required", "not allowed to", "may not run sudo", "not in the sudoers", "command not found", "no such file"} {
-		if strings.Contains(low, k) {
-			return fmt.Errorf("%w (%s)", ErrNotInstalled, firstLine(msg))
-		}
+	if containsAny(msg, sudoNRefusals) || containsAny(msg, []string{"no such file"}) {
+		return fmt.Errorf("%w (%s)", ErrNotInstalled, firstLine(msg))
 	}
 	if msg == "" {
 		return errors.New("the guard ended without an answer")

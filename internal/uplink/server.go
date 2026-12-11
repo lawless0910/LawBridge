@@ -116,13 +116,43 @@ func (e *SudoError) Error() string { return "sudo refused: " + e.Output }
 
 // NotSudoer reports whether the user may not use sudo at all.
 func (e *SudoError) NotSudoer() bool {
-	o := strings.ToLower(e.Output)
-	return strings.Contains(o, "not in the sudoers") || strings.Contains(o, "may not run sudo") || strings.Contains(o, "not allowed to")
+	return containsAny(e.Output, notSudoer)
 }
 
 // BadPassword reports whether sudo gave up after wrong passwords.
 func (e *SudoError) BadPassword() bool {
-	return strings.Contains(strings.ToLower(e.Output), "incorrect password")
+	// sudo: "3 incorrect password attempts"; sudo-rs: "maximum 3 incorrect
+	// authentication attempts".
+	return containsAny(e.Output, []string{"incorrect password", "incorrect authentication"})
+}
+
+// What sudo and sudo-rs (Ubuntu 25.10 and later) print, in lower case.
+var (
+	// notSudoer: the user may not run the command through sudo at all.
+	notSudoer = []string{
+		"not in the sudoers",     // sudo: "u is not in the sudoers file"
+		"may not run",            // "Sorry, user u may not run sudo on h."
+		"not allowed to",         // "Sorry, user u is not allowed to execute ..."
+		"afraid i can't do that", // sudo-rs: "I'm sorry u. I'm afraid I can't do that"
+	}
+	// sudoNRefusals: "sudo -n" could not run the guard without a password,
+	// so the sudoers rule or the guard itself is missing.
+	sudoNRefusals = append([]string{
+		"password is required",                   // sudo
+		"interactive authentication is required", // sudo-rs
+		"command not found",
+	}, notSudoer...)
+)
+
+// containsAny reports whether s, in lower case, contains one of keys.
+func containsAny(s string, keys []string) bool {
+	low := strings.ToLower(s)
+	for _, k := range keys {
+		if strings.Contains(low, k) {
+			return true
+		}
+	}
+	return false
 }
 
 // ScriptError is install.sh or uninstall.sh reporting a failure.
@@ -357,11 +387,8 @@ func Sweep(ctx context.Context, c Conn) error {
 func sudoNError(err error) error {
 	var re *runError
 	if errors.As(err, &re) {
-		low := strings.ToLower(re.stderr)
-		for _, k := range []string{"password is required", "not allowed to", "may not run sudo", "not in the sudoers", "command not found"} {
-			if strings.Contains(low, k) {
-				return fmt.Errorf("%w (%s)", ErrNotInstalled, firstLine(re.stderr))
-			}
+		if containsAny(re.stderr, sudoNRefusals) {
+			return fmt.Errorf("%w (%s)", ErrNotInstalled, firstLine(re.stderr))
 		}
 	}
 	return err

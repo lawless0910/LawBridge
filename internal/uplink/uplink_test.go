@@ -25,7 +25,7 @@ import (
 // fakeGuard plays lawbridge-guard on the test server.
 type fakeGuard struct {
 	err      string // answer "ERR <err>" instead of READY
-	sudoFail bool   // sudo refuses, as when the guard is not installed
+	sudoFail string // what sudo prints when it refuses, as when the guard is not installed
 	silent   bool   // never answer
 	vanish   bool   // exit right after READY, without reverting
 	expires  int64  // READY expires=; 0: now + ttl
@@ -44,8 +44,8 @@ func (g *fakeGuard) exec(e *sshtest.Exec) uint32 {
 		fmt.Fprintf(e.Stderr, "unexpected command %q\n", e.Command)
 		return 127
 	}
-	if g.sudoFail {
-		fmt.Fprintln(e.Stderr, "sudo: a password is required")
+	if g.sudoFail != "" {
+		fmt.Fprintln(e.Stderr, g.sudoFail)
 		return 1
 	}
 	br := bufio.NewReader(e.Stdin)
@@ -437,12 +437,23 @@ func TestGuardRefuses(t *testing.T) {
 }
 
 func TestGuardNotInstalled(t *testing.T) {
-	e := setup(t, &fakeGuard{sudoFail: true}, nil)
-	_, err := Start(context.Background(), e.client, e.options(t))
-	if !errors.Is(err, ErrNotInstalled) {
-		t.Fatalf("err = %v, want ErrNotInstalled", err)
+	for _, msg := range []string{
+		"sudo: a password is required",
+		"sudo: interactive authentication is required", // sudo-rs
+		"sudo: /usr/local/sbin/lawbridge-guard: command not found",
+		"sudo: '/usr/local/sbin/lawbridge-guard': command not found", // sudo-rs
+		"Sorry, user tester is not allowed to execute '/usr/local/sbin/lawbridge-guard start' as root on h.",
+		"sudo: I'm sorry tester. I'm afraid I can't do that", // sudo-rs
+	} {
+		t.Run(msg, func(t *testing.T) {
+			e := setup(t, &fakeGuard{sudoFail: msg}, nil)
+			_, err := Start(context.Background(), e.client, e.options(t))
+			if !errors.Is(err, ErrNotInstalled) {
+				t.Fatalf("err = %v, want ErrNotInstalled", err)
+			}
+			e.srv.WaitEvent(t, "forward closed")
+		})
 	}
-	e.srv.WaitEvent(t, "forward closed")
 }
 
 func TestGuardSilent(t *testing.T) {

@@ -283,6 +283,36 @@ func TestInstallFailures(t *testing.T) {
 	})
 }
 
+// sudo-rs (Ubuntu 25.10 and later) words its refusals differently.
+func TestSudoMessages(t *testing.T) {
+	for _, c := range []struct {
+		out                    string
+		notSudoer, badPassword bool
+	}{
+		{"Sorry, try again.\r\nsudo: 3 incorrect password attempts", false, true},
+		{"Authentication failed, try again.\r\nsudo: maximum 3 incorrect authentication attempts", false, true},
+		{"tester is not in the sudoers file.", true, false},
+		{"Sorry, user tester may not run sudo on h.", true, false},
+		{"User tester is not allowed to run sudo on h.", true, false},
+		{"sudo: I'm sorry tester. I'm afraid I can't do that", true, false},
+		{"sudo: unable to resolve host h", false, false},
+	} {
+		se := &SudoError{Output: c.out}
+		if se.NotSudoer() != c.notSudoer || se.BadPassword() != c.badPassword {
+			t.Errorf("%q: NotSudoer %v BadPassword %v", c.out, se.NotSudoer(), se.BadPassword())
+		}
+	}
+	ctx := context.Background()
+	_, err := GuardStatus(ctx, hostClient(t, &fakeHost{guardRC: 1, guardStderr: "sudo: interactive authentication is required\n"}))
+	if !errors.Is(err, ErrNotInstalled) {
+		t.Errorf("sudo-rs refusing: %v", err)
+	}
+	_, err = GuardStatus(ctx, hostClient(t, &fakeHost{guardRC: 1, guardStderr: "sudo: unable to resolve host h\n"}))
+	if err == nil || errors.Is(err, ErrNotInstalled) {
+		t.Errorf("other failure: %v", err)
+	}
+}
+
 func TestUninstall(t *testing.T) {
 	h := &fakeHost{}
 	if err := Uninstall(context.Background(), hostClient(t, h), nil); err != nil {
