@@ -1,0 +1,17 @@
+# Build output
+/bin/
+/dist/
+*.exe
+*.test
+*.out
+
+# Test keys and local test state
+/test/**/keys/
+/test/**/known_hosts
+
+# Local secrets / editor
+.env
+.env.*
+.claude/settings.local.json
+.vscode/
+.idea/
