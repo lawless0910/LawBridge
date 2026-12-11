@@ -20,8 +20,7 @@ See [docs/SPEC.md](docs/SPEC.md) for the full specification (Vietnamese) and
 
 ## Desktop app
 
-`LawBridge-windows-<arch>.exe` is a portable Windows app: saved servers on the
-left, one SSH terminal per tab.
+LawBridge for Windows: saved servers on the left, one SSH terminal per tab.
 
 - Log in with an SSH key, the Windows OpenSSH agent, or a password typed when
   connecting. Passwords and passphrases are never stored.
@@ -35,27 +34,49 @@ left, one SSH terminal per tab.
   selected and otherwise interrupts. Pasting text that contains line breaks
   asks first, unless the shell uses bracketed paste.
 
-No installation: copy the exe to any Windows 10/11 machine and run it. It uses
-the WebView2 runtime that ships with Windows 11 and current Windows 10. If that
-runtime is missing, the app offers to download it.
+Two ways to put it on a Windows 10/11 PC, both made by `scripts\build.ps1`:
+
+- Installer, `LawBridge-Setup-<version>.exe`. It installs for the current user
+  without admin rights (`%LocalAppData%\Programs\LawBridge`), or for all users
+  in Program Files if you choose that in its first dialog. It adds a Start
+  menu shortcut, optionally a desktop one, and an entry in Settings > Apps to
+  uninstall. It installs the x64 or the Arm64 build to match the PC. It refuses
+  to update or uninstall while LawBridge is running. Uninstalling keeps your
+  data in `%AppData%\lawbridge`. Silent install: `/VERYSILENT /CURRENTUSER`.
+- Portable folder, `LawBridge-<version>\`. Copy it anywhere and run
+  `LawBridge.exe`, or `ARM64\LawBridge.exe` on Windows on Arm.
+
+The app uses the WebView2 runtime that ships with Windows 11 and current
+Windows 10. If that runtime is missing, the app offers to download it. Neither
+the installer nor the app is code-signed yet, so SmartScreen may warn on first
+run; check the file against `SHA256SUMS`.
 
 ## Build
 
 Every binary is a single static executable (no cgo). SSH is built in, so the
 target machine needs no OpenSSH client.
 
-Windows (PowerShell, needs Go):
+Windows (PowerShell). Needs Go. The installer also needs Inno Setup 6.6 or
+later (`winget install JRSoftware.InnoSetup`); without it the build skips the
+installer with a warning.
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\build.ps1
-# -> dist\LawBridge-windows-amd64.exe       desktop app
-#    dist\lawbridge-cli-windows-amd64.exe   command-line tool
-#    the same for arm64, and dist\SHA256SUMS
+# -> dist\LawBridge-<version>\                  desktop app, portable (x64, ARM64\)
+#    dist\LawBridge-Setup-<version>.exe         installer made from that folder
+#    dist\cli\lawbridge-cli-windows-<arch>.exe  command-line tool
+#    dist\SHA256SUMS
 ```
+
+`dist\` is recreated on every build. `<version>` is `0.1.0` when the commit is
+tagged `v0.1.0`, otherwise what `git describe` prints (a commit hash). The
+installer script is `installer\LawBridge.iss`; `go generate ./cmd/lawbridge-gui`
+draws its icon and wizard images.
 
 To build the CLI for other platforms, pass
 `-Targets windows/amd64,linux/amd64,linux/arm64,darwin/arm64`. The desktop app
-is built for Windows targets only. Windows binaries need Windows 10 or later.
+is built for Windows x64 and Arm64 only. Windows binaries need Windows 10 or
+later.
 
 ## Tests
 

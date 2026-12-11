@@ -12,12 +12,19 @@ Deferred work. Spec §0: every postponed NÊN item is recorded here.
 - Terminal extras: search in scrollback (xterm search addon), clickable links,
   bell, tab reordering, split panes.
 - SFTP file transfer.
-- Windows version resource (RT_VERSION), Authenticode signing, and optionally
-  an installer next to the portable exe.
+- Windows version resource (RT_VERSION) in LawBridge.exe, and Authenticode
+  signing of the exe and the installer: unsigned files get a SmartScreen
+  warning on first run.
 - Machines without the WebView2 runtime: Wails offers to download it, which
-  needs internet. For offline machines, support a fixed-version runtime
-  folder next to the exe (`windows.Options.WebviewBrowserPath`). Translate
-  Wails' runtime messages (`windows.Messages`) into Vietnamese.
+  needs internet, and the installer does not check for it. For offline
+  machines, support a fixed-version runtime folder next to the exe
+  (`windows.Options.WebviewBrowserPath`). Translate Wails' runtime messages
+  (`windows.Messages`) into Vietnamese.
+- Installer: the all-users mode (Program Files, UAC) has not been tested end to
+  end. Per-user install, update over an existing install, uninstall, and the
+  running-app check were tested.
+- A zip of the portable folder for releases. GitHub Releases hold files, not
+  folders.
 - Settings UI (font, scrollback, theme).
 - Desktop builds for macOS and Linux: Wails needs cgo on those platforms.
 
@@ -31,3 +38,7 @@ Deferred work. Spec §0: every postponed NÊN item is recorded here.
 - Config format for §7.5 (`config.yaml`): YAML library or JSON.
 - Linux test environment for the guard (Docker Desktop/WSL2 or a VM).
 - Release builds on GitHub Actions.
+- A license for LawBridge itself. The repository has none, so the installer
+  shows no license page.
+- Version numbers: there are no tags yet, so builds are named after the
+  commit (`LawBridge-Setup-<hash>.exe`). Tagging `v0.1.0` names them `0.1.0`.

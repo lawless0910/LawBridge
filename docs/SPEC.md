@@ -556,7 +556,7 @@ lawbridge/
 **M4 — Sau**
 - Fan-out nhiều node bằng một lệnh: `lawbridge fleet connect -i inventory` (mỗi node một phiên riêng qua ProxyJump).
 - `lawbridge learn`.
-- GUI. *(Làm sớm theo yêu cầu của chủ dự án ngày 2026-12-11: app desktop Windows portable (`cmd/lawbridge-gui`, Wails v2 + xterm.js), gồm danh sách server và tab terminal SSH. Đăng nhập bằng key, ssh-agent hoặc mật khẩu gõ mỗi lần; mật khẩu không bao giờ được lưu. Chức năng uplink chưa có trong GUI.)*
+- GUI. *(Làm sớm theo yêu cầu của chủ dự án ngày 2026-12-11: app desktop Windows (`cmd/lawbridge-gui`, Wails v2 + xterm.js), gồm danh sách server và tab terminal SSH; phát hành dạng thư mục portable và bộ cài Inno Setup (mặc định cài cho người dùng hiện tại, không cần quyền admin). Đăng nhập bằng key, ssh-agent hoặc mật khẩu gõ mỗi lần; mật khẩu không bao giờ được lưu. Chức năng uplink chưa có trong GUI.)*
 - Cache pull-through (apt/rpm/registry) trên laptop.
 - Transparent mode (tun2socks), chỉ bật khi người dùng chọn.
 - SUSE/zypper.
