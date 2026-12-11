@@ -200,6 +200,7 @@ func TestInternetInstallsGuardThenTurnsOnAndOff(t *testing.T) {
 	}
 	e.waitNet(NetOff)
 	e.ui.waitOutput(e.tab, "Server đã trở về như trước khi bật.")
+	e.ui.waitOutput(e.tab, "unset http_proxy https_proxy")
 	if sessions, stops, _ := e.host.Counts(); sessions != 1 || stops != 1 {
 		t.Errorf("sessions=%d stops=%d", sessions, stops)
 	}

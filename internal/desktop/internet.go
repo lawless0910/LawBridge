@@ -175,7 +175,7 @@ func (t *tab) internet(ctx context.Context, cancel context.CancelFunc, client *s
 		t.net = nil
 	}
 	t.mu.Unlock()
-	t.printEnd(gen, sess.Result())
+	t.printEnd(gen, sess.Result(), contains(sess.Ready.Applied, "shell"))
 	t.setState(gen, func(s *TabState) { s.Internet = InternetState{} })
 }
 
@@ -399,7 +399,7 @@ var endReasons = map[string]string{
 	"connection_lost": "mất kết nối SSH",
 }
 
-func (t *tab) printEnd(gen int, r uplink.Result) {
+func (t *tab) printEnd(gen int, r uplink.Result, shell bool) {
 	why := endReasons[r.Reason]
 	if why == "" {
 		why = r.Reason
@@ -414,6 +414,11 @@ func (t *tab) printEnd(gen int, r uplink.Result) {
 	default:
 		t.print(gen, "\r\n"+yellow("[Internet] Đã tắt ("+why+"). Chưa nhận được xác nhận từ guard: "+
 			"guard trên server tự trả lại cấu hình khi mất kết nối (trong khoảng 20 giây).")+"\r\n")
+	}
+	if shell {
+		// A shell that loaded the settings keeps them; its tools would now
+		// fail to reach the closed port instead of going direct.
+		t.print(gen, dim("[Internet] Shell nào đã nạp biến proxy thì gõ  unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY  (shell mới thì không cần).")+"\r\n")
 	}
 }
 
