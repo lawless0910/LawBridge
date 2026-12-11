@@ -731,8 +731,12 @@ cmd_start() {
 	fi
 
 	systemctl reset-failed "$UNIT.service" >/dev/null 2>&1
+	# KillMode=mixed: on stop (shutdown, systemctl stop) only the session
+	# gets SIGTERM, so the commands its revert starts are not killed too;
+	# whatever is left after it exits gets SIGKILL, then ExecStopPost runs.
 	systemd-run --unit="$UNIT" --pipe --wait --collect --quiet \
 		-p RuntimeMaxSec="$((10#${HS[ttl]} + 15))" \
+		-p KillMode=mixed \
 		-p ExecStopPost="$GUARD revert" \
 		"$GUARD" session "${HS[session]}" || rc=$?
 	# The session removes the file as soon as it reads it; still there means
