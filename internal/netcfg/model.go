@@ -38,16 +38,20 @@ const (
 
 // Link is an interface as the kernel shows it now.
 type Link struct {
-	Name    string   `json:"name"`
-	Kind    Kind     `json:"kind"`
-	Detail  string   `json:"detail"` // driver-ish detail: "veth", "dummy", "802.3ad", "vlan 100"
-	MAC     string   `json:"mac"`
-	State   string   `json:"state"` // up, down, unknown, lowerlayerdown, ...
-	Carrier bool     `json:"carrier"`
-	Speed   int      `json:"speed"` // Mb/s, 0 when unknown
-	MTU     int      `json:"mtu"`
-	Master  string   `json:"master"` // bond or bridge it belongs to
-	Addrs   []string `json:"addrs"`  // CIDR, link-local left out
+	Name     string   `json:"name"`
+	Kind     Kind     `json:"kind"`
+	Detail   string   `json:"detail"` // driver-ish detail: "veth", "dummy", "802.3ad", "vlan 100"
+	MAC      string   `json:"mac"`
+	State    string   `json:"state"` // up, down, unknown, lowerlayerdown, ...
+	Carrier  bool     `json:"carrier"`
+	Speed    int      `json:"speed"` // Mb/s, 0 when unknown
+	MTU      int      `json:"mtu"`
+	Master   string   `json:"master"` // bond or bridge it belongs to
+	Addrs    []string `json:"addrs"`  // CIDR, link-local left out
+	DHCP4    bool     `json:"dhcp4"`  // an IPv4 address came from DHCP
+	DHCP6    bool     `json:"dhcp6"`  // an IPv6 address came from DHCPv6 or router adverts
+	VLANLink string   `json:"vlan_link"`
+	VLANID   int      `json:"vlan_id"`
 }
 
 // Route is a static route.

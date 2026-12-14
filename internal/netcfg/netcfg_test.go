@@ -126,7 +126,7 @@ func TestParseLab(t *testing.T) {
 	if in.OS != "Ubuntu 26.04.1 LTS" || in.Backend != Netplan || in.SSHIface != "ens37" || in.SSHAddr != "192.168.220.140" {
 		t.Fatalf("%+v", in)
 	}
-	if len(in.Links) != 2 || in.Links[1].Kind != Ethernet || in.Links[1].Speed != 1000 || !slices.Equal(in.Links[1].Addrs, []string{"192.168.220.140/24"}) || in.Links[0].Kind != Loopback {
+	if len(in.Links) != 2 || in.Links[1].Kind != Ethernet || in.Links[1].Speed != 1000 || !in.Links[1].DHCP4 || !slices.Equal(in.Links[1].Addrs, []string{"192.168.220.140/24"}) || in.Links[0].Kind != Loopback {
 		t.Fatalf("links %+v", in.Links)
 	}
 	// The file configures ens33 by an old MAC address, set-name ens33.

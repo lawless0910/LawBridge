@@ -238,10 +238,11 @@ type ipLink struct {
 type ipAddr struct {
 	Name  string `json:"ifname"`
 	Addrs []struct {
-		Family string `json:"family"`
-		Local  string `json:"local"`
-		Prefix int    `json:"prefixlen"`
-		Scope  string `json:"scope"`
+		Family  string `json:"family"`
+		Local   string `json:"local"`
+		Prefix  int    `json:"prefixlen"`
+		Scope   string `json:"scope"`
+		Dynamic bool   `json:"dynamic"`
 	} `json:"addr_info"`
 }
 
@@ -258,17 +259,23 @@ func parseLinks(linksJSON, addrsJSON string, phys, wifi map[string]bool) ([]Link
 		return nil, fmt.Errorf("đọc địa chỉ IP: %s", firstLine(addrsJSON))
 	}
 	addrs := map[string][]string{}
+	dyn4, dyn6 := map[string]bool{}, map[string]bool{}
 	for _, a := range as {
 		for _, ai := range a.Addrs {
 			if ai.Scope != "global" {
 				continue
 			}
 			addrs[a.Name] = append(addrs[a.Name], fmt.Sprintf("%s/%d", ai.Local, ai.Prefix))
+			if ai.Dynamic && ai.Family == "inet" {
+				dyn4[a.Name] = true
+			} else if ai.Dynamic {
+				dyn6[a.Name] = true
+			}
 		}
 	}
 	var out []Link
 	for _, l := range ls {
-		k := Link{Name: l.Name, MAC: l.Address, State: strings.ToLower(l.OperState), MTU: l.MTU, Master: l.Master, Addrs: addrs[l.Name]}
+		k := Link{Name: l.Name, MAC: l.Address, State: strings.ToLower(l.OperState), MTU: l.MTU, Master: l.Master, Addrs: addrs[l.Name], DHCP4: dyn4[l.Name], DHCP6: dyn6[l.Name]}
 		k.Carrier = containsStr(l.Flags, "LOWER_UP")
 		kind := ""
 		if l.LinkInfo != nil {
@@ -284,6 +291,7 @@ func parseLinks(linksJSON, addrsJSON string, phys, wifi map[string]bool) ([]Link
 			k.Kind = VLAN
 			id, _ := l.LinkInfo.Data["id"].(float64)
 			k.Detail = fmt.Sprintf("VLAN %d trên %s", int(id), l.Link)
+			k.VLANLink, k.VLANID = l.Link, int(id)
 		case kind == "bridge" && toolBridgeRE.MatchString(l.Name):
 			k.Kind, k.Detail = Other, "bridge của docker/VM"
 		case kind == "bridge":
