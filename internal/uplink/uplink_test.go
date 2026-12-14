@@ -22,7 +22,7 @@ import (
 	"golang.org/x/crypto/ssh"
 )
 
-// fakeGuard plays lawbridge-guard on the test server.
+// fakeGuard plays proxy-guard on the test server.
 type fakeGuard struct {
 	err      string // answer "ERR <err>" instead of READY
 	sudoFail string // what sudo prints when it refuses, as when the guard is not installed
@@ -242,7 +242,7 @@ func connectThrough(port int, token string, upstream int) error {
 	}
 	defer c.Close()
 	c.SetDeadline(time.Now().Add(5 * time.Second))
-	auth := base64.StdEncoding.EncodeToString([]byte("lawbridge:" + token))
+	auth := base64.StdEncoding.EncodeToString([]byte("proxy:" + token))
 	fmt.Fprintf(c, "CONNECT upstream.test:%d HTTP/1.1\r\nHost: upstream.test:%d\r\nProxy-Authorization: Basic %s\r\n\r\n", upstream, upstream, auth)
 	br := bufio.NewReader(c)
 	status, err := br.ReadString('\n')
@@ -440,9 +440,9 @@ func TestGuardNotInstalled(t *testing.T) {
 	for _, msg := range []string{
 		"sudo: a password is required",
 		"sudo: interactive authentication is required", // sudo-rs
-		"sudo: /usr/local/sbin/lawbridge-guard: command not found",
-		"sudo: '/usr/local/sbin/lawbridge-guard': command not found", // sudo-rs
-		"Sorry, user tester is not allowed to execute '/usr/local/sbin/lawbridge-guard start' as root on h.",
+		"sudo: /usr/local/sbin/proxy-guard: command not found",
+		"sudo: '/usr/local/sbin/proxy-guard': command not found", // sudo-rs
+		"Sorry, user tester is not allowed to execute '/usr/local/sbin/proxy-guard start' as root on h.",
 		"sudo: I'm sorry tester. I'm afraid I can't do that", // sudo-rs
 	} {
 		t.Run(msg, func(t *testing.T) {

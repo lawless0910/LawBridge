@@ -1,6 +1,6 @@
 // Package uplink runs one internet session for a server (spec sections 5
 // and 6): a remote forward on the server's 127.0.0.1, the laptop's proxy
-// behind it, and lawbridge-guard on the server, which points the server's
+// behind it, and proxy-guard on the server, which points the server's
 // tools at the forward and puts everything back when the session ends.
 //
 // All three share the SSH connection the caller already has open:
@@ -127,7 +127,7 @@ func (e *GuardError) Error() string { return "guard: " + e.Code + ": " + e.Text 
 
 // ErrNotInstalled means sudo refused to run the guard without a password:
 // it is not installed, or not for this user.
-var ErrNotInstalled = errors.New("lawbridge-guard is not installed for this user")
+var ErrNotInstalled = errors.New("proxy-guard is not installed for this user")
 
 // ForwardError means the server refused every remote forward.
 type ForwardError struct{ Err error }

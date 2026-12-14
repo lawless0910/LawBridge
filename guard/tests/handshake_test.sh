@@ -3,8 +3,8 @@
 #   bash guard/tests/handshake_test.sh
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
-# shellcheck source=../lawbridge-guard
-source "$here/../lawbridge-guard"
+# shellcheck source=../proxy-guard
+source "$here/../proxy-guard"
 set +e
 
 fails=0

@@ -24,7 +24,7 @@ type fakeHost struct {
 	notSudoer    bool
 	scriptOut    string // what install.sh/uninstall.sh print; "" = success
 	checkOut     string // what the check script prints
-	guardOut     string // what "lawbridge-guard status|sweep" prints
+	guardOut     string // what "proxy-guard status|sweep" prints
 	guardRC      uint32
 	guardStderr  string
 
@@ -35,14 +35,14 @@ type fakeHost struct {
 	ran       []string
 }
 
-const stage = "/tmp/lawbridge.AbCd1234"
+const stage = "/tmp/proxy.AbCd1234"
 
 func (h *fakeHost) exec(e *sshtest.Exec) uint32 {
 	h.mu.Lock()
 	h.ran = append(h.ran, e.Command)
 	h.mu.Unlock()
 	switch {
-	case e.Command == "mktemp -d /tmp/lawbridge.XXXXXXXX":
+	case e.Command == "mktemp -d /tmp/proxy.XXXXXXXX":
 		fmt.Fprintln(e.Stdout, stage)
 		return 0
 	case strings.HasPrefix(e.Command, "cat > "+stage+"/"):
@@ -118,16 +118,16 @@ func (h *fakeHost) sudo(e *sshtest.Exec, cmd string) uint32 {
 	switch cmd {
 	case "sh " + stage + "/install.sh " + stage + " tester " + guard.SHA256():
 		h.mu.Lock()
-		got := h.files[stage+"/lawbridge-guard"]
+		got := h.files[stage+"/proxy-guard"]
 		h.mu.Unlock()
 		sum := sha256.Sum256(got)
 		if hex.EncodeToString(sum[:]) != guard.SHA256() {
-			io.WriteString(e.Stdout, "LAWBRIDGE-INSTALL-ERR guard checksum mismatch after copying\r\n")
+			io.WriteString(e.Stdout, "PROXY-INSTALL-ERR guard checksum mismatch after copying\r\n")
 			return 1
 		}
-		io.WriteString(e.Stdout, "LAWBRIDGE-INSTALL-OK\r\n")
+		io.WriteString(e.Stdout, "PROXY-INSTALL-OK\r\n")
 	case "sh " + stage + "/uninstall.sh":
-		io.WriteString(e.Stdout, "LAWBRIDGE-UNINSTALL-OK\r\n")
+		io.WriteString(e.Stdout, "PROXY-UNINSTALL-OK\r\n")
 	default:
 		fmt.Fprintf(e.Stdout, "unexpected sudo command %q\r\n", cmd)
 		return 1
@@ -177,6 +177,8 @@ func TestCheck(t *testing.T) {
 		{"symlink", checkOutput("root:root:777:symbolic link", good, "yes"), false, true, "not a regular file"},
 		{"writable parent", checkOutput("root:root:755:regular file", good, "yes", "root:root:777", "root:root:755", "root:root:755"), false, true, "/usr/local/sbin"},
 		{"parent owned by user", checkOutput("root:root:755:regular file", good, "yes", "root:root:755", "tester:root:755", "root:root:755"), false, true, "/usr/local "},
+		{"only the old version", strings.Replace(checkOutput("", "", "no"), "SUDO no\n", "SUDO no\nOLD yes\n", 1), false, true, "older version"},
+		{"old version beside this one", strings.Replace(checkOutput("root:root:755:regular file", good, "yes"), "SUDO yes\n", "SUDO yes\nOLD yes\n", 1), false, true, "older version"},
 	} {
 		h := &fakeHost{checkOut: tc.out}
 		g, err := Check(context.Background(), hostClient(t, h))
@@ -204,7 +206,7 @@ func TestInstallWithoutPassword(t *testing.T) {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	for _, name := range []string{"lawbridge-guard", "lawbridge-sweep.service", "install.sh"} {
+	for _, name := range []string{"proxy-guard", "proxy-sweep.service", "install.sh"} {
 		if len(h.files[stage+"/"+name]) == 0 {
 			t.Errorf("%s not uploaded", name)
 		}
@@ -269,7 +271,7 @@ func TestInstallFailures(t *testing.T) {
 		}
 	})
 	t.Run("script error", func(t *testing.T) {
-		h := &fakeHost{scriptOut: "LAWBRIDGE-INSTALL-ERR visudo rejected the sudoers rule\r\n"}
+		h := &fakeHost{scriptOut: "PROXY-INSTALL-ERR visudo rejected the sudoers rule\r\n"}
 		err := Install(ctx, hostClient(t, h), "tester", nil)
 		var se *ScriptError
 		if !errors.As(err, &se) || se.Text != "visudo rejected the sudoers rule" {

@@ -32,7 +32,7 @@ type Config struct {
 	LoginTimeout   time.Duration
 	KeepAlive      time.Duration
 	KeepAliveMax   int
-	ClientVersion  string // e.g. "SSH-2.0-LawBridge_0.1"
+	ClientVersion  string // e.g. "SSH-2.0-Go"
 
 	// DialContext opens the TCP connection (tests).
 	DialContext func(ctx context.Context, network, addr string) (net.Conn, error)

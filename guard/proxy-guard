@@ -1,21 +1,22 @@
 #!/bin/bash
-# lawbridge-guard: the server side of a LawBridge session (docs/SPEC.md, section 8).
+# proxy-guard: gives this server temporary internet access through an
+# HTTP proxy reached over the SSH connection of the client that started it.
 #
-# Installed by `lawbridge install` as /usr/local/sbin/lawbridge-guard
+# Installed as /usr/local/sbin/proxy-guard
 # (root:root 0755). The user who installed it may run, through sudo and with
 # no other arguments:
 #
-#   lawbridge-guard start    read the handshake from the app and run
+#   proxy-guard start    read the handshake from the app and run
 #                            "session" in a transient systemd unit, wired
 #                            to this channel (the session sweeps leftovers)
-#   lawbridge-guard status   report the running session and any leftovers
-#   lawbridge-guard sweep    revert everything still listed in the manifest
+#   proxy-guard status   report the running session and any leftovers
+#   proxy-guard sweep    revert everything still listed in the manifest
 #
 # Internal (root only, not allowed by sudoers):
 #
 #   session ID               sweep leftovers, apply, heartbeat loop, revert
 #   revert                   revert the current session (ExecStopPost)
-#   sweep --boot             sweep at boot (lawbridge-sweep.service)
+#   sweep --boot             sweep at boot (proxy-sweep.service)
 #
 # Rules this script keeps (spec 8.3, 8.5, 10):
 #   - input from the app is validated with strict patterns and never
@@ -32,9 +33,9 @@ export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export LC_ALL=C
 trap '' PIPE # the app may be gone; writes then fail instead of killing us
 
-readonly GUARD=/usr/local/sbin/lawbridge-guard
-readonly RUN=/run/lawbridge
-readonly LIB=/var/lib/lawbridge
+readonly GUARD=/usr/local/sbin/proxy-guard
+readonly RUN=/run/proxy-guard
+readonly LIB=/var/lib/proxy-guard
 readonly MANIFEST=$LIB/manifest
 readonly BACKUP=$LIB/backup
 readonly LOCK=$RUN/lock
@@ -49,11 +50,9 @@ readonly YUM_CONF=/etc/yum.conf
 readonly REPO_DIR=/etc/yum.repos.d
 readonly PODMAN_DIR=/etc/containers/containers.conf.d
 readonly PODMAN_FILE=$PODMAN_DIR/99-proxy.conf
-# Names older guards used; a crashed session of theirs may have left one.
-readonly OLD_FILES="/etc/profile.d/zz-lawbridge.sh /etc/apt/apt.conf.d/99lawbridge $PODMAN_DIR/99-lawbridge.conf"
-readonly UNIT=lawbridge-session
-readonly NFT_TABLE='inet lawbridge'
-readonly IPT_CHAIN=LAWBRIDGE
+readonly UNIT=proxy-session
+readonly NFT_TABLE='inet proxy_guard'
+readonly IPT_CHAIN=PROXY_GUARD
 readonly MAX_LINE=1024
 readonly MAX_LINES=32
 readonly HB_TIMEOUT=20
@@ -66,7 +65,7 @@ readonly USER_RE='^[a-z_][a-z0-9_.-]{0,31}[$]?$'
 # --- output and logging -------------------------------------------------------
 
 say() { printf '%s\n' "$*" 2>/dev/null || true; } # to the app
-log() { logger -t lawbridge -p authpriv.notice -- "$*" 2>/dev/null || true; }
+log() { logger -t proxy-guard -p authpriv.notice -- "$*" 2>/dev/null || true; }
 warn() { # module text
 	say "WARN $1 $2"
 	log "WARN $1 $2"
@@ -79,7 +78,7 @@ die() { # code text: refuse before anything was applied
 
 need_root() {
 	[[ $(id -u) == 0 ]] || {
-		echo "lawbridge-guard must run as root" >&2
+		echo "proxy-guard must run as root" >&2
 		exit 1
 	}
 }
@@ -205,7 +204,7 @@ create_file() {
 	fi
 	sha=$(printf '%s' "$content" | sha256sum | cut -d' ' -f1)
 	manifest_add "$SID|$module|create|$path|-|$sha|-"
-	tmp=$(mktemp "${path%/*}/.lawbridge.XXXXXX") || return 1
+	tmp=$(mktemp "${path%/*}/.proxy.XXXXXX") || return 1
 	if printf '%s' "$content" >"$tmp" && chown "$owner" "$tmp" && chmod "$mode" "$tmp" &&
 		mv -f -T "$tmp" "$path"; then
 		selinux_fix "$path"
@@ -245,10 +244,10 @@ ini_has_key() {
 ini_add_block() {
 	LB_BODY=$3 awk -v sid="$1" -v secs=" $2 " "$AWK_SECTION"'
 		function block(header) {
-			print "# BEGIN lawbridge " sid
+			print "# BEGIN proxy-guard " sid
 			if (header != "") print header
 			printf "%s", ENVIRON["LB_BODY"]
-			print "# END lawbridge " sid
+			print "# END proxy-guard " sid
 		}
 		{ print }
 		/^[ \t]*\[.*\][ \t]*$/ {
@@ -261,7 +260,7 @@ ini_add_block() {
 # ini_del_block SID < FILE: print FILE without the session's blocks. Fails
 # when a block is not closed.
 ini_del_block() {
-	awk -v b="# BEGIN lawbridge $1" -v e="# END lawbridge $1" '
+	awk -v b="# BEGIN proxy-guard $1" -v e="# END proxy-guard $1" '
 		$0 == b { skip = 1; next }
 		skip && $0 == e { skip = 0; next }
 		!skip { print }
@@ -287,7 +286,7 @@ block_apply() {
 		chmod -- "$mode" "$path" || return 1
 	fi
 	manifest_add "$SID|$module|block|$path|-|$sha|$backup"
-	tmp=$(mktemp "${path%/*}/.lawbridge.XXXXXX") || return 1
+	tmp=$(mktemp "${path%/*}/.proxy.XXXXXX") || return 1
 	if ini_add_block "$SID" "$secs" "$body" <"$path" >"$tmp" &&
 		chown --reference="$path" -- "$tmp" && chmod --reference="$path" -- "$tmp" &&
 		mv -f -T -- "$tmp" "$path"; then
@@ -302,13 +301,13 @@ block_apply() {
 # a file, leaving whatever else changed in it meanwhile.
 block_remove() {
 	local module=$1 sid=$2 path=$3 sha=$4 tmp
-	tmp=$(mktemp "${path%/*}/.lawbridge.XXXXXX") || {
+	tmp=$(mktemp "${path%/*}/.proxy.XXXXXX") || {
 		warn "$module" "could not rewrite $path"
 		return 0
 	}
 	if ! ini_del_block "$sid" <"$path" >"$tmp"; then
 		rm -f -- "$tmp"
-		warn "$module" "the lawbridge block in $path is not closed, left in place"
+		warn "$module" "the proxy block in $path is not closed, left in place"
 		return 0
 	fi
 	# awk ends every line: put back a last line that had no line end.
@@ -342,8 +341,8 @@ revert_line() {
 		;;
 	block)
 		[[ -f $path ]] || return 0
-		if ! grep -q -x -F -- "# BEGIN lawbridge $sid" "$path"; then
-			warn "$module" "no lawbridge block in $path"
+		if ! grep -q -x -F -- "# BEGIN proxy-guard $sid" "$path"; then
+			warn "$module" "no proxy block in $path"
 			return 0
 		fi
 		block_remove "$module" "$sid" "$path" "$sha"
@@ -409,7 +408,7 @@ fw_ipt_remove() { # [port]: without one, every jump to our chain is removed
 	command -v iptables >/dev/null 2>&1 || return 0
 	if [[ -z $port ]]; then
 		# Our jump rules look like "-A OUTPUT -o lo -p tcp -m tcp --dport N
-		# --tcp-flags FIN,SYN,RST,ACK SYN -j LAWBRIDGE".
+		# --tcp-flags FIN,SYN,RST,ACK SYN -j PROXY_GUARD".
 		while read -r rule; do
 			p=$(sed -n 's/.*--dport \([0-9]\{1,5\}\) .*/\1/p' <<<"$rule")
 			[[ $p =~ $re ]] && fw_ipt_remove_jump "$p"
@@ -498,7 +497,7 @@ forward_is_local() {
 
 # --- proxy settings shared by the modules -------------------------------------
 
-proxy_url() { printf 'http://lawbridge:%s@127.0.0.1:%s' "$TOKEN" "$PORT"; }
+proxy_url() { printf 'http://proxy:%s@127.0.0.1:%s' "$TOKEN" "$PORT"; }
 
 # no_proxy is built here (spec 8.3): loopback, this host's names, the
 # networks on its interfaces, and what the app added.
@@ -537,11 +536,11 @@ shell_apply() {
 	url=$(proxy_url)
 	banner_until=$(date -d "@$EXPIRES" +%H:%M 2>/dev/null || echo '?')
 	# The profile script holds no secret: it only loads the per-UID file.
-	content="# lawbridge: internet through ${CLIENT} until ${banner_until} (session ${SID}).
-# Created by lawbridge-guard for the session only; removed when it ends.
-if [ -r \"/run/lawbridge/env.\$(id -u)\" ]; then
-	. \"/run/lawbridge/env.\$(id -u)\"
-	case \$- in *i*) echo \"[lawbridge] internet via ${CLIENT} until ${banner_until}\" ;; esac
+	content="# proxy: internet through ${CLIENT} until ${banner_until} (session ${SID}).
+# Created by proxy-guard for the session only; removed when it ends.
+if [ -r \"/run/proxy-guard/env.\$(id -u)\" ]; then
+	. \"/run/proxy-guard/env.\$(id -u)\"
+	case \$- in *i*) echo \"[proxy] internet via ${CLIENT} until ${banner_until}\" ;; esac
 fi
 "
 	create_file shell "$PROFILE_FILE" 0644 root:root "$content" || return 1
@@ -617,7 +616,7 @@ apt_internal_hosts() { apt_repo_hosts | internal_hosts; }
 apt_apply() {
 	local url content h
 	url=$(proxy_url)
-	content="// lawbridge session ${SID}: removed when the session ends.
+	content="// proxy session ${SID}: removed when the session ends.
 Acquire::http::Proxy \"$url\";
 Acquire::https::Proxy \"$url\";
 "
@@ -675,7 +674,7 @@ pkg_apply() { # dnf|yum
 	local tool=$1 conf body none f sec h list secs
 	conf=$(pkg_conf "$tool")
 	body="proxy=http://127.0.0.1:$PORT
-proxy_username=lawbridge
+proxy_username=proxy
 proxy_password=$TOKEN
 "
 	[[ $tool == dnf ]] && body+="proxy_auth_method=basic
@@ -702,7 +701,7 @@ proxy_password=$TOKEN
 	warn "$tool" "$tool without sudo cannot read $conf while the session is open"
 }
 
-pkg_verify() { grep -q -x -F -- "# BEGIN lawbridge $SID" "$(pkg_conf "$1")" 2>/dev/null; }
+pkg_verify() { grep -q -x -F -- "# BEGIN proxy-guard $SID" "$(pkg_conf "$1")" 2>/dev/null; }
 
 dnf_detect() { pkg_detect dnf; }
 dnf_apply() { pkg_apply dnf; }
@@ -741,7 +740,7 @@ podman_apply() {
 	fi
 	# [containers] http_proxy = false: containers created now do not keep
 	# a proxy that stops working when the session ends.
-	content="# lawbridge session ${SID}: removed when the session ends.
+	content="# proxy session ${SID}: removed when the session ends.
 [containers]
 http_proxy = false
 
@@ -1081,15 +1080,14 @@ cmd_status() {
 		done <"$MANIFEST"
 		# The names are generic: such a file is ours only if it says so.
 		for f in "$PROFILE_FILE" "$APT_FILE" "$PODMAN_FILE"; do
-			[[ -f $f ]] && grep -q lawbridge "$f" 2>/dev/null && { say "LEFTOVER file $f"; clean=no; }
+			[[ -f $f ]] && grep -q -E "^(#|//) proxy(:| session )" "$f" 2>/dev/null && { say "LEFTOVER file $f"; clean=no; }
 		done
-		# shellcheck disable=SC2086 # OLD_FILES is a list
-		for f in $OLD_FILES "$RUN"/env.*; do
+		for f in "$RUN"/env.*; do
 			[[ -e $f ]] && { say "LEFTOVER file $f"; clean=no; }
 		done
 		for f in "$DNF_CONF" "$YUM_CONF" "$REPO_DIR"/*.repo; do
 			[[ -f $f && ! -L $f ]] || continue
-			if grep -q '^# BEGIN lawbridge ' "$f" 2>/dev/null; then
+			if grep -q '^# BEGIN proxy-guard ' "$f" 2>/dev/null; then
 				say "LEFTOVER block $f"
 				clean=no
 			fi
@@ -1114,7 +1112,7 @@ main() {
 	sweep) cmd_sweep "${2-}" ;;
 	status) cmd_status ;;
 	*)
-		echo "usage: lawbridge-guard start|status|sweep" >&2
+		echo "usage: proxy-guard start|status|sweep" >&2
 		exit 2
 		;;
 	esac

@@ -144,7 +144,7 @@ func setup(t *testing.T, srv *sshtest.Server) (*Manager, *fakeUI, *store.Store) 
 		Store:    st,
 		HostKeys: sshx.NewHostKeys(filepath.Join(dir, "known_hosts")),
 		// KeyDir and UseAgent stay off: tests never touch ~/.ssh or a real agent.
-		ClientVersion: "SSH-2.0-LawBridge_test",
+		ClientVersion: "SSH-2.0-Go",
 	})
 	ui.m = m
 	t.Cleanup(m.CloseAll)

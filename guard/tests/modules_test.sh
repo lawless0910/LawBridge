@@ -5,8 +5,8 @@
 #   bash guard/tests/modules_test.sh
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
-# shellcheck source=../lawbridge-guard
-source "$here/../lawbridge-guard"
+# shellcheck source=../proxy-guard
+source "$here/../proxy-guard"
 set +e
 
 fails=0
@@ -27,7 +27,7 @@ same() {
 
 sid=0123456789abcdef
 body='proxy=http://127.0.0.1:34567
-proxy_username=lawbridge
+proxy_username=proxy
 proxy_password=AbCdEfGhIjKlMnOpQrStUvWxYz012345
 '
 
@@ -39,11 +39,11 @@ installonly_limit=3
 got=$(ini_add_block "$sid" main "$body" <<<"$dnf")
 same "block goes right after [main]" "$got" "# dnf.conf
 [main]
-# BEGIN lawbridge $sid
+# BEGIN proxy-guard $sid
 proxy=http://127.0.0.1:34567
-proxy_username=lawbridge
+proxy_username=proxy
 proxy_password=AbCdEfGhIjKlMnOpQrStUvWxYz012345
-# END lawbridge $sid
+# END proxy-guard $sid
 gpgcheck=1
 installonly_limit=3"
 same "removing it gives the file back" "$(ini_del_block "$sid" <<<"$got")" "${dnf%$'\n'}"
@@ -53,12 +53,12 @@ got=$(ini_add_block "$sid" main "$body" <<<"[other]
 a=1")
 same "a file without [main] gets one inside the block" "$got" "[other]
 a=1
-# BEGIN lawbridge $sid
+# BEGIN proxy-guard $sid
 [main]
 proxy=http://127.0.0.1:34567
-proxy_username=lawbridge
+proxy_username=proxy
 proxy_password=AbCdEfGhIjKlMnOpQrStUvWxYz012345
-# END lawbridge $sid"
+# END proxy-guard $sid"
 same "...and loses it again" "$(ini_del_block "$sid" <<<"$got")" "[other]
 a=1"
 
@@ -72,14 +72,14 @@ baseurl=https://example.org/u
 [internal]
 x=1")
 same "repo sections, headers with spaces, first of a repeated name" "$got" "  [base]
-# BEGIN lawbridge $sid
+# BEGIN proxy-guard $sid
 proxy=
-# END lawbridge $sid
+# END proxy-guard $sid
 baseurl=https://example.org/
 [internal]
-# BEGIN lawbridge $sid
+# BEGIN proxy-guard $sid
 proxy=
-# END lawbridge $sid
+# END proxy-guard $sid
 baseurl=http://repo/
 [updates]
 baseurl=https://example.org/u
@@ -89,7 +89,7 @@ x=1"
 same "backslashes in the body stay as they are" "$(ini_add_block "$sid" main 'a=\t\n\\
 ' <<<'[main]' | sed -n 3p)" 'a=\t\n\\'
 
-printf '[main]\n# BEGIN lawbridge %s\nproxy=x\n' "$sid" >"$tmp/open"
+printf '[main]\n# BEGIN proxy-guard %s\nproxy=x\n' "$sid" >"$tmp/open"
 if ini_del_block "$sid" <"$tmp/open" >/dev/null; then
 	fail "a block without its END line is refused"
 else

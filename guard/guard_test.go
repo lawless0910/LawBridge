@@ -12,10 +12,10 @@ import (
 
 func TestEmbeddedFiles(t *testing.T) {
 	files := map[string][]byte{
-		"lawbridge-guard":         Script(),
-		"lawbridge-sweep.service": SweepUnit(),
-		"install.sh":              InstallScript(),
-		"uninstall.sh":            UninstallScript(),
+		"proxy-guard":         Script(),
+		"proxy-sweep.service": SweepUnit(),
+		"install.sh":          InstallScript(),
+		"uninstall.sh":        UninstallScript(),
 	}
 	for name, b := range files {
 		if len(b) == 0 {
@@ -27,13 +27,13 @@ func TestEmbeddedFiles(t *testing.T) {
 		}
 	}
 	if !bytes.HasPrefix(Script(), []byte("#!/bin/bash\n")) {
-		t.Error("lawbridge-guard must start with #!/bin/bash")
+		t.Error("proxy-guard must start with #!/bin/bash")
 	}
 	if got := SHA256(); len(got) != 64 || strings.Trim(got, "0123456789abcdef") != "" {
 		t.Errorf("SHA256() = %q", got)
 	}
 	// The sudoers rule and the unit must name the installed path.
-	for name, b := range map[string][]byte{"install.sh": InstallScript(), "lawbridge-sweep.service": SweepUnit()} {
+	for name, b := range map[string][]byte{"install.sh": InstallScript(), "proxy-sweep.service": SweepUnit()} {
 		if !bytes.Contains(b, []byte(Path)) {
 			t.Errorf("%s does not mention %s", name, Path)
 		}

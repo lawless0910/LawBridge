@@ -259,7 +259,7 @@ func TestRunFileName(t *testing.T) {
 // Every host of a jump chain gets the host keys and the terminal prompter.
 func TestResolveChain(t *testing.T) {
 	p := testPaths(t)
-	e := &Env{Paths: p, LocalUser: "me", ClientVersion: "SSH-2.0-LawBridge_test"}
+	e := &Env{Paths: p, LocalUser: "me", ClientVersion: "SSH-2.0-Go"}
 	e.con = newConsole(strings.NewReader(""), &bytes.Buffer{})
 	cfg, err := e.resolve("server", "a,b")
 	if err != nil {

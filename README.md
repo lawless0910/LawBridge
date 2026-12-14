@@ -43,7 +43,7 @@ LawBridge for Windows: saved servers on the left, one SSH terminal per tab.
   asks first, unless the shell uses bracketed paste.
 - Internet for the server in a tab: the "Internet" switch in the status bar
   (or the tab's menu). The first time, LawBridge offers to install
-  `lawbridge-guard` on the server, which needs the sudo password once. The
+  `proxy-guard` on the server, which needs the sudo password once. The
   server's apt and new login shells then go through a proxy in the app, for
   the domains in `config.yaml` only (by default the Ubuntu or Debian
   archives), until you switch it off, close the tab, disconnect, or after

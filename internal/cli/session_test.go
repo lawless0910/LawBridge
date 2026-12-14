@@ -57,7 +57,7 @@ func tunnel(port int, token string, upstream int) error {
 	}
 	defer c.Close()
 	c.SetDeadline(time.Now().Add(5 * time.Second))
-	auth := base64.StdEncoding.EncodeToString([]byte("lawbridge:" + token))
+	auth := base64.StdEncoding.EncodeToString([]byte("proxy:" + token))
 	fmt.Fprintf(c, "CONNECT upstream.test:%d HTTP/1.1\r\nHost: upstream.test\r\nProxy-Authorization: Basic %s\r\n\r\n", upstream, auth)
 	br := bufio.NewReader(c)
 	status, err := br.ReadString('\n')
@@ -244,7 +244,7 @@ func TestInstallConnectStopUninstall(t *testing.T) {
 	}
 
 	code, out, errOut = s.run("pw\nsudopw\n", "uninstall", s.target)
-	if code != ExitOK || s.host.IsInstalled() || !strings.Contains(out, "Removed lawbridge-guard") {
+	if code != ExitOK || s.host.IsInstalled() || !strings.Contains(out, "Removed proxy-guard") {
 		t.Fatalf("uninstall: exit %d\n%s\n%s", code, out, errOut)
 	}
 	code, out, _ = s.run("pw\n", "status", s.target)
@@ -289,7 +289,7 @@ func TestConnectConnectionLost(t *testing.T) {
 func TestConnectNeedsInstall(t *testing.T) {
 	s := newServer(t, &uplinktest.Host{})
 	code, _, errOut := s.run("yes\npw\n", "connect", s.target)
-	if code != ExitError || !strings.Contains(errOut, "lawbridge-guard is not installed on 127.0.0.1. Run: lawbridge install "+s.target) {
+	if code != ExitError || !strings.Contains(errOut, "proxy-guard is not installed on 127.0.0.1. Run: lawbridge install "+s.target) {
 		t.Fatalf("exit %d\n%s", code, errOut)
 	}
 	if sessions, _, _ := s.host.Counts(); sessions != 0 {

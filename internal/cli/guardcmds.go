@@ -57,14 +57,14 @@ func cmdInstall(e *Env, args []string) int {
 		}
 		switch {
 		case g.Usable():
-			fmt.Fprintf(e.Stdout, "lawbridge-guard is already installed on %s for %s, the same version as this LawBridge.\n", t.Host, t.User)
+			fmt.Fprintf(e.Stdout, "proxy-guard is already installed on %s for %s, the same version as this LawBridge.\n", t.Host, t.User)
 			return ExitOK
 		case g.Problem != "":
-			e.note("The lawbridge-guard on %s cannot be used (%s); installing this version over it.", t.Host, g.Problem)
+			e.note("The proxy-guard on %s cannot be used (%s); installing this version over it.", t.Host, g.Problem)
 		case g.Present:
-			e.note("lawbridge-guard is on %s but %s may not run it yet; adding %s to its sudoers rule.", t.Host, t.User, t.User)
+			e.note("proxy-guard is on %s but %s may not run it yet; adding %s to its sudoers rule.", t.Host, t.User, t.User)
 		}
-		e.note("Installing lawbridge-guard on %s (sudo asks for the password of %s once, if it needs one)…", t.Host, t.User)
+		e.note("Installing proxy-guard on %s (sudo asks for the password of %s once, if it needs one)…", t.Host, t.User)
 		if err := uplink.Install(ctx, c, t.User, e.con.sudoPassword(ctx, t)); err != nil {
 			return e.fail("install failed: %s", describe(err, t))
 		}
@@ -75,10 +75,10 @@ func cmdInstall(e *Env, args []string) int {
 			if g.Problem != "" {
 				return e.fail("the guard is still not usable after installing: %s", g.Problem)
 			}
-			return e.fail("sudo still does not let %s run lawbridge-guard after installing", t.User)
+			return e.fail("sudo still does not let %s run proxy-guard after installing", t.User)
 		}
-		fmt.Fprintf(e.Stdout, "Installed on %s: /usr/local/sbin/lawbridge-guard, /etc/sudoers.d/lawbridge "+
-			"(lets %s run only the guard's start, status and sweep without a password) and lawbridge-sweep.service "+
+		fmt.Fprintf(e.Stdout, "Installed on %s: /usr/local/sbin/proxy-guard, /etc/sudoers.d/proxy-guard "+
+			"(lets %s run only the guard's start, status and sweep without a password) and proxy-sweep.service "+
 			"(cleans up at boot).\nNext: lawbridge connect %s\n", t.Host, t.User, t)
 		return ExitOK
 	})
@@ -86,11 +86,11 @@ func cmdInstall(e *Env, args []string) int {
 
 func cmdUninstall(e *Env, args []string) int {
 	return e.guardCommand("uninstall", args, func(ctx context.Context, c *sshx.Client, t sshx.Target) int {
-		e.note("Removing lawbridge-guard from %s (sudo may ask for the password of %s)…", t.Host, t.User)
+		e.note("Removing proxy-guard from %s (sudo may ask for the password of %s)…", t.Host, t.User)
 		if err := uplink.Uninstall(ctx, c, e.con.sudoPassword(ctx, t)); err != nil {
 			return e.fail("uninstall failed: %s", describe(err, t))
 		}
-		fmt.Fprintf(e.Stdout, "Removed lawbridge-guard, its sudoers rule and lawbridge-sweep.service from %s, "+
+		fmt.Fprintf(e.Stdout, "Removed proxy-guard, its sudoers rule and proxy-sweep.service from %s, "+
 			"after undoing anything a session had left.\n", t.Host)
 		return ExitOK
 	})

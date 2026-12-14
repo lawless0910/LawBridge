@@ -1,6 +1,6 @@
 // Package uplinktest plays a Linux server for uplink tests: it answers the
 // commands LawBridge sends (guard check, install and uninstall through
-// sudo, and lawbridge-guard start) on an sshtest server. Nothing runs for
+// sudo, and proxy-guard start) on an sshtest server. Nothing runs for
 // real.
 package uplinktest
 
@@ -22,9 +22,9 @@ import (
 
 // SudoPrompt must match uplink.SudoPrompt (not imported, to keep this
 // package free of the code it tests).
-const SudoPrompt = "LAWBRIDGE_SUDO_PASSWORD:"
+const SudoPrompt = "PROXY_SUDO_PASSWORD:"
 
-const stage = "/tmp/lawbridge.Stage123"
+const stage = "/tmp/proxy.Stage123"
 
 // Host is a fake server. Set the fields before use; read the counters
 // with the methods.
@@ -71,7 +71,7 @@ func (h *Host) Exec(e *sshtest.Exec) uint32 {
 		}
 		fmt.Fprint(e.Stdout, "DIR /usr/local/sbin root:root:755\nDIR /usr/local root:root:755\nDIR /usr root:root:755\nOS-RELEASE\n"+osr)
 		return 0
-	case cmd == "mktemp -d /tmp/lawbridge.XXXXXXXX":
+	case cmd == "mktemp -d /tmp/proxy.XXXXXXXX":
 		fmt.Fprintln(e.Stdout, stage)
 		return 0
 	case strings.HasPrefix(cmd, "cat > "+stage+"/"):
@@ -126,22 +126,22 @@ func (h *Host) sudo(e *sshtest.Exec, cmd string) uint32 {
 	switch {
 	case strings.HasPrefix(cmd, "sh "+stage+"/install.sh "+stage+" "):
 		h.mu.Lock()
-		sum := sha256.Sum256(h.files["lawbridge-guard"])
+		sum := sha256.Sum256(h.files["proxy-guard"])
 		good := hex.EncodeToString(sum[:]) == guard.SHA256()
 		if good {
 			h.Installed = true
 		}
 		h.mu.Unlock()
 		if !good {
-			io.WriteString(e.Stdout, "LAWBRIDGE-INSTALL-ERR guard checksum mismatch after copying\r\n")
+			io.WriteString(e.Stdout, "PROXY-INSTALL-ERR guard checksum mismatch after copying\r\n")
 			return 1
 		}
-		io.WriteString(e.Stdout, "LAWBRIDGE-INSTALL-OK\r\n")
+		io.WriteString(e.Stdout, "PROXY-INSTALL-OK\r\n")
 	case cmd == "sh "+stage+"/uninstall.sh":
 		h.mu.Lock()
 		h.Installed = false
 		h.mu.Unlock()
-		io.WriteString(e.Stdout, "LAWBRIDGE-UNINSTALL-OK\r\n")
+		io.WriteString(e.Stdout, "PROXY-UNINSTALL-OK\r\n")
 	default:
 		fmt.Fprintf(e.Stdout, "uplinktest: unexpected sudo command %q\r\n", cmd)
 		return 1
@@ -149,7 +149,7 @@ func (h *Host) sudo(e *sshtest.Exec, cmd string) uint32 {
 	return 0
 }
 
-// guard plays lawbridge-guard start: handshake, READY, heartbeats, stop.
+// guard plays proxy-guard start: handshake, READY, heartbeats, stop.
 func (h *Host) guard(e *sshtest.Exec) uint32 {
 	h.mu.Lock()
 	installed := h.Installed
@@ -252,7 +252,7 @@ func (h *Host) IsInstalled() bool {
 	return h.Installed
 }
 
-// status plays lawbridge-guard status.
+// status plays proxy-guard status.
 func (h *Host) status(e *sshtest.Exec) uint32 {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -276,7 +276,7 @@ func (h *Host) status(e *sshtest.Exec) uint32 {
 	return 0
 }
 
-// sweep plays lawbridge-guard sweep.
+// sweep plays proxy-guard sweep.
 func (h *Host) sweep(e *sshtest.Exec) uint32 {
 	h.mu.Lock()
 	defer h.mu.Unlock()

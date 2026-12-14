@@ -122,13 +122,13 @@ func (l *labVM) testInstall(t *testing.T) {
 		t.Error("no os-release")
 	}
 	// Exactly the three guard commands, without a password (spec 8.1).
-	out := l.root(t, "cat /etc/sudoers.d/lawbridge; stat -c '%a %U:%G %n' /etc/sudoers.d/lawbridge "+guardPath)
+	out := l.root(t, "cat /etc/sudoers.d/proxy-guard; stat -c '%a %U:%G %n' /etc/sudoers.d/proxy-guard "+guardPath)
 	rule := l.cfg.Target.User + " ALL=(root) NOPASSWD: " + guardPath + " start, " + guardPath + " status, " + guardPath + " sweep"
-	if !strings.Contains(out, rule) || !strings.Contains(out, "440 root:root /etc/sudoers.d/lawbridge") ||
+	if !strings.Contains(out, rule) || !strings.Contains(out, "440 root:root /etc/sudoers.d/proxy-guard") ||
 		!strings.Contains(out, "755 root:root "+guardPath) {
 		t.Errorf("sudoers and guard:\n%s", out)
 	}
-	if got := strings.TrimSpace(l.sh(t, "systemctl is-enabled lawbridge-sweep.service")); got != "enabled" {
+	if got := strings.TrimSpace(l.sh(t, "systemctl is-enabled proxy-sweep.service")); got != "enabled" {
 		t.Errorf("boot sweep unit is %q", got)
 	}
 	if st, err := GuardStatus(ctx, l.admin); err != nil || !st.Clean || st.Session != "" {
@@ -152,8 +152,8 @@ func (l *labVM) testSession(t *testing.T) {
 	port := strconv.Itoa(s.Port)
 
 	// The lab user reads its own settings (0400); nobody else can.
-	env := l.sh(t, "cat /run/lawbridge/env.$(id -u)")
-	m := regexp.MustCompile(`https_proxy='http://lawbridge:([A-Za-z0-9]{32})@127\.0\.0\.1:(\d+)'`).FindStringSubmatch(env)
+	env := l.sh(t, "cat /run/proxy-guard/env.$(id -u)")
+	m := regexp.MustCompile(`https_proxy='http://proxy:([A-Za-z0-9]{32})@127\.0\.0\.1:(\d+)'`).FindStringSubmatch(env)
 	if m == nil || m[2] != port {
 		t.Fatalf("env file:\n%s", env)
 	}
@@ -161,9 +161,9 @@ func (l *labVM) testSession(t *testing.T) {
 	if !strings.Contains(env, "no_proxy='localhost,127.0.0.1,::1") {
 		t.Errorf("no_proxy does not start with loopback:\n%s", env)
 	}
-	out := l.root(t, "stat -c '%a %U:%G %n' /run/lawbridge/env.* "+aptFile+" "+profileFile+
-		"; runuser -u nobody -- cat /run/lawbridge/env."+l.uid(t)+" 2>&1; echo rc=$?")
-	for _, want := range []string{"400 " + l.cfg.Target.User + ":", "400 root:root /run/lawbridge/env.0",
+	out := l.root(t, "stat -c '%a %U:%G %n' /run/proxy-guard/env.* "+aptFile+" "+profileFile+
+		"; runuser -u nobody -- cat /run/proxy-guard/env."+l.uid(t)+" 2>&1; echo rc=$?")
+	for _, want := range []string{"400 " + l.cfg.Target.User + ":", "400 root:root /run/proxy-guard/env.0",
 		"600 root:root " + aptFile, "644 root:root " + profileFile, "Permission denied", "rc=1"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("want %q in:\n%s", want, out)
@@ -190,7 +190,7 @@ func (l *labVM) testSession(t *testing.T) {
 		{"port 22", "https://archive.ubuntu.com:22/", "403 000 "},
 		{"private address", "https://" + privateName + "/", "403 000 "},
 		{"private address, http", "http://" + privateName + "/", "000 403 rc=0"},
-		{"wrong token", "-x http://lawbridge:wrongwrongwrong@127.0.0.1:" + port + " http://archive.ubuntu.com/ubuntu/", "000 407 rc=0"},
+		{"wrong token", "-x http://proxy:wrongwrongwrong@127.0.0.1:" + port + " http://archive.ubuntu.com/ubuntu/", "000 407 rc=0"},
 	} {
 		if got := l.curl(t, c.args); !strings.HasPrefix(got, c.want) {
 			t.Errorf("%s: curl %s = %q, want %q", c.name, c.args, got, c.want)
@@ -209,10 +209,10 @@ func (l *labVM) testSession(t *testing.T) {
 	// The token is nowhere to be seen (spec 10, 14.4).
 	for name, cmd := range map[string]string{
 		"ps":             "ps -eo user,args",
-		"systemctl show": "systemctl show lawbridge-session.service",
-		"transient unit": "cat /run/systemd/transient/lawbridge-session.service",
+		"systemctl show": "systemctl show proxy-session.service",
+		"transient unit": "cat /run/systemd/transient/proxy-session.service",
 		"profile.d":      "cat " + profileFile,
-		"run folder":     "ls -la /run/lawbridge",
+		"run folder":     "ls -la /run/proxy-guard",
 	} {
 		if out, _ := l.try(l.admin, cmd, ""); strings.Contains(out, token) {
 			t.Errorf("the token shows in %s", name)
@@ -236,9 +236,9 @@ func (l *labVM) testSession(t *testing.T) {
 	}
 
 	// The firewall comes back when someone removes it (spec 8.7).
-	l.root(t, "nft delete table inet lawbridge")
+	l.root(t, "nft delete table inet proxy_guard")
 	t0 := time.Now()
-	for !strings.Contains(l.root(t, "nft list table inet lawbridge >/dev/null 2>&1 && echo back || true"), "back") {
+	for !strings.Contains(l.root(t, "nft list table inet proxy_guard >/dev/null 2>&1 && echo back || true"), "back") {
 		if time.Since(t0) > 40*time.Second {
 			t.Fatal("the firewall was not set up again")
 		}
@@ -308,20 +308,20 @@ func (l *labVM) testDnfPodman(t *testing.T) {
 	out := l.root(t, "stat -c '%a %U:%G %n' /etc/dnf/dnf.conf /etc/yum.repos.d/lab.repo /etc/containers/containers.conf.d "+
 		"/etc/containers/containers.conf.d/99-proxy.conf; echo ---; cat /etc/dnf/dnf.conf; echo; echo ---; "+
 		"cat /etc/yum.repos.d/lab.repo; echo ---; cat /etc/containers/containers.conf.d/99-proxy.conf; echo ---; "+
-		"ls /var/lib/lawbridge/backup/"+sid)
+		"ls /var/lib/proxy-guard/backup/"+sid)
 	port := strconv.Itoa(s.Port)
 	for _, want := range []string{
 		"600 root:root /etc/dnf/dnf.conf", // the token is in it
 		"644 root:root /etc/yum.repos.d/lab.repo",
 		"755 root:root /etc/containers/containers.conf.d",
 		"600 root:root /etc/containers/containers.conf.d/99-proxy.conf",
-		"[main]\n# BEGIN lawbridge " + sid + "\nproxy=http://127.0.0.1:" + port + "\nproxy_username=lawbridge\nproxy_password=",
-		"proxy_auth_method=basic\n# END lawbridge " + sid + "\ngpgcheck=1\ninstallonly_limit=3\nbest=True\n",
-		"[internal]\n# BEGIN lawbridge " + sid + "\nproxy=\n# END lawbridge " + sid + "\nname=Internal",
+		"[main]\n# BEGIN proxy-guard " + sid + "\nproxy=http://127.0.0.1:" + port + "\nproxy_username=proxy\nproxy_password=",
+		"proxy_auth_method=basic\n# END proxy-guard " + sid + "\ngpgcheck=1\ninstallonly_limit=3\nbest=True\n",
+		"[internal]\n# BEGIN proxy-guard " + sid + "\nproxy=\n# END proxy-guard " + sid + "\nname=Internal",
 		"[external]\nname=External",
 		"[pinned]\nbaseurl=http://repo/x\nproxy=http://other:3128",
 		"[containers]\nhttp_proxy = false",
-		`env = ["HTTP_PROXY=http://lawbridge:`,
+		`env = ["HTTP_PROXY=http://proxy:`,
 		"etc_dnf_dnf.conf\netc_yum.repos.d_lab.repo",
 	} {
 		if !strings.Contains(out, want) {
@@ -395,7 +395,7 @@ func (l *labVM) testOutage(t *testing.T) {
 func (l *labVM) testGuardKilled(t *testing.T) {
 	c := l.dial(t, nil)
 	s, _ := l.start(t, c, nil)
-	l.root(t, "systemctl kill --kill-whom=main --signal=KILL lawbridge-session.service")
+	l.root(t, "systemctl kill --kill-whom=main --signal=KILL proxy-session.service")
 	t.Logf("server clean %v after the kill", l.waitClean(t, 60*time.Second))
 	labWaitDone(t, s, time.Minute)
 	t.Logf("the app saw %+v", s.Result())
@@ -406,10 +406,10 @@ func (l *labVM) testGuardKilled(t *testing.T) {
 func (l *labVM) testUnitStopped(t *testing.T) {
 	c := l.dial(t, nil)
 	s, _ := l.start(t, c, nil)
-	l.root(t, "systemctl stop lawbridge-session.service")
+	l.root(t, "systemctl stop proxy-session.service")
 	labWaitDone(t, s, time.Minute)
 	t.Logf("the app saw %+v; guard stderr: %q", s.Result(), s.stderr.String())
-	log := l.root(t, "journalctl -t lawbridge -o cat --no-pager --since=-2min")
+	log := l.root(t, "journalctl -t proxy-guard -o cat --no-pager --since=-2min")
 	if !regexp.MustCompile(`session ` + s.ID + ` reverted [1-9]`).MatchString(log) {
 		t.Errorf("the session did not revert itself when its unit was stopped:\n%s", log)
 	}
@@ -422,9 +422,9 @@ func (l *labVM) testStopWhileDropping(t *testing.T) {
 	c := l.dial(t, nil)
 	s, _ := l.start(t, c, nil)
 	c.Close()
-	l.root(t, "systemctl stop lawbridge-session.service")
+	l.root(t, "systemctl stop proxy-session.service")
 	labWaitDone(t, s, time.Minute)
-	log := l.root(t, "journalctl -t lawbridge -o cat --no-pager --since=-2min")
+	log := l.root(t, "journalctl -t proxy-guard -o cat --no-pager --since=-2min")
 	if !regexp.MustCompile(`session ` + s.ID + ` reverted [1-9]`).MatchString(log) {
 		t.Errorf("the session did not finish its own revert:\n%s", log)
 	}
@@ -453,7 +453,7 @@ func (l *labVM) testIdle(t *testing.T) {
 func (l *labVM) testWrongToken(t *testing.T) {
 	c := l.dial(t, nil)
 	s, _ := l.start(t, c, nil)
-	l.sh(t, "for i in $(seq 12); do curl -s -m 5 -o /dev/null -x http://lawbridge:wrong@127.0.0.1:"+
+	l.sh(t, "for i in $(seq 12); do curl -s -m 5 -o /dev/null -x http://proxy:wrong@127.0.0.1:"+
 		strconv.Itoa(s.Port)+" http://archive.ubuntu.com/ubuntu/; done; true")
 	labWaitDone(t, s, 30*time.Second)
 	if r := s.Result(); r.Reason != "auth_abuse" || !r.OK() {
@@ -504,9 +504,9 @@ func (l *labVM) testReboot(t *testing.T, crash bool) {
 		}
 		time.Sleep(5 * time.Second)
 	}
-	// The guard logs with the tag "lawbridge" (spec 11).
-	before := l.sh(t, "journalctl -b -1 -t lawbridge -o cat --no-pager")
-	boot := l.sh(t, "systemctl show -p Result lawbridge-sweep.service; journalctl -b -t lawbridge -o cat --no-pager")
+	// The guard logs with the tag "proxy-guard" (spec 11).
+	before := l.sh(t, "journalctl -b -1 -t proxy-guard -o cat --no-pager")
+	boot := l.sh(t, "systemctl show -p Result proxy-sweep.service; journalctl -b -t proxy-guard -o cat --no-pager")
 	t.Logf("before the reboot:\n%s\nafter:\n%s", lastLines(before, 4), boot)
 	if !strings.Contains(boot, "Result=success") {
 		t.Error("the boot sweep did not succeed")
@@ -531,7 +531,7 @@ func (l *labVM) testReboot(t *testing.T, crash bool) {
 // --- the VM ----------------------------------------------------------------------
 
 const (
-	guardPath   = "/usr/local/sbin/lawbridge-guard"
+	guardPath   = "/usr/local/sbin/proxy-guard"
 	aptFile     = "/etc/apt/apt.conf.d/99proxy"
 	profileFile = "/etc/profile.d/zz-proxy.sh"
 	// privateName is allowed by the lab policy but resolves to a private
@@ -571,7 +571,7 @@ func newLabVM(t *testing.T) *labVM {
 			Target:        target,
 			Auth:          sshx.AuthOptions{KeyFiles: []string{envOr("LAWBRIDGE_LAB_KEY", filepath.Join(testenv, "id_ed25519"))}},
 			HostKeys:      sshx.NewHostKeys(envOr("LAWBRIDGE_LAB_KNOWN_HOSTS", filepath.Join(testenv, "known_hosts"))),
-			ClientVersion: "SSH-2.0-LawBridge_labtest",
+			ClientVersion: "SSH-2.0-Go",
 		},
 		pw:     pw,
 		policy: pol,
@@ -722,13 +722,13 @@ func (l *labVM) curl(t *testing.T, args string) string {
 // hashes, the session's runtime files and units, and the firewall rules.
 const labSnapshot = `
 for p in /etc/apt /etc/profile.d /etc/environment /etc/systemd/system /etc/sudoers /etc/sudoers.d \
-	/usr/local/sbin /var/lib/lawbridge /etc/containers /etc/dnf /etc/yum.conf /etc/yum.repos.d /etc/docker; do
+	/usr/local/sbin /var/lib/proxy-guard /etc/containers /etc/dnf /etc/yum.conf /etc/yum.repos.d /etc/docker; do
 	[ -e "$p" ] || continue
 	find "$p" -xdev -printf '%y %m %u:%g %p\n'
 	find "$p" -xdev -type f -exec sha256sum {} +
-done | grep -v ' /var/lib/lawbridge/backup/' | sort
+done | grep -v ' /var/lib/proxy-guard/backup/' | sort
 echo '--- session files'
-find /run/lawbridge -maxdepth 1 \( -name 'env.*' -o -name session -o -name 'handshake.*' \) 2>/dev/null | sort
+find /run/proxy-guard -maxdepth 1 \( -name 'env.*' -o -name session -o -name 'handshake.*' \) 2>/dev/null | sort
 find /run/systemd/system /run/systemd/transient -name '*lawbridge*' 2>/dev/null | sort
 echo '--- nft'
 nft -s list ruleset 2>&1

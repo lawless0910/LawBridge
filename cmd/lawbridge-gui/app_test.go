@@ -6,19 +6,6 @@ import (
 	"testing"
 )
 
-func TestClientVersion(t *testing.T) {
-	for in, want := range map[string]string{
-		"v0.1.0":        "SSH-2.0-LawBridge_v0.1.0",
-		"929a8d3-dirty": "SSH-2.0-LawBridge_929a8d3_dirty",
-		"v1 beta\r\n":   "SSH-2.0-LawBridge_v1_beta__",
-		"phiên-bản":     "SSH-2.0-LawBridge_phi_n_b_n",
-	} {
-		if got := clientVersion(in); got != want {
-			t.Errorf("clientVersion(%q) = %q, want %q", in, got, want)
-		}
-	}
-}
-
 // Every file index.html loads must be embedded, or the window stays blank.
 func TestFrontendIsEmbedded(t *testing.T) {
 	front, err := fs.Sub(assets, "frontend")

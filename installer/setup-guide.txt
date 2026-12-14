@@ -107,7 +107,7 @@ này (hoặc riêng file .exe) sang máy cần dùng rồi làm theo các bướ
   - Bật: ở tab SSH tới server đó, bấm "Internet: tắt" trên thanh trạng
     thái dưới cùng, hoặc chuột phải vào tab và chọn "Bật Internet cho
     server".
-  - Lần đầu với mỗi server, LawBridge đề nghị cài lawbridge-guard lên
+  - Lần đầu với mỗi server, LawBridge đề nghị cài proxy-guard lên
     server và hỏi mật khẩu sudo một lần. Mật khẩu không được lưu. User
     trên server phải có quyền sudo; server phải là Linux có systemd
     (Ubuntu, Debian...).
@@ -129,8 +129,8 @@ này (hoặc riêng file .exe) sang máy cần dùng rồi làm theo các bướ
     hoặc mở shell mới.
   - Trên server, chỉ user đã bật, root và apt dùng được đường này. User
     khác bị firewall chặn.
-  - Gỡ lawbridge-guard khỏi server: chuột phải vào tab, chọn "Gỡ
-    lawbridge-guard khỏi server…".
+  - Gỡ proxy-guard khỏi server: chuột phải vào tab, chọn "Gỡ
+    proxy-guard khỏi server…".
 
 
 8. DỮ LIỆU, CẬP NHẬT, GỠ CÀI ĐẶT

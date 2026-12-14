@@ -59,7 +59,7 @@ func tunnel(port int, token string, upstream int) error {
 	}
 	defer c.Close()
 	c.SetDeadline(time.Now().Add(5 * time.Second))
-	auth := base64.StdEncoding.EncodeToString([]byte("lawbridge:" + token))
+	auth := base64.StdEncoding.EncodeToString([]byte("proxy:" + token))
 	fmt.Fprintf(c, "CONNECT upstream.test:%d HTTP/1.1\r\nHost: upstream.test\r\nProxy-Authorization: Basic %s\r\n\r\n", upstream, auth)
 	br := bufio.NewReader(c)
 	status, err := br.ReadString('\n')
@@ -123,7 +123,7 @@ func netSetup(t *testing.T, host *uplinktest.Host) *netEnv {
 		Emitter:       ui,
 		Store:         store.New(filepath.Join(dir, "sessions.json")),
 		HostKeys:      sshx.NewHostKeys(filepath.Join(dir, "known_hosts")),
-		ClientVersion: "SSH-2.0-LawBridge_test",
+		ClientVersion: "SSH-2.0-Go",
 		Uplink: &UplinkOptions{
 			Config: func() (*config.Config, error) { return config.Default(), nil },
 			Audit:  rec,
@@ -291,7 +291,7 @@ func TestUninstallGuard(t *testing.T) {
 	if err := e.m.UninstallGuard(e.tab); err != nil {
 		t.Fatal(err)
 	}
-	e.ui.waitOutput(e.tab, "Đã gỡ lawbridge-guard")
+	e.ui.waitOutput(e.tab, "Đã gỡ proxy-guard")
 	if e.host.IsInstalled() {
 		t.Error("still installed")
 	}

@@ -62,7 +62,7 @@ Yêu cầu:
 ## 3. Thuật ngữ
 
 - **App**: binary `lawbridge` chạy trên laptop.
-- **Guard**: script `lawbridge-guard` cài sẵn trên server, chạy bằng root.
+- **Guard**: script `proxy-guard` cài sẵn trên server, chạy bằng root.
 - **Phiên (session)**: khoảng thời gian từ lúc guard apply cấu hình đến lúc revert. Mỗi phiên có `session_id` ngẫu nhiên.
 - **Profile**: một tập allowlist domain/port phía app (ví dụ `ubuntu`, `ceph`, `pypi`).
 
@@ -84,11 +84,11 @@ Yêu cầu:
 └───▲─────────────────────────────────────────────────────────────────┘
     │ Một kết nối SSH duy nhất, gồm:
     │   - remote forward : 127.0.0.1:<port> (server) → proxy (laptop)
-    │   - exec channel   : sudo lawbridge-guard start (điều khiển + heartbeat)
+    │   - exec channel   : sudo proxy-guard start (điều khiển + heartbeat)
     │   - session channel: shell tương tác (PTY)
 ┌───┴─────────────────────────── Server ──────────────────────────────┐
 │ sshd lắng nghe 127.0.0.1:<port>                                     │
-│ systemd transient unit "lawbridge-session" → lawbridge-guard session      │
+│ systemd transient unit "proxy-session" → proxy-guard session      │
 │   apply : firewall theo UID + apt/dnf + shell env + podman/docker   │
 │   revert: lệnh stop / EOF / hết heartbeat / ExecStopPost / sweep    │
 └─────────────────────────────────────────────────────────────────────┘
@@ -110,12 +110,12 @@ Lệnh `lawbridge connect <host>` chạy các bước sau:
    - Host key PHẢI khớp known_hosts (mục 7.3).
    - Không xin agent forwarding, không xin X11.
 3. **Chọn profile.** Đọc `/etc/os-release` (không cần sudo) để tự thêm profile theo distro (ví dụ `ubuntu`, `oracle`).
-4. **Kiểm tra guard.** Chạy `sha256sum /usr/local/sbin/lawbridge-guard` và so với hash đã ghi lúc `install`. Lệch thì dừng hẳn, báo "guard đã bị thay đổi".
+4. **Kiểm tra guard.** Chạy `sha256sum /usr/local/sbin/proxy-guard` và so với hash đã ghi lúc `install`. Lệch thì dừng hẳn, báo "guard đã bị thay đổi".
 5. **Mở remote forward** `127.0.0.1:<port>`.
    - Port chọn ngẫu nhiên trong [20000, 60999]; thất bại thì thử port khác, tối đa 5 lần.
    - Vẫn lỗi thì báo kèm gợi ý: kiểm tra `AllowTcpForwarding`, SELinux.
 6. **Khởi động guard.**
-   - Mở exec channel chạy `sudo -n /usr/local/sbin/lawbridge-guard start`, không cấp PTY.
+   - Mở exec channel chạy `sudo -n /usr/local/sbin/proxy-guard start`, không cấp PTY.
    - Gửi handshake (mục 8.3), chờ `READY` (timeout 60s).
 7. **Báo cáo READY:** module nào đã apply, module nào bị bỏ qua và lý do, phiên hết hạn lúc nào.
 8. **Vào phiên.**
@@ -138,10 +138,10 @@ Lệnh `lawbridge connect <host>` chạy các bước sau:
 |---|---|---|
 | Ngắt bình thường | đóng | guard revert khi nhận `stop` |
 | Mất mạng, laptop sleep, app bị kill | sshd đóng listener khi kết nối chết; firewall + token vẫn chặn trong lúc chờ | guard thấy EOF trên stdin, hoặc 20s không có `hb` → revert |
-| Tiến trình guard bị `kill -9` | — | systemd chạy `ExecStopPost=lawbridge-guard revert` |
+| Tiến trình guard bị `kill -9` | — | systemd chạy `ExecStopPost=proxy-guard revert` |
 | Quên ngắt | — | `RuntimeMaxSec` = TTL (mặc định 8h); phía app có idle timeout (mặc định 30 phút không có request) |
-| Server reboot giữa phiên | listener mất | state trong `/run` tự mất; file trong `/etc` được `lawbridge-sweep.service` dọn lúc boot theo manifest |
-| Phiên trước còn để lại rác | — | `lawbridge-guard start` luôn sweep trước khi apply; `lawbridge sweep <host>` để chạy tay |
+| Server reboot giữa phiên | listener mất | state trong `/run` tự mất; file trong `/etc` được `proxy-sweep.service` dọn lúc boot theo manifest |
+| Phiên trước còn để lại rác | — | `proxy-guard start` luôn sweep trước khi apply; `lawbridge sweep <host>` để chạy tay |
 
 Mọi đường revert PHẢI idempotent. Sau `stop`, guard tự revert, rồi `ExecStopPost` chạy revert thêm một lần nữa; lần thứ hai phải là no-op.
 
@@ -165,7 +165,7 @@ lawbridge connect   <host> [--profile ubuntu,ceph] [--apply shell,apt,dnf,podman
                         [--ttl 8h] [--idle 30m] [--no-shell] [--jump host]
                         [--yes-restart-docker]
 lawbridge stop      <host>
-lawbridge status    <host>                     # gọi lawbridge-guard status
+lawbridge status    <host>                     # gọi proxy-guard status
 lawbridge sweep     <host>                     # dọn rác của phiên cũ
 lawbridge log       [--host h] [--since 1h]    # xem audit log phía laptop
 lawbridge profiles                             # liệt kê profile
@@ -194,7 +194,7 @@ lawbridge profiles                             # liệt kê profile
 - Các method khác trên `http://` → trả 405.
 
 **Xác thực:**
-- Header `Proxy-Authorization: Basic base64(lawbridge:<token>)`, so sánh bằng `subtle.ConstantTimeCompare`.
+- Header `Proxy-Authorization: Basic base64(proxy:<token>)`, so sánh bằng `subtle.ConstantTimeCompare`.
 - Sai hoặc thiếu → trả 407 và ghi log.
 - 10 lần sai liên tiếp → tự đóng phiên, vì đó có thể là tấn công từ phía server.
 
@@ -248,29 +248,31 @@ Danh sách domain trên chỉ là mẫu, cần kiểm chứng lại (mục 15). 
 
 ---
 
-## 8. lawbridge-guard (server)
+## 8. proxy-guard (server)
+
+**Tên trên server (yêu cầu của người dùng, 2026-12-14):** không file, thư mục, unit, bảng firewall, tag log, user proxy hay chuỗi phiên bản SSH nào trên server được chứa tên app; dùng tên chung `proxy-guard` / `proxy`. Chuỗi phiên bản SSH là `SSH-2.0-Go`. Bản cũ (tên `lawbridge-*`) được `install.sh` / `uninstall.sh` dọn: guard cũ sweep trước (từ chối nếu phiên của nó đang chạy), rồi xoá file của nó; app báo guard cũ là "cần cài lại".
 
 ### 8.1 File được cài bởi `lawbridge install`
 
 | Path | Owner / mode | Nội dung |
 |---|---|---|
-| `/usr/local/sbin/lawbridge-guard` | root:root 0755 | script bash |
-| `/etc/sudoers.d/lawbridge` | root:root 0440 | xem bên dưới; PHẢI qua `visudo -cf` trước khi đặt vào |
-| `/etc/systemd/system/lawbridge-sweep.service` | root:root 0644 | oneshot `lawbridge-guard sweep --boot`, `WantedBy=multi-user.target`, `Before=apt-daily.service dnf-makecache.service` |
-| `/var/lib/lawbridge/` | root:root 0700 | manifest và backup |
+| `/usr/local/sbin/proxy-guard` | root:root 0755 | script bash |
+| `/etc/sudoers.d/proxy-guard` | root:root 0440 | xem bên dưới; PHẢI qua `visudo -cf` trước khi đặt vào |
+| `/etc/systemd/system/proxy-sweep.service` | root:root 0644 | oneshot `proxy-guard sweep --boot`, `WantedBy=multi-user.target`, `Before=apt-daily.service dnf-makecache.service` |
+| `/var/lib/proxy-guard/` | root:root 0700 | manifest và backup |
 
 Nội dung sudoers:
 
 ```
-Defaults!/usr/local/sbin/lawbridge-guard !requiretty
-<user> ALL=(root) NOPASSWD: /usr/local/sbin/lawbridge-guard start, /usr/local/sbin/lawbridge-guard status, /usr/local/sbin/lawbridge-guard sweep
+Defaults!/usr/local/sbin/proxy-guard !requiretty
+<user> ALL=(root) NOPASSWD: /usr/local/sbin/proxy-guard start, /usr/local/sbin/proxy-guard status, /usr/local/sbin/proxy-guard sweep
 ```
 
 - sudo-rs (mặc định từ Ubuntu 25.10) không có thiết lập `requiretty`, không bao giờ đòi tty, và `visudo` của nó từ chối cả file nếu gặp dòng `Defaults` ở trên. `install` thử file có dòng đó trước; `visudo -cf` không nhận thì đặt file chỉ có dòng NOPASSWD (đã kiểm chứng trên Ubuntu 26.04, sudo-rs 0.2.13).
 - `install` cần sudo đầy đủ đúng một lần: app mở PTY để người dùng gõ mật khẩu sudo nếu có.
 - Cài xong, app ghi `guard_sha256` vào config local.
 - `uninstall` chạy sweep trước, sau đó gỡ sạch mọi file ở bảng trên.
-- Máy không có systemd (legacy): thay unit sweep bằng một dòng `@reboot` trong `/etc/cron.d/lawbridge-sweep`.
+- Máy không có systemd (legacy): thay unit sweep bằng một dòng `@reboot` trong `/etc/cron.d/proxy-sweep`.
 
 ### 8.2 Subcommand
 
@@ -328,20 +330,20 @@ REVERTED ok|partial <chi tiết>
 **systemd mode** (systemd ≥ 239 và đã kiểm chứng được `systemd-run --pipe`). Lệnh `start` chạy:
 
 ```
-systemd-run --unit=lawbridge-session --pipe --wait --collect \
+systemd-run --unit=proxy-session --pipe --wait --collect \
   -p RuntimeMaxSec=<ttl> \
-  -p ExecStopPost="/usr/local/sbin/lawbridge-guard revert" \
-  /usr/local/sbin/lawbridge-guard session
+  -p ExecStopPost="/usr/local/sbin/proxy-guard revert" \
+  /usr/local/sbin/proxy-guard session
 ```
 
 stdin/stdout của unit được nối thẳng về kênh SSH.
 
 **legacy mode** (EL7 hoặc systemd quá cũ):
 - `session` chạy trực tiếp dưới sudo, với `trap revert EXIT HUP INT TERM`.
-- Spawn thêm một watcher tách rời (`setsid`) theo dõi PID của session. Session biến mất mà chưa có cờ `/run/lawbridge/reverted` thì watcher chạy `revert`.
+- Spawn thêm một watcher tách rời (`setsid`) theo dõi PID của session. Session biến mất mà chưa có cờ `/run/proxy-guard/reverted` thì watcher chạy `revert`.
 - TTL cũng do watcher thực thi.
 
-**Lock:** tiến trình `session` giữ `flock -n /run/lawbridge/lock`. Nếu đã có phiên khác → trả `ERR busy session=<id> user=<u> since=<t>`.
+**Lock:** tiến trình `session` giữ `flock -n /run/proxy-guard/lock`. Nếu đã có phiên khác → trả `ERR busy session=<id> user=<u> since=<t>`.
 
 **Vòng lặp chính của session** (minh hoạ):
 
@@ -364,20 +366,20 @@ Mỗi module có 4 hàm: `detect` (module có áp dụng được trên máy nà
 **Quy tắc cho bí mật (token):**
 - Token chỉ được nằm trong file mode `secret_file_mode` (mặc định 0600 root, hoặc 0400 owner=uid) hoặc trong env của tiến trình.
 - **Không** đặt trong argv, **không** dùng `Environment=` trong unit (lộ qua `systemctl show`), **không** dùng `systemctl set-environment`, **không** ghi vào file world-readable, **không** ghi vào log.
-- Proxy URL có dạng `http://lawbridge:<token>@127.0.0.1:<port>`.
+- Proxy URL có dạng `http://proxy:<token>@127.0.0.1:<port>`.
 - **Đánh đổi cần biết:** với file 0600, user thường chạy `apt list`, `dnf list` hay rootless `podman` mà không sudo sẽ gặp lỗi quyền đọc trong lúc phiên mở. Mặc định chấp nhận điều này (ưu tiên bảo mật) và báo trong READY. Nếu đặt `secret_file_mode: "0644"`, firewall theo UID là lớp bảo vệ duy nhất còn lại; app phải cảnh báo rõ điều đó khi đọc config.
 
 **`firewall`** — luôn bật, không tắt được.
-- Apply, nếu có nft: tạo table riêng `inet lawbridge` với chain hook `output`, rule:
+- Apply, nếu có nft: tạo table riêng `inet proxy_guard` với chain hook `output`, rule:
   `oif "lo" tcp dport <port> meta skuid != { <uids> } reject`
 - Apply, nếu không có nft: dùng iptables, tạo chain `LAWBRIDGE` và rule `-A OUTPUT -o lo -p tcp --dport <port> -j LAWBRIDGE`. Trong chain: `RETURN` cho từng `-m owner --uid-owner <uid>`, cuối cùng `REJECT`.
 - Không có cả nft lẫn iptables → trả `ERR` và không mở phiên (fail-closed).
-- Revert: `nft delete table inet lawbridge`, hoặc gỡ rule jump rồi xoá chain.
+- Revert: `nft delete table inet proxy_guard`, hoặc gỡ rule jump rồi xoá chain.
 
 **`shell`** — mọi distro.
 - Apply:
-  - `/etc/profile.d/zz-proxy.sh` (0644, **không chứa token**). File này chỉ làm hai việc: nếu đọc được `/run/lawbridge/env.$(id -u)` thì `source` nó; với shell tương tác thì in một dòng banner `[lawbridge] internet qua <user>@<client> đến HH:MM`.
-  - `/run/lawbridge/env.<uid>` (0400, owner = uid) cho mỗi UID được phép, chứa `export http_proxy https_proxy HTTP_PROXY HTTPS_PROXY no_proxy NO_PROXY`.
+  - `/etc/profile.d/zz-proxy.sh` (0644, **không chứa token**). File này chỉ làm hai việc: nếu đọc được `/run/proxy-guard/env.$(id -u)` thì `source` nó; với shell tương tác thì in một dòng banner `[proxy] internet qua <user>@<client> đến HH:MM`.
+  - `/run/proxy-guard/env.<uid>` (0400, owner = uid) cho mỗi UID được phép, chứa `export http_proxy https_proxy HTTP_PROXY HTTPS_PROXY no_proxy NO_PROXY`.
 - Revert: xoá cả hai.
 
 **`apt`** — Debian / Ubuntu / Proxmox.
@@ -388,7 +390,7 @@ Mỗi module có 4 hàm: `detect` (module có áp dụng được trên máy nà
 
 **`dnf`** — EL8/9, OL8/9.
 - Apply:
-  - Chèn block có marker `# BEGIN lawbridge <session>` … `# END lawbridge <session>` vào section `[main]` của `/etc/dnf/dnf.conf`, gồm: `proxy=`, `proxy_username=lawbridge`, `proxy_password=<token>`, `proxy_auth_method=basic`.
+  - Chèn block có marker `# BEGIN proxy-guard <session>` … `# END proxy-guard <session>` vào section `[main]` của `/etc/dnf/dnf.conf`, gồm: `proxy=`, `proxy_username=proxy`, `proxy_password=<token>`, `proxy_auth_method=basic`.
   - Ghi mode gốc của file vào manifest, rồi chmod theo `secret_file_mode` trong suốt phiên.
   - Repo có `baseurl` nội bộ: chèn block marker tắt proxy vào section của repo đó (cú pháp cần kiểm chứng, mục 15).
   - `restorecon` các file đã sửa nếu SELinux đang bật.
@@ -406,7 +408,7 @@ Mỗi module có 4 hàm: `detect` (module có áp dụng được trên máy nà
 **`docker`** — máy có dockerd.
 - Chỉ apply khi có `--apply docker` **và** thoả một trong hai: live-restore đang bật, hoặc có `restart_ok=1`.
 - Apply:
-  - Drop-in `/run/systemd/system/docker.service.d/99-proxy.conf` với nội dung `[Service]` + `EnvironmentFile=/run/lawbridge/docker.env` (file env mode 0600).
+  - Drop-in `/run/systemd/system/docker.service.d/99-proxy.conf` với nội dung `[Service]` + `EnvironmentFile=/run/proxy-guard/docker.env` (file env mode 0600).
   - Chạy `systemctl daemon-reload`, rồi restart docker.
 - Revert: xoá drop-in và file env, `daemon-reload`, restart docker (cùng điều kiện như lúc apply).
 
@@ -421,7 +423,7 @@ Mỗi module có 4 hàm: `detect` (module có áp dụng được trên máy nà
 
 ### 8.6 Manifest & quy tắc revert
 
-**Định dạng:** `/var/lib/lawbridge/manifest` (0600), mỗi dòng có dạng:
+**Định dạng:** `/var/lib/proxy-guard/manifest` (0600), mỗi dòng có dạng:
 
 ```
 session|module|action|path|orig_mode|written_sha256|backup_path
@@ -441,11 +443,11 @@ session|module|action|path|orig_mode|written_sha256|backup_path
 
 **Sau khi revert xong:**
 - xoá các dòng của session khỏi manifest;
-- xoá `/run/lawbridge/*` thuộc session;
+- xoá `/run/proxy-guard/*` thuộc session;
 - nhả lock;
-- tạo cờ `/run/lawbridge/reverted`.
+- tạo cờ `/run/proxy-guard/reverted`.
 
-**Backup:** trước khi chèn block, chép bản gốc của file vào `/var/lib/lawbridge/backup/<session>/` để có thể khôi phục thủ công. `sweep` dọn các backup cũ hơn 30 ngày.
+**Backup:** trước khi chèn block, chép bản gốc của file vào `/var/lib/proxy-guard/backup/<session>/` để có thể khôi phục thủ công. `sweep` dọn các backup cũ hơn 30 ngày.
 
 ### 8.7 Tự chữa (self-heal) trong phiên
 
@@ -465,7 +467,7 @@ session|module|action|path|orig_mode|written_sha256|backup_path
 **Proxmox VE**
 - os-release ghi là Debian; nhận diện thêm qua `pveversion`.
 - Repo `enterprise.proxmox.com` cần subscription; lỗi 401 khi không có subscription là bình thường, không phải lỗi của proxy.
-- pve-firewall dùng iptables; table `inet lawbridge` của nft chạy song song với nó — cần kiểm chứng (mục 15).
+- pve-firewall dùng iptables; table `inet proxy_guard` của nft chạy song song với nó — cần kiểm chứng (mục 15).
 
 **Oracle Linux / RHEL / Rocky / Alma 8–9**
 - SELinux enforcing: chạy `restorecon` sau mỗi lần tạo hoặc sửa file trong `/etc`; kiểm chứng sshd có bind được port ngẫu nhiên không (mục 15).
@@ -501,7 +503,7 @@ session|module|action|path|orig_mode|written_sha256|backup_path
 
 ## 11. Logging trên server
 
-- Ghi bằng `logger -t lawbridge -p authpriv.notice` cho các sự kiện:
+- Ghi bằng `logger -t proxy-guard -p authpriv.notice` cho các sự kiện:
   - session start: `SUDO_USER`, `SUDO_UID`, `client` do app báo (chỉ để tham khảo), TTL, các module;
   - kết quả apply của từng module;
   - WARN;
@@ -525,8 +527,8 @@ lawbridge/
 │  ├─ install/        # cài/gỡ guard, sudoers, unit
 │  └─ audit/
 ├─ guard/
-│  ├─ lawbridge-guard             # bash, nhúng vào binary bằng go:embed
-│  ├─ lawbridge-sweep.service
+│  ├─ proxy-guard             # bash, nhúng vào binary bằng go:embed
+│  ├─ proxy-sweep.service
 │  └─ tests/                   # bats-core
 ├─ test/
 │  ├─ e2e/                     # kịch bản chạy với VM/container đích
@@ -572,7 +574,7 @@ Chạy cho mỗi distro Tier 1, trên VM thật hoặc container có systemd (Pr
 
 **1. Snapshot trước/sau**
 - Trước khi connect, lưu sha256 + mode của: `/etc/apt`, `/etc/dnf`, `/etc/yum.conf`, `/etc/profile.d`, `/etc/containers`, `/etc/systemd/system`, `/run/systemd/system`, cùng ruleset nft/iptables.
-- Sau mỗi kịch bản bên dưới, snapshot PHẢI giống hệt bản trước, và `lawbridge-guard status` phải báo sạch.
+- Sau mỗi kịch bản bên dưới, snapshot PHẢI giống hệt bản trước, và `proxy-guard status` phải báo sạch.
 
 **2. Kịch bản ngắt phiên**
 - `stop` bình thường.
@@ -599,8 +601,8 @@ Chạy cho mỗi distro Tier 1, trên VM thật hoặc container có systemd (Pr
 | Domain trong allowlist nhưng DNS trả về IP private (giả lập bằng `/etc/hosts` trên laptop) | 403 |
 | Handshake độc: `port=1;id`, `apply=shell;id`, một dòng 10KB | `ERR`, không có thay đổi nào trên server |
 | Sửa một byte trong guard | `connect` từ chối |
-| `firewall-cmd --reload` hoặc `nft delete table inet lawbridge` trong lúc phiên chạy | rule được dựng lại trong ≤ 30s |
-| `ps aux`, `systemctl show lawbridge-session`, đọc `/etc/profile.d/zz-proxy.sh` bằng user thường | không thấy token |
+| `firewall-cmd --reload` hoặc `nft delete table inet proxy_guard` trong lúc phiên chạy | rule được dựng lại trong ≤ 30s |
+| `ps aux`, `systemctl show proxy-session`, đọc `/etc/profile.d/zz-proxy.sh` bằng user thường | không thấy token |
 
 **5. Unit test**
 - Go: policy (bảng host/IP/port), parser config, state machine của phiên.

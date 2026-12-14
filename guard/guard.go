@@ -1,5 +1,5 @@
 // Package guard embeds the server-side files of LawBridge: the
-// lawbridge-guard script, the boot sweep unit and the scripts that install
+// proxy-guard script, the boot sweep unit and the scripts that install
 // and remove them (docs/SPEC.md, section 8).
 package guard
 
@@ -9,13 +9,17 @@ import (
 	"encoding/hex"
 )
 
-// Path is where lawbridge-guard is installed on a server.
-const Path = "/usr/local/sbin/lawbridge-guard"
+// Path is where proxy-guard is installed on a server.
+const Path = "/usr/local/sbin/proxy-guard"
+
+// OldPath is where versions before the rename installed it; installing
+// this version removes that one.
+const OldPath = "/usr/local/sbin/lawbridge-guard"
 
 var (
-	//go:embed lawbridge-guard
+	//go:embed proxy-guard
 	script []byte
-	//go:embed lawbridge-sweep.service
+	//go:embed proxy-sweep.service
 	sweepUnit []byte
 	//go:embed install.sh
 	installScript []byte
@@ -23,10 +27,10 @@ var (
 	uninstallScript []byte
 )
 
-// Script is lawbridge-guard.
+// Script is proxy-guard.
 func Script() []byte { return clone(script) }
 
-// SweepUnit is lawbridge-sweep.service.
+// SweepUnit is proxy-sweep.service.
 func SweepUnit() []byte { return clone(sweepUnit) }
 
 // InstallScript installs the guard: sh install.sh STAGE USER SHA256.

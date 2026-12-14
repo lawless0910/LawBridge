@@ -40,7 +40,7 @@ func describe(err error, t sshx.Target) string {
 	case errors.As(err, &ae):
 		return "login as " + t.User + " on " + t.Host + " failed: " + ae.Err.Error()
 	case errors.Is(err, uplink.ErrNotInstalled):
-		return "lawbridge-guard is not installed on " + t.Host + " for " + t.User +
+		return "proxy-guard is not installed on " + t.Host + " for " + t.User +
 			" (sudo would not run it without a password). Run: lawbridge install " + t.String()
 	case errors.As(err, &ge):
 		switch ge.Code {

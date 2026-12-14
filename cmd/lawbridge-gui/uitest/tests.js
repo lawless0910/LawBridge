@@ -343,14 +343,14 @@
     const id = T.lastTab;
     T.emit('tab:state', { id, title: 't', target: 'root@10.0.0.9', state: 'connected', internet: { state: '' } });
     rightClick([...$('tabs').children].find((b) => b.classList.contains('active')));
-    [...$('menu').querySelectorAll('button')].find((b) => b.textContent.startsWith('Gỡ lawbridge-guard')).click();
+    [...$('menu').querySelectorAll('button')].find((b) => b.textContent.startsWith('Gỡ proxy-guard')).click();
     await until(() => $('confirm-dialog').open, 'confirm dialog');
     ok($('confirm-message').textContent.includes('root@10.0.0.9'), 'names the server');
     $('confirm-dialog').close('cancel');
     await sleep(20);
     eq(calls('UninstallGuard').length, 0, 'not after Cancel');
     rightClick([...$('tabs').children].find((b) => b.classList.contains('active')));
-    [...$('menu').querySelectorAll('button')].find((b) => b.textContent.startsWith('Gỡ lawbridge-guard')).click();
+    [...$('menu').querySelectorAll('button')].find((b) => b.textContent.startsWith('Gỡ proxy-guard')).click();
     await until(() => $('confirm-dialog').open, 'confirm dialog');
     $('confirm-dialog').close('ok');
     await until(() => calls('UninstallGuard').length === 1, 'UninstallGuard');
@@ -359,7 +359,7 @@
 
   test('a yes/no prompt has no fields and focuses Cancel', async () => {
     T.emit('prompt', {
-      id: 'p9', tab_id: T.lastTab, kind: 'confirm', title: 'Cài lawbridge-guard lên server?',
+      id: 'p9', tab_id: T.lastTab, kind: 'confirm', title: 'Cài proxy-guard lên server?',
       message: 'm', note: 'n', confirm: 'Cài đặt',
     });
     ok($('prompt-dialog').open, 'dialog open');

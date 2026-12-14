@@ -527,7 +527,7 @@
       else if (ns === 'on') items.push({ label: 'Tắt Internet', run: () => toggleInternet(tab) });
       else if (ns === 'starting') items.push({ label: 'Huỷ bật Internet', run: () => toggleInternet(tab) });
       if (s.state === 'connected' && ns === '') {
-        items.push({ label: 'Gỡ lawbridge-guard khỏi server…', danger: true, run: () => uninstallGuard(tab) });
+        items.push({ label: 'Gỡ proxy-guard khỏi server…', danger: true, run: () => uninstallGuard(tab) });
       }
     }
     items.push('-', { label: 'Đóng tab', run: () => closeTab(tab.id) });
@@ -961,7 +961,7 @@
 
   // --------------------------------------------------------------- internet
   // A tab's server can use the internet through this computer, via
-  // lawbridge-guard on the server (Go: desktop.Manager.InternetOn).
+  // proxy-guard on the server (Go: desktop.Manager.InternetOn).
   const NET_TEXT = {
     '': 'Internet: tắt',
     starting: 'Đang bật Internet…',
@@ -1008,8 +1008,8 @@
   }
 
   async function uninstallGuard(tab) {
-    const yes = await confirmDialog('Gỡ lawbridge-guard?',
-      `Gỡ lawbridge-guard, quy tắc sudoers và lawbridge-sweep.service khỏi ${tab.state.target}. `
+    const yes = await confirmDialog('Gỡ proxy-guard?',
+      `Gỡ proxy-guard, quy tắc sudoers và proxy-sweep.service khỏi ${tab.state.target}. `
       + 'Cần quyền sudo. Lần bật Internet sau sẽ cài lại.', 'Gỡ cài đặt', true);
     if (yes) api().UninstallGuard(tab.id).catch((e) => toast(errText(e), true));
   }

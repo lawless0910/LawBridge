@@ -161,11 +161,11 @@ func (e *Env) startSession(ctx context.Context, c *sshx.Client, t sshx.Target, a
 	if !g.Usable() {
 		switch {
 		case !g.Present:
-			return nil, nil, fmt.Errorf("lawbridge-guard is not installed on %s. Run: lawbridge install %s", t.Host, t)
+			return nil, nil, fmt.Errorf("proxy-guard is not installed on %s. Run: lawbridge install %s", t.Host, t)
 		case g.Problem != "":
-			return nil, nil, fmt.Errorf("the lawbridge-guard on %s cannot be used: %s. Run: lawbridge install %s", t.Host, g.Problem, t)
+			return nil, nil, fmt.Errorf("the proxy-guard on %s cannot be used: %s. Run: lawbridge install %s", t.Host, g.Problem, t)
 		}
-		return nil, nil, fmt.Errorf("sudo on %s does not let %s run lawbridge-guard. Run: lawbridge install %s", t.Host, t.User, t)
+		return nil, nil, fmt.Errorf("sudo on %s does not let %s run proxy-guard. Run: lawbridge install %s", t.Host, t.User, t)
 	}
 	distro := config.ParseOSRelease(g.OSRelease)
 

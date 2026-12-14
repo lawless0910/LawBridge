@@ -5,7 +5,7 @@
 //   - GET/HEAD with an absolute http:// URL — forwarded (for plain-http,
 //     GPG-signed apt/yum repos).
 //
-// Every request needs Proxy-Authorization: Basic base64("lawbridge:<token>").
+// Every request needs Proxy-Authorization: Basic base64("proxy:<token>").
 // Each client connection carries exactly one request and is then closed, which
 // keeps the code small and every request individually audited.
 package proxy
@@ -33,7 +33,7 @@ import (
 )
 
 // AuthUser is the fixed proxy username; the per-session token is the password.
-const AuthUser = "lawbridge"
+const AuthUser = "proxy"
 
 // Defaults from the spec.
 const (
@@ -243,7 +243,7 @@ func (s *Server) handle(raw net.Conn) {
 		ev.Event, ev.Reason = audit.AuthFail, "bad_or_missing_credentials"
 		s.cfg.Audit.Log(ev)
 		writeStatus(c, http.StatusProxyAuthRequired, "proxy authentication required",
-			http.Header{"Proxy-Authenticate": {`Basic realm="lawbridge"`}})
+			http.Header{"Proxy-Authenticate": {`Basic realm="proxy"`}})
 		s.authFailed()
 		return
 	}
@@ -512,7 +512,7 @@ func lingerClose(c net.Conn) {
 }
 
 func writeStatus(w io.Writer, code int, msg string, extra http.Header) {
-	body := "lawbridge: " + msg + "\n"
+	body := "proxy: " + msg + "\n"
 	var b strings.Builder
 	fmt.Fprintf(&b, "HTTP/1.1 %d %s\r\n", code, http.StatusText(code))
 	for k, vs := range extra {

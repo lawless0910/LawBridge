@@ -65,7 +65,7 @@ func Main() int {
 		Paths:         paths,
 		Interrupt:     sig,
 		UseAgent:      true,
-		ClientVersion: buildinfo.SSHVersion(buildinfo.Version),
+		ClientVersion: buildinfo.SSHVersion,
 	})
 }
 

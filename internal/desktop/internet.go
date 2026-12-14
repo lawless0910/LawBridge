@@ -110,7 +110,7 @@ func (m *Manager) InternetOff(id string) error {
 	return nil
 }
 
-// UninstallGuard removes lawbridge-guard and everything it installed from
+// UninstallGuard removes proxy-guard and everything it installed from
 // the tab's server (asking for the sudo password if needed).
 func (m *Manager) UninstallGuard(id string) error {
 	t, err := m.get(id)
@@ -129,13 +129,13 @@ func (m *Manager) UninstallGuard(id string) error {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 		defer cancel()
-		t.netNote(gen, "Đang gỡ lawbridge-guard khỏi server…")
+		t.netNote(gen, "Đang gỡ proxy-guard khỏi server…")
 		err := uplink.Uninstall(ctx, client, t.sudoPassword(ctx, "Gỡ cài đặt"))
 		if err != nil {
-			t.netError(gen, "Không gỡ được lawbridge-guard: "+describeUplinkError(err, t.target))
+			t.netError(gen, "Không gỡ được proxy-guard: "+describeUplinkError(err, t.target))
 			return
 		}
-		t.netNote(gen, "Đã gỡ lawbridge-guard, sudoers và lawbridge-sweep.service khỏi server.")
+		t.netNote(gen, "Đã gỡ proxy-guard, sudoers và proxy-sweep.service khỏi server.")
 	}()
 	return nil
 }
@@ -185,7 +185,7 @@ func (t *tab) startInternet(ctx context.Context, client *sshx.Client, gen int) (
 	if err != nil {
 		return nil, fmt.Errorf("config.yaml: %w", err)
 	}
-	t.netNote(gen, "Đang kiểm tra lawbridge-guard trên server…")
+	t.netNote(gen, "Đang kiểm tra proxy-guard trên server…")
 	g, err := uplink.Check(ctx, client)
 	if err != nil {
 		return nil, err
@@ -201,7 +201,7 @@ func (t *tab) startInternet(ctx context.Context, client *sshx.Client, gen int) (
 			if g.Problem != "" {
 				return nil, errors.New("guard vẫn chưa dùng được sau khi cài: " + g.Problem)
 			}
-			return nil, errors.New("sudo vẫn chưa cho user " + t.target.User + " chạy lawbridge-guard sau khi cài")
+			return nil, errors.New("sudo vẫn chưa cho user " + t.target.User + " chạy proxy-guard sau khi cài")
 		}
 	}
 
@@ -252,20 +252,20 @@ func (t *tab) installGuard(ctx context.Context, client *sshx.Client, gen int, g 
 	pr := PromptRequest{
 		TabID:   t.id,
 		Kind:    PromptConfirm,
-		Title:   "Cài lawbridge-guard lên server?",
+		Title:   "Cài proxy-guard lên server?",
 		Confirm: "Cài đặt",
-		Note: "Sẽ cài: " + "/usr/local/sbin/lawbridge-guard, /etc/sudoers.d/lawbridge (chỉ cho phép " +
-			"guard start/status/sweep) và lawbridge-sweep.service (dọn dẹp khi server khởi động lại). " +
+		Note: "Sẽ cài: " + "/usr/local/sbin/proxy-guard, /etc/sudoers.d/proxy-guard (chỉ cho phép " +
+			"guard start/status/sweep) và proxy-sweep.service (dọn dẹp khi server khởi động lại). " +
 			"Cần quyền sudo một lần. Gỡ được bằng menu của tab.",
 	}
 	switch {
 	case g.Problem != "":
-		pr.Title = "Cài lại lawbridge-guard?"
-		pr.Message = "lawbridge-guard trên " + t.target.Host + " không dùng được: " + g.Problem + ". Cài lại bản của LawBridge này?"
+		pr.Title = "Cài lại proxy-guard?"
+		pr.Message = "proxy-guard trên " + t.target.Host + " không dùng được: " + g.Problem + ". Cài lại bản của LawBridge này?"
 	case g.Present && !g.Allowed:
-		pr.Message = "Server đã có lawbridge-guard nhưng chưa cho phép user " + t.target.User + " dùng. Cài cho user này?"
+		pr.Message = "Server đã có proxy-guard nhưng chưa cho phép user " + t.target.User + " dùng. Cài cho user này?"
 	default:
-		pr.Message = "Để " + t.target.Host + " dùng Internet qua máy này, LawBridge cần cài lawbridge-guard: " +
+		pr.Message = "Để " + t.target.Host + " dùng Internet qua máy này, LawBridge cần cài proxy-guard: " +
 			"script chạy bằng root, cấu hình proxy trong lúc phiên mở và trả server về như cũ khi phiên kết thúc."
 	}
 	a, err := t.m.prompts.ask(ctx, pr)
@@ -275,11 +275,11 @@ func (t *tab) installGuard(ctx context.Context, client *sshx.Client, gen int, g 
 	if !a.ok {
 		return uplink.ErrCancelled
 	}
-	t.netNote(gen, "Đang cài lawbridge-guard…")
+	t.netNote(gen, "Đang cài proxy-guard…")
 	if err := uplink.Install(ctx, client, t.target.User, t.sudoPassword(ctx, "Cài đặt")); err != nil {
 		return err
 	}
-	t.netNote(gen, "Đã cài lawbridge-guard.")
+	t.netNote(gen, "Đã cài proxy-guard.")
 	return nil
 }
 
@@ -417,7 +417,7 @@ func describeUplinkError(err error, target sshx.Target) string {
 	)
 	switch {
 	case errors.Is(err, uplink.ErrNotInstalled):
-		return "sudo không cho user " + target.User + " chạy lawbridge-guard mà không cần mật khẩu (guard chưa được cài cho user này)."
+		return "sudo không cho user " + target.User + " chạy proxy-guard mà không cần mật khẩu (guard chưa được cài cho user này)."
 	case errors.As(err, &ge):
 		switch ge.Code {
 		case "busy":

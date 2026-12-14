@@ -50,7 +50,7 @@ func (a *App) startup(ctx context.Context) {
 		KeyDir:        a.paths.KeyDir,
 		SSHConfig:     a.paths.SSHConfig,
 		UseAgent:      true,
-		ClientVersion: clientVersion(buildinfo.Version),
+		ClientVersion: buildinfo.SSHVersion,
 		Uplink: &desktop.UplinkOptions{
 			Config: a.loadConfig,
 			Audit:  sink,
@@ -66,9 +66,6 @@ func (a *App) loadConfig() (*config.Config, error) {
 	}
 	return config.Load(a.paths.Config)
 }
-
-// clientVersion builds the SSH identification string.
-func clientVersion(v string) string { return buildinfo.SSHVersion(v) }
 
 func (a *App) beforeClose(ctx context.Context) (prevent bool) {
 	n := a.mgr.Active()
@@ -162,7 +159,7 @@ func (a *App) InternetOn(id string) error { return a.mgr.InternetOn(id) }
 // InternetOff ends it; the server goes back to how it was.
 func (a *App) InternetOff(id string) error { return a.mgr.InternetOff(id) }
 
-// UninstallGuard removes lawbridge-guard from the tab's server.
+// UninstallGuard removes proxy-guard from the tab's server.
 func (a *App) UninstallGuard(id string) error { return a.mgr.UninstallGuard(id) }
 
 // AnswerPrompt answers a host key, password or passphrase prompt.

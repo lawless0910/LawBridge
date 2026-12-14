@@ -19,7 +19,7 @@ import (
 // GuardInfo is what Check found on a server, without sudo.
 type GuardInfo struct {
 	Present bool // the guard file exists
-	// Allowed: sudo lets this user run "lawbridge-guard start" without a
+	// Allowed: sudo lets this user run "proxy-guard start" without a
 	// password.
 	Allowed bool
 	// Problem says why the installed guard must not be used: wrong owner
@@ -38,6 +38,7 @@ g=` + guard.Path + `
 echo "STAT $(stat -c '%U:%G:%a:%F' "$g" 2>/dev/null)"
 for d in /usr/local/sbin /usr/local /usr; do echo "DIR $d $(stat -L -c '%U:%G:%a' "$d" 2>/dev/null)"; done
 echo "SHA $(sha256sum "$g" 2>/dev/null | cut -d' ' -f1)"
+[ -e ` + guard.OldPath + ` ] && echo "OLD yes"
 if sudo -n -l "$g" start >/dev/null 2>&1; then echo "SUDO yes"; else echo "SUDO no"; fi
 echo "OS-RELEASE"
 cat /etc/os-release 2>/dev/null
@@ -94,6 +95,10 @@ func Check(ctx context.Context, c Conn) (GuardInfo, error) {
 			}
 		case "SUDO":
 			g.Allowed = val == "yes"
+		case "OLD":
+			// Installing this version removes it.
+			g.Present = true
+			problems = append(problems, "an older version of the guard, under other names, is installed")
 		}
 	}
 	if g.Present {
@@ -170,29 +175,29 @@ func Install(ctx context.Context, c Conn, user string, password PasswordFunc) er
 		return fmt.Errorf("user name %q cannot be used in a sudoers rule", user)
 	}
 	return withStage(ctx, c, map[string][]byte{
-		"lawbridge-guard":         guard.Script(),
-		"lawbridge-sweep.service": guard.SweepUnit(),
-		"install.sh":              guard.InstallScript(),
+		"proxy-guard":         guard.Script(),
+		"proxy-sweep.service": guard.SweepUnit(),
+		"install.sh":          guard.InstallScript(),
 	}, func(stage string) error {
 		return runSudo(ctx, c, "sh "+stage+"/install.sh "+stage+" "+user+" "+guard.SHA256(),
-			"LAWBRIDGE-INSTALL-OK", "LAWBRIDGE-INSTALL-ERR", password)
+			"PROXY-INSTALL-OK", "PROXY-INSTALL-ERR", password)
 	})
 }
 
 // Uninstall sweeps and removes everything Install put on the server.
 func Uninstall(ctx context.Context, c Conn, password PasswordFunc) error {
 	return withStage(ctx, c, map[string][]byte{"uninstall.sh": guard.UninstallScript()}, func(stage string) error {
-		return runSudo(ctx, c, "sh "+stage+"/uninstall.sh", "LAWBRIDGE-UNINSTALL-OK", "LAWBRIDGE-UNINSTALL-ERR", password)
+		return runSudo(ctx, c, "sh "+stage+"/uninstall.sh", "PROXY-UNINSTALL-OK", "PROXY-UNINSTALL-ERR", password)
 	})
 }
 
-var stageRE = regexp.MustCompile(`^/tmp/lawbridge\.[A-Za-z0-9]{8,}$`)
+var stageRE = regexp.MustCompile(`^/tmp/proxy\.[A-Za-z0-9]{8,}$`)
 
 // withStage uploads files to a fresh private folder in /tmp, runs f, and
 // removes the folder. /tmp rather than $HOME: root may not read a home
 // folder on NFS.
 func withStage(ctx context.Context, c Conn, files map[string][]byte, f func(stage string) error) error {
-	out, err := run(ctx, c, "mktemp -d /tmp/lawbridge.XXXXXXXX", nil)
+	out, err := run(ctx, c, "mktemp -d /tmp/proxy.XXXXXXXX", nil)
 	if err != nil {
 		return fmt.Errorf("make a staging folder: %w", err)
 	}
@@ -216,7 +221,7 @@ func withStage(ctx context.Context, c Conn, files map[string][]byte, f func(stag
 // SudoPrompt is the prompt sudo is told to print, so the app knows when to
 // send the password. Plain characters only: it passes through the login
 // shell unquoted.
-const SudoPrompt = "LAWBRIDGE_SUDO_PASSWORD:"
+const SudoPrompt = "PROXY_SUDO_PASSWORD:"
 
 // runSudo runs "sudo cmd" in a PTY (some sudoers require a tty), answers
 // password prompts, and waits for okMark or errMark in the output.
@@ -334,7 +339,7 @@ func lastLines(s string, n int) string {
 	return strings.TrimSpace(strings.Join(lines, " "))
 }
 
-// Status is what "lawbridge-guard status" reports.
+// Status is what "proxy-guard status" reports.
 type Status struct {
 	Session   string   // the running session's line, "" when none
 	Leftovers []string // what an earlier session left behind
