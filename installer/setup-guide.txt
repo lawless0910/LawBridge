@@ -83,6 +83,13 @@ này (hoặc riêng file .exe) sang máy cần dùng rồi làm theo các bướ
   - Mở một server đã lưu: bấm đúp vào tên, hoặc bấm nút "Mở" cạnh tên.
     Chuột phải vào tên để Sửa, Nhân bản hoặc Xoá.
   - Đang ở tab kết nối nhanh: chuột phải vào tab, chọn "Lưu thành server…".
+  - Đổi IP, port, user, SSH key hoặc máy trung gian của một tab: chuột phải
+    vào tab, chọn "Sửa thông tin kết nối…", sửa rồi bấm "Kết nối lại". Kết
+    nối cũ của tab được đóng (Internet đang bật cho server đó cũng tắt) rồi
+    tab kết nối lại với thông tin mới. Tab mở từ server đã lưu thì mặc định
+    lưu luôn thay đổi vào server đó; bỏ dấu "Lưu luôn vào server" để chỉ đổi
+    tab này. Mật khẩu không lưu ở đâu: khi kết nối lại, server cần mật khẩu
+    thì LawBridge hỏi, gõ mật khẩu mới vào đó.
 
 
 6. DÙNG TERMINAL

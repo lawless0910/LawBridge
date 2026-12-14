@@ -241,6 +241,60 @@
     $('session-dialog').close();
   });
 
+  test('a tab\'s connection is edited, for the tab alone or its saved server too', async () => {
+    const f = $('session-form');
+    const fld = (n) => f.elements.namedItem(n);
+    const edit = (i) => {
+      rightClick($('tabs').children[i]);
+      const item = [...$('menu').querySelectorAll('button')].find((b) => b.textContent === 'Sửa thông tin kết nối…');
+      ok(item, 'menu item');
+      item.click();
+      ok($('session-dialog').open, 'dialog open');
+    };
+    const go = () => f.querySelector('#session-go').click();
+
+    // A quick-connect tab: no name, nothing saved.
+    edit(2);
+    eq($('session-title').textContent, 'Sửa thông tin kết nối', 'title');
+    ok($('session-name-row').hidden && $('session-save-row').hidden && $('session-save').hidden, 'only connection fields');
+    eq($('session-go').textContent, 'Kết nối lại', 'button');
+    ok(!$('session-live').hidden, 'says the connection will be reopened');
+    eq(['host', 'port', 'user'].map((n) => fld(n).value), ['fd00::1', '2200', 'root'], 'filled from the tab');
+    fld('host').value = '10.0.0.9';
+    fld('user').value = 'admin';
+    fld('key_path').value = 'C:\\k\\id';
+    go();
+    await until(() => calls('Retarget').length === 1, 'retarget');
+    eq(calls('Retarget')[0].args[1], { target: 'admin@10.0.0.9:2200', key_path: 'C:\\k\\id' }, 'sent');
+    await until(() => !$('session-dialog').open, 'dialog closed');
+    await until(() => $('tabs').children[2].textContent.includes('admin@10.0.0.9:2200'), 'tab renamed');
+
+    // A saved server's tab saves the change by default...
+    const id = T.lastSaved;
+    edit(1);
+    ok(!$('session-name-row').hidden && !$('session-save-row').hidden && fld('save_too').checked, 'save offered');
+    eq([fld('name').value, fld('host').value, fld('port').value], ['gamma', 'h1', '2200'], 'filled from the server');
+    fld('port').value = '2201';
+    go();
+    await until(() => calls('Retarget').length === 2, 'retarget saved');
+    await until(() => !$('session-dialog').open, 'dialog closed');
+    eq(calls('SaveSession').at(-1).args[0], { id, name: 'gamma', host: 'h1', port: 2201, user: 'u1', key_path: '', jump: '' }, 'server saved');
+    eq(calls('Retarget')[1].args[1], { session_id: id }, 'tab follows the server');
+
+    // ...or changes only the tab.
+    const saves = calls('SaveSession').length;
+    edit(1);
+    eq(fld('port').value, '2201', 'saved port shown');
+    fld('save_too').click();
+    ok($('session-name-row').hidden, 'no name for the tab alone');
+    fld('user').value = 'other';
+    go();
+    await until(() => calls('Retarget').length === 3, 'retarget tab only');
+    eq(calls('Retarget')[2].args[1], { target: 'other@h1:2201' }, 'sent');
+    eq(calls('SaveSession').length, saves, 'server untouched');
+    await until(() => $('tabs').children[1].textContent.includes('other@h1:2201'), 'tab renamed');
+  });
+
   test('quick connect uses the chosen SSH key until it is cleared', async () => {
     const key = 'C:\\Users\\me\\.ssh\\prod_ed25519';
     const chips = () => ['quick-key', 'welcome-key'].map((id) => $(id));

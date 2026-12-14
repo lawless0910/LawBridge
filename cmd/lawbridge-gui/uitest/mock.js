@@ -123,6 +123,20 @@
       return st;
     },
     Reconnect: async (...a) => record('Reconnect', ...a),
+    Retarget: async (id, req) => {
+      record('Retarget', id, req);
+      if (req.target !== undefined && !req.target.includes('@')) throw 'hãy nhập cả user, ví dụ root@10.0.0.5';
+      const s = T.sessions.find((x) => x.id === req.session_id);
+      const st = {
+        id,
+        title: s ? s.name : req.target,
+        target: s ? `${s.user}@${s.host}` : req.target,
+        session_id: req.session_id || '',
+        state: 'connecting',
+      };
+      T.emit('tab:state', { ...st });
+      return st;
+    },
     // Wails runs bound calls concurrently; a random delay makes any
     // unserialized writes arrive out of order.
     Write: async (id, data) => {

@@ -235,22 +235,62 @@
 
   // --------------------------------------------------------- session dialog
   let editing = null;
+  let editTab = null; // the tab whose connection the dialog changes
 
-  function openSessionDialog(sess, prefill) {
+  // openSessionDialog adds or edits a saved server; given a tab, it
+  // changes where that tab connects to (and the saved server it came
+  // from, if ticked) and connects it again.
+  function openSessionDialog(sess, prefill, tab) {
     editing = sess || null;
+    editTab = tab || null;
     const f = $('session-form');
     const fld = (n) => f.elements.namedItem(n);
     const v = sess || prefill || {};
-    $('session-title').textContent = sess ? 'Sửa server' : 'Thêm server';
+    $('session-title').textContent = tab ? 'Sửa thông tin kết nối' : sess ? 'Sửa server' : 'Thêm server';
+    $('session-sub').hidden = !tab;
+    $('session-sub').textContent = tab ? 'Tab: ' + tab.state.title : '';
     fld('name').value = v.name || '';
     fld('host').value = v.host || '';
     fld('port').value = v.port && v.port !== 22 ? String(v.port) : '';
     fld('user').value = v.user || '';
     fld('key_path').value = v.key_path || '';
     fld('jump').value = v.jump || '';
+    fld('save_too').checked = true;
+    $('session-save-row').hidden = !(tab && sess);
+    $('session-save-text').textContent = sess ? `Lưu luôn vào server "${sess.name}"` : '';
+    const live = tab && ['connecting', 'connected'].includes(tab.state.state);
+    $('session-live').hidden = !live;
+    $('session-live').textContent = live
+      ? 'Tab đang kết nối: kết nối này sẽ đóng rồi mở lại với thông tin mới.' +
+        (netState(tab) ? ' Internet đang bật cho server sẽ tắt.' : '')
+      : '';
+    $('session-save').hidden = !!tab;
+    $('session-go').textContent = tab ? 'Kết nối lại' : 'Lưu và kết nối';
+    showNameRow();
     $('session-error').hidden = true;
     $('session-dialog').showModal();
-    (v.host ? fld('name') : fld('host')).focus();
+    (v.host && !tab ? fld('name') : fld('host')).focus();
+  }
+
+  // A tab not saved as a server has no name to edit.
+  function showNameRow() {
+    $('session-name-row').hidden = !!editTab && !(editing && $('session-form').elements.namedItem('save_too').checked);
+  }
+
+  function editTabConnection(tab) {
+    const s = tab.state;
+    const sess = s.session_id && S.sessions.find((x) => x.id === s.session_id);
+    if (sess) openSessionDialog(sess, null, tab);
+    else openSessionDialog(null, { ...splitTarget(s.target), key_path: tab.req.key_path || '', jump: tab.req.jump || '' }, tab);
+  }
+
+  // retargetTab points a tab at req and connects it again; the tab's
+  // state events show the new name and the connection as it goes.
+  async function retargetTab(tab, req) {
+    await api().Retarget(tab.id, req);
+    tab.req = req;
+    tab.files = null; // another server, perhaps: start at its home folder
+    if (S.active === tab.id) tab.term.focus();
   }
 
   async function submitSession(e) {
@@ -272,15 +312,33 @@
       err.hidden = false;
       return;
     }
+    const keyPath = fld('key_path').value.trim();
+    const jump = fld('jump').value.trim();
     try {
+      if (editTab) {
+        const tab = editTab;
+        let req;
+        if (editing && fld('save_too').checked) {
+          const saved = await api().SaveSession({ id: editing.id, name: fld('name').value.trim(), host, port, user, key_path: keyPath, jump });
+          await loadSessions();
+          req = { session_id: saved.id };
+        } else {
+          req = { target: addr({ user, host, port }) };
+          if (keyPath) req.key_path = keyPath;
+          if (jump) req.jump = jump;
+        }
+        await retargetTab(tab, req);
+        $('session-dialog').close();
+        return;
+      }
       const saved = await api().SaveSession({
         id: editing ? editing.id : '',
         name: fld('name').value.trim(),
         host,
         port,
         user,
-        key_path: fld('key_path').value.trim(),
-        jump: fld('jump').value.trim(),
+        key_path: keyPath,
+        jump,
       });
       $('session-dialog').close();
       await loadSessions();
@@ -529,6 +587,7 @@
     const s = tab.state;
     const req = s.session_id ? { session_id: s.session_id } : { target: s.target };
     if (!s.session_id && tab.req.key_path) req.key_path = tab.req.key_path;
+    if (!s.session_id && tab.req.jump) req.jump = tab.req.jump;
     openTab(req).catch((e) => toast(errText(e), true));
   }
 
@@ -544,10 +603,11 @@
       items.push({ label: 'Kết nối lại', run: () => reconnectTab(tab) });
     }
     items.push({ label: 'Nhân bản tab', run: () => duplicateTab(tab) });
+    items.push({ label: 'Sửa thông tin kết nối…', run: () => editTabConnection(tab) });
     if (!s.session_id) {
       items.push({
         label: 'Lưu thành server…',
-        run: () => openSessionDialog(null, { ...splitTarget(s.target), name: '', key_path: tab.req.key_path || '' }),
+        run: () => openSessionDialog(null, { ...splitTarget(s.target), name: '', key_path: tab.req.key_path || '', jump: tab.req.jump || '' }),
       });
     }
     const ns = netState(tab);
@@ -2322,6 +2382,7 @@
     });
 
     $('session-form').addEventListener('submit', submitSession);
+    $('session-form').elements.namedItem('save_too').addEventListener('change', showNameRow);
     $('session-dialog').querySelector('[data-close]').addEventListener('click', () => $('session-dialog').close());
     $('pick-key').addEventListener('click', async () => {
       try {

@@ -133,6 +133,11 @@ func (a *App) Connect(req desktop.ConnectRequest) (desktop.TabState, error) {
 // Reconnect restarts a closed tab.
 func (a *App) Reconnect(id string, cols, rows int) error { return a.mgr.Reconnect(id, cols, rows) }
 
+// Retarget changes where a tab connects to and connects it again.
+func (a *App) Retarget(id string, req desktop.ConnectRequest) (desktop.TabState, error) {
+	return a.mgr.Retarget(id, req)
+}
+
 // Write sends typed text to a tab.
 func (a *App) Write(id, data string) error { return a.mgr.Write(id, data) }
 

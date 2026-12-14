@@ -280,6 +280,8 @@ input[type=number]::-webkit-inner-spin-button { opacity: .4; }
 .key-row { display: flex; gap: 6px; }
 .hint { display: flex; align-items: flex-start; gap: 8px; margin: 2px 0 0; font-size: 12px; color: var(--text-3); }
 .hint .ico { margin-top: 1px; }
+.session-save { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--text-2); }
+.session-live { margin: 0; padding: 8px 10px; border-radius: var(--radius); background: rgba(240, 180, 41, 0.10); color: var(--warn); font-size: 12.5px; }
 #prompt-fields .field { margin-bottom: 12px; }
 
 .fingerprint {

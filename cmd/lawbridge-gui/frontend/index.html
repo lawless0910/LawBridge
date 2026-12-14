@@ -224,10 +224,13 @@
   <form method="dialog" id="session-form" autocomplete="off">
     <header class="dialog-head">
       <svg class="dialog-ico" aria-hidden="true"><use href="#i-server"/></svg>
-      <h2 id="session-title">Thêm server</h2>
+      <div>
+        <h2 id="session-title">Thêm server</h2>
+        <p class="dialog-sub" id="session-sub" hidden></p>
+      </div>
     </header>
     <div class="dialog-body grid-form">
-      <label class="field span-2"><span>Tên hiển thị</span>
+      <label class="field span-2" id="session-name-row"><span>Tên hiển thị</span>
         <input class="input" name="name" placeholder="vd: ceph-mon-1" maxlength="100"></label>
       <label class="field"><span>Host <em>*</em></span>
         <input class="input mono" name="host" placeholder="10.0.0.5 hoặc node1.lab" required spellcheck="false"></label>
@@ -244,12 +247,14 @@
       <label class="field span-2"><span>Máy trung gian (ProxyJump) <small class="muted">(tuỳ chọn)</small></span>
         <input class="input mono" name="jump" placeholder="vd: root@bastion hoặc a,b — để trống: theo ~/.ssh/config" spellcheck="false"></label>
       <p class="hint span-2"><svg class="ico"><use href="#i-key"/></svg> Mật khẩu không bao giờ được lưu: LawBridge hỏi lại mỗi lần đăng nhập.</p>
+      <label class="session-save span-2" id="session-save-row" hidden><input type="checkbox" name="save_too" checked> <span id="session-save-text"></span></label>
+      <p class="session-live span-2" id="session-live" hidden></p>
       <p class="field-error span-2" id="session-error" hidden></p>
     </div>
     <footer class="dialog-foot">
       <button class="btn" type="button" data-close>Huỷ</button>
-      <button class="btn" type="submit" value="save">Lưu</button>
-      <button class="btn btn-primary" type="submit" value="connect">Lưu và kết nối</button>
+      <button class="btn" type="submit" value="save" id="session-save">Lưu</button>
+      <button class="btn btn-primary" type="submit" value="connect" id="session-go">Lưu và kết nối</button>
     </footer>
   </form>
 </dialog>
