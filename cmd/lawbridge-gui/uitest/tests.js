@@ -538,13 +538,36 @@
     }
     ok(item('eth1').textContent.includes('thuộc bond0'), 'member tag');
 
+    // 802.3ad options go when the mode changes to one that does not use them.
+    const pick = (f, v) => {
+      const s = $('net-edit').querySelector(`select[data-f="${f}"]`);
+      ok(s, f + ' shown');
+      s.value = v;
+      s.dispatchEvent(new Event('change'));
+    };
+    const shown = (f) => !!$('net-edit').querySelector(`[data-f="${f}"]`);
+    ok(!shown('bond_hash') && !shown('bond_lacp') && shown('bond_primary') && shown('bond_fail_over_mac'), 'active-backup fields');
+    pick('bond_mode', '802.3ad');
+    ok(!shown('bond_primary') && shown('bond_min_links') && $('net-edit').textContent.includes('LACP (port-channel)'), '802.3ad fields and help');
+    pick('bond_hash', 'layer2+3');
+    pick('bond_lacp', 'fast');
+    pick('bond_mode', 'active-backup');
+    ok(!shown('bond_hash') && !shown('bond_lacp'), '802.3ad fields gone');
+    pick('bond_primary', 'eth2');
+
+    // Shut down, then up again.
+    pick('state', 'down');
+    ok(item('bond0').textContent.includes('tắt') && $('net-edit').textContent.includes('không tự bật'), 'shown as shut down');
+    pick('state', 'up');
+    ok(!item('bond0').textContent.includes('tắt'), 'up again');
+
     $('net-apply').click();
     await until(() => $('net-review').open, 'preview');
     const want = calls('NetPreview')[0].args[1];
     eq(want.map((f) => f.name), ['eth0', 'bond0'], 'interfaces sent');
     eq(want[0].addrs, ['10.0.0.6/24'], 'new address');
     eq(want[1].members, ['eth1', 'eth2'], 'bond members');
-    eq(want[1].bond_mode, 'active-backup', 'bond mode');
+    eq([want[1].bond_mode, want[1].bond_hash, want[1].bond_lacp, want[1].bond_primary, want[1].down], ['active-backup', '', '', 'eth2', false], 'bond settings');
     ok(!('_m4' in want[0]) && !('kept' in want[0]), 'only what Go takes');
     ok($('net-review-text').textContent.includes('+ b') && !$('net-review-warn').hidden, 'diff and warning');
     $('net-review').close('ok');
@@ -563,7 +586,7 @@
     const item = (n) => $('net-list').querySelector(`[data-name="${n}"]`);
     await until(() => calls('NetOpen').length === 2 && item('eth1'), 'listing');
     item('eth1').click();
-    const mode = $('net-edit').querySelector('select');
+    const mode = $('net-edit').querySelector('select[data-f="m4"]');
     ok(mode, 'fields shown without a button');
     ok($('net-edit').textContent.includes('không có tín hiệu'), 'no carrier noted');
     eq(mode.value, 'off', 'no address now: IPv4 off');

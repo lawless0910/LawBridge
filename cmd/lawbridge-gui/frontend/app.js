@@ -1671,9 +1671,28 @@
   const KIND_TEXT = { ethernet: 'Ethernet', bond: 'Bond', vlan: 'VLAN', bridge: 'Bridge', wifi: 'Wi-Fi', loopback: 'Loopback', other: 'Khác' };
   const BOND_MODES = [['active-backup', 'active-backup (dự phòng)'], ['802.3ad', '802.3ad (LACP)'], ['balance-rr', 'balance-rr'],
     ['balance-xor', 'balance-xor'], ['broadcast', 'broadcast'], ['balance-tlb', 'balance-tlb'], ['balance-alb', 'balance-alb']];
-  const BOND_HASHES = [['', 'Mặc định'], ['layer2', 'layer2'], ['layer2+3', 'layer2+3'], ['layer3+4', 'layer3+4'], ['encap2+3', 'encap2+3'], ['encap3+4', 'encap3+4']];
+  const BOND_HASHES = [['', 'Mặc định (layer2)'], ['layer2', 'layer2'], ['layer2+3', 'layer2+3'], ['layer3+4', 'layer3+4'], ['encap2+3', 'encap2+3'], ['encap3+4', 'encap3+4']];
+  const BOND_HELP = {
+    'active-backup': 'Một card chạy, card còn lại chờ thay khi card đó mất tín hiệu. Không cần cấu hình gì trên switch.',
+    '802.3ad': 'Gộp băng thông các card theo chuẩn LACP. Cổng switch phải được cấu hình LACP (port-channel) tương ứng.',
+    'balance-rr': 'Gửi lần lượt qua từng card. Cổng switch phải gộp tĩnh (static EtherChannel); gói có thể đến sai thứ tự.',
+    'balance-xor': 'Chọn card theo hash địa chỉ. Cổng switch phải gộp tĩnh (static EtherChannel).',
+    broadcast: 'Gửi mọi gói ra tất cả các card. Chỉ dùng cho trường hợp đặc biệt.',
+    'balance-tlb': 'Chia tải chiều gửi theo tải từng card; nhận qua một card. Không cần cấu hình switch.',
+    'balance-alb': 'Như balance-tlb, chia cả chiều nhận (bằng ARP). Không cần cấu hình switch.',
+  };
+  // Bond settings only some modes use, as on the Go side (netcfg.bondOnly):
+  // a mode change clears the others.
+  const BOND_ONLY = {
+    bond_lacp: ['802.3ad'], bond_min_links: ['802.3ad'],
+    bond_hash: ['balance-xor', '802.3ad', 'balance-tlb'],
+    bond_primary: ['active-backup', 'balance-tlb', 'balance-alb'],
+    bond_fail_over_mac: ['active-backup'],
+  };
+  const bondUses = (f, k) => BOND_ONLY[k].includes(f.bond_mode);
   const NET_FIELDS = { name: '', kind: '', dhcp4: false, dhcp6: false, addrs: [], gateway4: '', gateway6: '', dns: [], search: [], mtu: 0, routes: [],
-    members: [], bond_mode: '', bond_miimon: 0, bond_lacp: '', bond_hash: '', bond_primary: '', vlan_link: '', vlan_id: 0, stp: false };
+    members: [], bond_mode: '', bond_miimon: 0, bond_lacp: '', bond_hash: '', bond_primary: '',
+    bond_updelay: 0, bond_downdelay: 0, bond_min_links: 0, bond_fail_over_mac: '', vlan_link: '', vlan_id: 0, stp: false, down: false };
 
   const clone = (x) => JSON.parse(JSON.stringify(x));
   const blankIface = (name, kind) => ({ ...clone(NET_FIELDS), name, kind });
@@ -1822,6 +1841,7 @@
       else if (hv && !f) tags.push(['', 'sẽ xoá']);
       else if (f && !sameIface(f, hv)) tags.push(['dirty', 'đã sửa']);
       if (own) tags.push(['', 'thuộc ' + own.name]);
+      if (f && f.down) tags.push(['', 'tắt']);
       if (!f && !hv && !own && it.kind !== 'other') tags.push(['', 'chưa cấu hình']);
       if (hv && !l) tags.push(['', 'không thấy card']);
       const ips = l ? (l.addrs || []).join(', ') : '';
@@ -1846,8 +1866,8 @@
     i.addEventListener('input', () => { onInput(i.value); netTouched(); });
     return i;
   }
-  function select(value, options, onChange) {
-    const s = h('select', { class: 'input' }, options.map(([v, t]) => h('option', { value: v, text: t })));
+  function select(value, options, onChange, tag) {
+    const s = h('select', { class: 'input', 'data-f': tag }, options.map(([v, t]) => h('option', { value: v, text: t })));
     s.value = value;
     s.addEventListener('change', () => { adoptEditing(); onChange(s.value); renderNet(); });
     return s;
@@ -1952,8 +1972,9 @@
 
   function editIface(box, f, hv) {
     const grid = (...kids) => h('div', { class: 'net-grid' }, ...kids);
+    const top = [];
     if (!hv && !linkOf(f.name)) {
-      box.append(grid(field('Tên card', textInput(f.name, (v) => {
+      top.push(field('Tên card', textInput(f.name, (v) => {
         const nv = v.trim();
         if (!nv || draftOf(nv) || linkOf(nv)) return;
         for (const o of N.draft) {
@@ -1963,7 +1984,14 @@
         f.name = nv;
         N.sel = nv;
         N.named.add(nv);
-      }, { maxlength: 15 }))));
+      }, { maxlength: 15 })));
+    }
+    top.push(field('Trạng thái card', select(f.down ? 'down' : 'up', [['up', 'Bật (tự lên khi khởi động)'], ['down', 'Tắt (shutdown)']], (v) => { f.down = v === 'down'; }, 'state')));
+    box.append(grid(...top));
+    if (f.down) {
+      box.append(f.name === N.info.ssh_iface
+        ? h('div', { class: 'net-warn' }, h('p', { text: `Card này đang giữ kết nối SSH (${N.info.ssh_addr}): tắt nó thì mất kết nối ngay và chỉ bật lại được từ console của máy.` }))
+        : netMsg('Card sẽ bị tắt khi áp dụng và không tự bật khi khởi động lại. Cấu hình bên dưới vẫn được giữ để bật lại sau.'));
     }
 
     if (f.kind === 'bond' || f.kind === 'bridge') {
@@ -1981,16 +2009,24 @@
       if (!names.length) checks.append(h('span', { class: 'muted', text: 'Không có card nào dùng được.' }));
       box.append(field('Card thành viên', checks, true));
       if (f.kind === 'bond') {
+        const num = (k, label, attrs) => field(label, textInput(f[k] || '', (v) => { f[k] = parseInt(v, 10) || 0; }, { type: 'number', min: 0, 'data-f': k, ...attrs }));
         const kids = [field('Chế độ', select(f.bond_mode, BOND_MODES, (v) => {
           f.bond_mode = v;
-          if (v !== '802.3ad') f.bond_lacp = '';
-          if (v !== 'active-backup') f.bond_primary = '';
-        })),
-        field('MII monitor (ms)', textInput(f.bond_miimon || '', (v) => { f.bond_miimon = parseInt(v, 10) || 0; }, { type: 'number', min: 0, placeholder: '100' }))];
-        if (f.bond_mode === '802.3ad') kids.push(field('LACP rate', select(f.bond_lacp, [['', 'Mặc định (slow)'], ['slow', 'slow'], ['fast', 'fast']], (v) => { f.bond_lacp = v; })));
-        if (['802.3ad', 'balance-xor', 'balance-tlb', 'balance-alb'].includes(f.bond_mode)) kids.push(field('Hash policy', select(f.bond_hash, BOND_HASHES, (v) => { f.bond_hash = v; })));
-        if (f.bond_mode === 'active-backup') kids.push(field('Card chính', select(f.bond_primary, [['', 'Không chọn'], ...(f.members || []).map((m) => [m, m])], (v) => { f.bond_primary = v; })));
+          // What the new mode does not use goes, so it is not saved.
+          for (const k of Object.keys(BOND_ONLY)) if (!bondUses(f, k)) f[k] = NET_FIELDS[k];
+        }, 'bond_mode')),
+        num('bond_miimon', 'MII monitor (ms)', { placeholder: '100' }),
+        num('bond_updelay', 'Up delay (ms)', { placeholder: '0', step: f.bond_miimon || 100 }),
+        num('bond_downdelay', 'Down delay (ms)', { placeholder: '0', step: f.bond_miimon || 100 })];
+        if (bondUses(f, 'bond_lacp')) kids.push(field('LACP rate', select(f.bond_lacp, [['', 'Mặc định (slow)'], ['slow', 'slow (30 giây)'], ['fast', 'fast (1 giây)']], (v) => { f.bond_lacp = v; }, 'bond_lacp')));
+        if (bondUses(f, 'bond_min_links')) kids.push(num('bond_min_links', 'Min links', { placeholder: '0', max: (f.members || []).length }));
+        if (bondUses(f, 'bond_hash')) kids.push(field('Hash policy', select(f.bond_hash, BOND_HASHES, (v) => { f.bond_hash = v; }, 'bond_hash')));
+        if (bondUses(f, 'bond_primary')) kids.push(field('Card chính', select(f.bond_primary, [['', 'Không chọn'], ...(f.members || []).map((m) => [m, m])], (v) => { f.bond_primary = v; }, 'bond_primary')));
+        if (bondUses(f, 'bond_fail_over_mac')) {
+          kids.push(field('Fail over MAC', select(f.bond_fail_over_mac, [['', 'Mặc định (none)'], ['active', 'active (VM, Hyper-V…)'], ['follow', 'follow']], (v) => { f.bond_fail_over_mac = v; }, 'bond_fail_over_mac')));
+        }
         box.append(grid(...kids));
+        if (BOND_HELP[f.bond_mode]) box.append(h('p', { class: 'net-hint', text: BOND_HELP[f.bond_mode] }));
       } else {
         const stp = h('input', { type: 'checkbox', checked: !!f.stp });
         stp.addEventListener('change', () => { f.stp = stp.checked; netTouched(); });
@@ -2019,7 +2055,7 @@
         f.addrs = f.addrs.filter(isV6);
         f.gateway4 = '';
       }
-    }))];
+    }, 'm4'))];
     if (f._m4 === 'static') {
       k4.push(field('Gateway', textInput(f.gateway4, (v) => { f.gateway4 = v.trim(); }, { placeholder: 'vd: 192.168.1.1', 'data-f': 'gateway4' })));
       k4.push(field('Địa chỉ (mỗi dòng một IP/prefix)', addrBox(v4, (list) => { f.addrs = [...list, ...f.addrs.filter(isV6)]; }, '192.168.1.10/24', 'addrs4'), true));
@@ -2034,7 +2070,7 @@
         f.addrs = f.addrs.filter((a) => !isV6(a));
         f.gateway6 = '';
       }
-    }))];
+    }, 'm6'))];
     if (f._m6 === 'static') {
       k6.push(field('Gateway', textInput(f.gateway6, (v) => { f.gateway6 = v.trim(); }, { placeholder: 'vd: fd00::1' })));
       k6.push(field('Địa chỉ (mỗi dòng một IP/prefix)', addrBox(v6, (list) => { f.addrs = [...f.addrs.filter((a) => !isV6(a)), ...list]; }, 'fd00::10/64', 'addrs6'), true));
@@ -2079,6 +2115,7 @@
     if (on) {
       f.members.push(n);
       const own = draftOf(n);
+      if (own) own.down = false; // a member goes up and down with its bond or bridge
       if (own && (own.dhcp4 || own.dhcp6 || own.addrs.length || own.gateway4 || own.gateway6 || own.routes.length || own.dns.length)) {
         Object.assign(own, norm(blankIface(n, own.kind)), { _m4: 'off', _m6: 'off' });
         toast(`Đã bỏ IP riêng của ${n}: thành viên không có IP`);

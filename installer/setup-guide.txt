@@ -155,9 +155,22 @@ này (hoặc riêng file .exe) sang máy cần dùng rồi làm theo các bướ
     vẫn cấu hình được, có hiệu lực khi có tín hiệu. Card Wi-Fi và card của
     docker/máy ảo thì không sửa ở đây.
   - Nút "+ Bond", "+ VLAN", "+ Bridge" tạo card ảo mới. Bond: chọn card
-    thành viên và chế độ (active-backup, 802.3ad/LACP, ...). VLAN: chọn card
-    gốc và VLAN ID. Bridge: chọn card thành viên, bật/tắt STP. Card đã vào
-    bond/bridge thì không có IP riêng: IP đặt trên bond/bridge.
+    thành viên và chế độ (active-backup, 802.3ad/LACP, ...); dưới ô chế độ
+    có giải thích ngắn, kể cả việc switch có cần cấu hình hay không. Chỉ
+    hiện những tuỳ chọn chế độ đó dùng (LACP rate, min links với 802.3ad;
+    hash policy; card chính; fail over MAC với active-backup; up/down
+    delay). Đổi chế độ thì tuỳ chọn của chế độ cũ bị xoá khỏi file, và bond
+    được tạo lại để chế độ mới có hiệu lực ngay (mất kết nối qua bond vài
+    giây). VLAN: chọn card gốc và VLAN ID. Bridge: chọn card thành viên,
+    bật/tắt STP. Card đã vào bond/bridge thì không có IP riêng: IP đặt trên
+    bond/bridge.
+  - "Trạng thái card: Tắt (shutdown)" tắt card khi áp dụng và giữ nó tắt
+    cả sau khi khởi động lại; cấu hình IP vẫn được giữ, chọn "Bật" để bật
+    lại. Card thành viên của bond/bridge tắt theo bond/bridge, không tắt
+    riêng. Tắt card đang giữ SSH thì mất kết nối ngay.
+  - File netplan được ghi theo dạng YAML nhiều dòng chuẩn; định nghĩa viết
+    trên một dòng ({...}) được chuyển sang dạng đó khi sửa, mục rỗng như
+    "vlans: {}" được bỏ.
   - Bấm "Xem trước & áp dụng": LawBridge hiện đúng những dòng sẽ đổi trong
     file cấu hình (hoặc lệnh nmcli sẽ chạy); đồng ý thì áp dụng ngay.
     Đổi đụng tới card đang giữ SSH thì có cảnh báo đỏ: cấu hình sai sẽ làm
