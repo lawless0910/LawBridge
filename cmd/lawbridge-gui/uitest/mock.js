@@ -29,10 +29,10 @@
         { name: 'lo', kind: 'loopback', mac: '', state: 'unknown', carrier: true, speed: 0, mtu: 65536, master: '', addrs: [] },
         { name: 'eth0', kind: 'ethernet', mac: '00:00:00:00:00:01', state: 'up', carrier: true, speed: 1000, mtu: 1500, master: '', addrs: ['10.0.0.5/24'] },
         { name: 'eth1', kind: 'ethernet', mac: '00:00:00:00:00:02', state: 'down', carrier: false, speed: 0, mtu: 1500, master: '', addrs: [] },
-        { name: 'eth2', kind: 'ethernet', mac: '00:00:00:00:00:03', state: 'up', carrier: true, speed: 10000, mtu: 1500, master: '', addrs: [] },
+        { name: 'eth2', kind: 'ethernet', mac: '00:00:00:00:00:03', state: 'up', carrier: true, speed: 10000, mtu: 1500, master: '', addrs: null },
       ],
-      ifaces: [{ name: 'eth0', kind: 'ethernet', dhcp4: false, dhcp6: false, addrs: ['10.0.0.5/24'], gateway4: '10.0.0.1', gateway6: '', dns: ['1.1.1.1'], search: [], mtu: 0, routes: [],
-        members: [], bond_mode: '', bond_miimon: 0, bond_lacp: '', bond_hash: '', bond_primary: '', vlan_link: '', vlan_id: 0, stp: false, kept: ['optional'] }],
+      ifaces: [{ name: 'eth0', kind: 'ethernet', dhcp4: false, dhcp6: false, addrs: ['10.0.0.5/24'], gateway4: '10.0.0.1', gateway6: '', dns: ['1.1.1.1'], search: null, mtu: 0, routes: null,
+        members: null, bond_mode: '', bond_miimon: 0, bond_lacp: '', bond_hash: '', bond_primary: '', vlan_link: '', vlan_id: 0, stp: false, kept: ['optional'] }],
     },
     fs: {
       '/home/me': [

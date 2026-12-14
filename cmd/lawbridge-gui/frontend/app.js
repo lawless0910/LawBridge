@@ -1686,8 +1686,10 @@
   }
 
   function setNetInfo(info) {
-    info.ifaces = info.ifaces || [];
-    info.links = info.links || [];
+    // Go sends empty lists as null.
+    info.ifaces = (info.ifaces || []).map((f) => ({ ...norm(f), kept: f.kept || [] }));
+    info.links = (info.links || []).map((l) => ({ ...l, addrs: l.addrs || [] }));
+    info.notes = info.notes || [];
     N.info = info;
     N.draft = clone(info.ifaces);
     N.named = new Set();
