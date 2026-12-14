@@ -958,6 +958,21 @@
     e.preventDefault();
   }
 
+  // closed resolves with the returnValue of dialog d, just shown, once it
+  // closes. It watches the open attribute rather than waiting for the
+  // close event, which comes later as a task and so can reach a dialog
+  // already shown again (and, in headless Edge, sometimes not at all).
+  function closed(d) {
+    return new Promise((resolve) => {
+      const mo = new MutationObserver(() => {
+        if (d.open) return;
+        mo.disconnect();
+        resolve(d.returnValue);
+      });
+      mo.observe(d, { attributes: true, attributeFilter: ['open'] });
+    });
+  }
+
   function confirmDialog(title, message, okLabel, danger) {
     const d = $('confirm-dialog');
     $('confirm-title').textContent = title;
@@ -966,9 +981,7 @@
     $('confirm-ok').className = 'btn ' + (danger ? 'btn-danger' : 'btn-primary');
     d.returnValue = 'cancel';
     d.showModal();
-    return new Promise((resolve) => {
-      d.addEventListener('close', () => resolve(d.returnValue === 'ok'), { once: true });
-    });
+    return closed(d).then((rv) => rv === 'ok');
   }
 
   // ------------------------------------------------------------- status bar
