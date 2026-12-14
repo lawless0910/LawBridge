@@ -116,6 +116,7 @@ type ConnectRequest struct {
 	SessionID string `json:"session_id,omitempty"`
 	Target    string `json:"target,omitempty"` // user@host[:port]
 	KeyPath   string `json:"key_path,omitempty"`
+	Jump      string `json:"jump,omitempty"` // ProxyJump for a quick target
 	Cols      int    `json:"cols"`
 	Rows      int    `json:"rows"`
 }
@@ -179,43 +180,103 @@ type tab struct {
 // Connect creates a tab and starts connecting it in the background.
 func (m *Manager) Connect(req ConnectRequest) (TabState, error) {
 	t := &tab{m: m, id: newID(), cols: 80, rows: 24}
-	var arg, jump string
-	if req.SessionID != "" {
-		if m.opts.Store == nil {
-			return TabState{}, errors.New("không có kho phiên đã lưu")
-		}
-		s, err := m.opts.Store.Get(req.SessionID)
-		if err != nil {
-			return TabState{}, fmt.Errorf("không tìm thấy phiên đã lưu: %w", err)
-		}
-		// The port only when it is not 22, so a Port line in
-		// ~/.ssh/config still applies to sessions saved with the default.
-		arg, jump = s.Target().String(), s.Jump
-		t.keyPath, t.title, t.session = s.KeyPath, s.Name, s.ID
-	} else {
-		typed, err := sshx.ParseTarget(req.Target)
-		if err != nil {
-			return TabState{}, fmt.Errorf("địa chỉ không hợp lệ: %v", err)
-		}
-		arg = strings.TrimSpace(req.Target)
-		t.keyPath, t.title = strings.TrimSpace(req.KeyPath), typed.String()
+	if err := m.aim(t, req); err != nil {
+		return TabState{}, err
 	}
-	cfg, err := m.resolver().Resolve(arg, jump)
-	switch {
-	case errors.Is(err, sshhost.ErrNoUser):
-		return TabState{}, errors.New("hãy nhập cả user, ví dụ root@10.0.0.5 (hoặc đặt User cho máy này trong ~/.ssh/config)")
-	case err != nil:
-		return TabState{}, fmt.Errorf("không kết nối được tới %s: %v", arg, err)
-	}
-	if t.keyPath != "" {
-		cfg.Auth.KeyFiles = append([]string{t.keyPath}, cfg.Auth.KeyFiles...)
-	}
-	t.dial, t.target = cfg, cfg.Target
-	t.state = TabState{ID: t.id, Title: t.title, Target: t.target.String(), SessionID: t.session, State: StateClosed}
+	t.state = t.fresh()
 	m.mu.Lock()
 	m.tabs[t.id] = t
 	m.mu.Unlock()
 	t.start(req.Cols, req.Rows)
+	return t.snapshot(), nil
+}
+
+// aim resolves where req points and sets it on t, a tab no other
+// goroutine can see yet.
+func (m *Manager) aim(t *tab, req ConnectRequest) error {
+	var arg, jump, keyPath, title, session string
+	if req.SessionID != "" {
+		if m.opts.Store == nil {
+			return errors.New("không có kho phiên đã lưu")
+		}
+		s, err := m.opts.Store.Get(req.SessionID)
+		if err != nil {
+			return fmt.Errorf("không tìm thấy phiên đã lưu: %w", err)
+		}
+		// The port only when it is not 22, so a Port line in
+		// ~/.ssh/config still applies to sessions saved with the default.
+		arg, jump = s.Target().String(), s.Jump
+		keyPath, title, session = s.KeyPath, s.Name, s.ID
+	} else {
+		typed, err := sshx.ParseTarget(req.Target)
+		if err != nil {
+			return fmt.Errorf("địa chỉ không hợp lệ: %v", err)
+		}
+		arg, jump = strings.TrimSpace(req.Target), strings.TrimSpace(req.Jump)
+		keyPath, title = strings.TrimSpace(req.KeyPath), typed.String()
+	}
+	cfg, err := m.resolver().Resolve(arg, jump)
+	switch {
+	case errors.Is(err, sshhost.ErrNoUser):
+		return errors.New("hãy nhập cả user, ví dụ root@10.0.0.5 (hoặc đặt User cho máy này trong ~/.ssh/config)")
+	case err != nil:
+		return fmt.Errorf("không kết nối được tới %s: %v", arg, err)
+	}
+	if keyPath != "" {
+		cfg.Auth.KeyFiles = append([]string{keyPath}, cfg.Auth.KeyFiles...)
+	}
+	t.keyPath, t.title, t.session = keyPath, title, session
+	t.dial, t.target = cfg, cfg.Target
+	return nil
+}
+
+// fresh is the state of t before it connects; mu is held.
+func (t *tab) fresh() TabState {
+	return TabState{ID: t.id, Title: t.title, Target: t.target.String(), SessionID: t.session, State: StateClosed}
+}
+
+// Retarget points an open tab at what req names (another address, user,
+// key or jump host, or a saved session) and connects it again. The
+// current connection is closed first, its internet session before it. If
+// req is not valid the tab is left as it was.
+func (m *Manager) Retarget(id string, req ConnectRequest) (TabState, error) {
+	t, err := m.get(id)
+	if err != nil {
+		return TabState{}, err
+	}
+	probe := &tab{m: m, id: id}
+	if err := m.aim(probe, req); err != nil {
+		return TabState{}, err
+	}
+	t.mu.Lock()
+	if t.closed {
+		t.mu.Unlock()
+		return TabState{}, fmt.Errorf("tab %q không tồn tại", id)
+	}
+	t.gen++ // the attempt or connection running now stops reporting
+	gen := t.gen
+	cancel, sh, c := t.cancel, t.shell, t.client
+	t.cancel, t.shell, t.client = nil, nil, nil
+	t.keyPath, t.title, t.session = probe.keyPath, probe.title, probe.session
+	t.dial, t.target = probe.dial, probe.target
+	t.state = t.fresh()
+	t.mu.Unlock()
+	t.setState(gen, func(*TabState) {}) // the new title, before connecting
+	if cancel != nil {
+		cancel()
+	}
+	m.prompts.cancelTab(id)
+	t.flow.reset()
+	go func() {
+		t.stopInternet()
+		if sh != nil {
+			sh.Close()
+		}
+		if c != nil {
+			c.Close()
+		}
+		t.start(0, 0)
+	}()
 	return t.snapshot(), nil
 }
 

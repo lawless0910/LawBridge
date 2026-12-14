@@ -331,6 +331,66 @@ func TestQuickConnectWithKey(t *testing.T) {
 	ui.waitState(st.ID, StateConnected)
 }
 
+func TestRetarget(t *testing.T) {
+	path, pub := writeKey(t)
+	old := sshtest.Start(t, sshtest.Options{Password: "pw"})
+	other := sshtest.Start(t, sshtest.Options{AuthorizedKeys: []ssh.PublicKey{pub}})
+	m, ui, st := setup(t, old)
+	ui.answer = trustAndPassword("pw")
+
+	ts, err := m.Connect(ConnectRequest{Target: quick(old), Cols: 80, Rows: 24})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ui.waitState(ts.ID, StateConnected)
+
+	// Something that does not resolve leaves the tab connected as it was.
+	if _, err := m.Retarget(ts.ID, ConnectRequest{Target: "root@"}); err == nil {
+		t.Fatal("bad target accepted")
+	}
+	if s := ui.last(ts.ID); s.State != StateConnected || s.Target != quick(old) {
+		t.Fatalf("after a bad retarget %+v", s)
+	}
+
+	// Another server, user and key: the old connection goes, the new one
+	// logs in with the key.
+	s, err := m.Retarget(ts.ID, ConnectRequest{Target: quick(other), KeyPath: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Title != quick(other) || s.Target != quick(other) || s.ID != ts.ID {
+		t.Fatalf("retargeted state %+v", s)
+	}
+	s = ui.waitState(ts.ID, StateConnected)
+	if s.Target != quick(other) {
+		t.Fatalf("connected to %q", s.Target)
+	}
+	ui.waitOutput(ts.ID, "Đang kết nối tới "+quick(other))
+	m.Write(ts.ID, "hello\r")
+	ui.waitOutput(ts.ID, "you said: hello")
+
+	// A saved server: the tab takes its name and id.
+	saved, err := st.Save(store.Session{Name: "Ceph MON 1", Host: "127.0.0.1", Port: old.Port(), User: "tester"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s, err = m.Retarget(ts.ID, ConnectRequest{SessionID: saved.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if s.Title != "Ceph MON 1" || s.SessionID != saved.ID {
+		t.Fatalf("state %+v", s)
+	}
+	ui.waitState(ts.ID, StateConnected)
+	if m.Active() != 1 {
+		t.Fatalf("Active = %d", m.Active())
+	}
+
+	m.Close(ts.ID)
+	if _, err := m.Retarget(ts.ID, ConnectRequest{Target: quick(old)}); err == nil {
+		t.Fatal("closed tab retargeted")
+	}
+}
+
 func TestConnectValidation(t *testing.T) {
 	srv := sshtest.Start(t, sshtest.Options{Password: "pw"})
 	m, _, _ := setup(t, srv)
