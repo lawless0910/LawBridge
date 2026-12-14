@@ -26,6 +26,7 @@ import (
 	"github.com/lawless0910/LawBridge/internal/sshx"
 	"github.com/lawless0910/LawBridge/internal/store"
 	"github.com/lawless0910/LawBridge/internal/uplink"
+	"github.com/pkg/sftp"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -88,6 +89,9 @@ type Manager struct {
 
 	mu   sync.Mutex
 	tabs map[string]*tab
+
+	xmu       sync.Mutex
+	transfers map[string]*transfer
 }
 
 // NewManager returns a Manager.
@@ -99,9 +103,10 @@ func NewManager(o Options) *Manager {
 		o.FlowWait = DefaultFlowWait
 	}
 	return &Manager{
-		opts:    o,
-		prompts: &prompts{emit: o.Emitter.Emit, pending: map[string]*pending{}},
-		tabs:    map[string]*tab{},
+		opts:      o,
+		prompts:   &prompts{emit: o.Emitter.Emit, pending: map[string]*pending{}},
+		tabs:      map[string]*tab{},
+		transfers: map[string]*transfer{},
 	}
 }
 
@@ -153,6 +158,11 @@ type tab struct {
 	net        *uplink.Session
 	netCancel  context.CancelFunc
 	netDomains []string
+
+	// SFTP on the current connection (files.go), opened on first use.
+	sftpMu sync.Mutex
+	sftp   *sftp.Client
+	sftpOf *sshx.Client
 
 	flow flow
 }

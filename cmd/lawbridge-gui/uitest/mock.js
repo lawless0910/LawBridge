@@ -20,6 +20,17 @@
     lastTab: '',
     lastSaved: '',
     pickResult: '', // what the key file dialog returns ('' = cancelled)
+    pickFiles: [], // what the upload dialog returns
+    pickDir: '', // what the download folder dialog returns
+    fs: {
+      '/home/me': [
+        { name: 'logs', dir: true, link: false, size: 0, mode: 'drwxr-xr-x', mtime: 1765000000000 },
+        { name: 'a.txt', dir: false, link: false, size: 2048, mode: '-rw-r--r--', mtime: 1765000000000 },
+        { name: 'b.tar.gz', dir: false, link: false, size: 5 << 20, mode: '-rw-r--r--', mtime: 1765000000000 },
+      ],
+      '/home/me/logs': [],
+      '/home': [{ name: 'me', dir: true, link: false, size: 0, mode: 'drwxr-xr-x', mtime: 1765000000000 }],
+    },
     sessions: [
       { id: 's1', name: 'alpha', host: '10.10.0.11', port: 22, user: 'root', key_path: '' },
       { id: 's2', name: 'beta', host: 'fd00::25', port: 2222, user: 'admin', key_path: '' },
@@ -121,5 +132,44 @@
     InternetOn: async (...a) => record('InternetOn', ...a),
     InternetOff: async (...a) => record('InternetOff', ...a),
     UninstallGuard: async (...a) => record('UninstallGuard', ...a),
+
+    // File browser: T.fs maps a folder to its entries.
+    ListDir: async (id, p) => {
+      record('ListDir', id, p);
+      const path = p === '' ? '/home/me' : p.replace(/\/[^/]+\/\.\.$/, '') || '/';
+      if (!T.fs[path]) throw `${path} không tồn tại`;
+      return { path, entries: T.fs[path].slice() };
+    },
+    MakeDir: async (id, p) => {
+      record('MakeDir', id, p);
+      const i = p.lastIndexOf('/');
+      T.fs[p.slice(0, i) || '/'].unshift({ name: p.slice(i + 1), dir: true, link: false, size: 0, mode: 'drwxr-xr-x', mtime: Date.now() });
+      T.fs[p] = [];
+    },
+    NewFile: async (...a) => record('NewFile', ...a),
+    RenameFile: async (...a) => record('RenameFile', ...a),
+    DeleteFiles: async (...a) => record('DeleteFiles', ...a),
+    UploadConflicts: async (id, local, dir) => {
+      record('UploadConflicts', id, local, dir);
+      const names = new Set((T.fs[dir] || []).map((e) => e.name));
+      return local.map((l) => l.split(/[\\/]/).pop()).filter((n) => names.has(n));
+    },
+    Upload: async (id, local, dir) => {
+      record('Upload', id, local, dir);
+      return { id: 'x' + (++n), tab_id: id, kind: 'upload', name: local[0], dest: dir, done: 0, total: 100, files: 0, state: 'running' };
+    },
+    Download: async (id, remote, dir) => {
+      record('Download', id, remote, dir);
+      T.lastXfer = 'x' + (++n);
+      return { id: T.lastXfer, tab_id: id, kind: 'download', name: remote[0], dest: dir, done: 0, total: 100, files: 0, state: 'running' };
+    },
+    CancelTransfer: async (...a) => record('CancelTransfer', ...a),
+    PickUploadFiles: async () => T.pickFiles,
+    PickUploadFolder: async () => '',
+    PickDownloadDir: async (last) => {
+      record('PickDownloadDir', last);
+      return T.pickDir;
+    },
+    OpenLocalFolder: async (...a) => record('OpenLocalFolder', ...a),
   } } };
 })();

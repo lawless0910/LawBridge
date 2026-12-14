@@ -370,6 +370,82 @@
     eq(calls('AnswerPrompt').at(-1).args, ['p9', true, []], 'answer');
   });
 
+  test('file browser lists, opens, downloads, uploads and deletes', async () => {
+    const id = T.lastTab;
+    T.emit('tab:state', { id, title: 'fs', target: 'me@files', state: 'connected', internet: { state: '' } });
+    [...$('tabs').children].at(-1).click();
+    ok($('files').hidden, 'panel starts closed');
+    key(activeTerm().textarea, { key: 'E', code: 'KeyE', ctrlKey: true, shiftKey: true, keyCode: 69 });
+    ok(!$('files').hidden, 'Ctrl+Shift+E opens it');
+    const rows = () => [...$('files-list').children];
+    await until(() => rows().length === 3, 'listing');
+    eq(calls('ListDir').at(-1).args, [id, ''], 'home first');
+    eq($('files-path').value, '/home/me', 'path');
+    eq(rows().map((r) => r.querySelector('.file-name span').textContent), ['logs', 'a.txt', 'b.tar.gz'], 'names');
+    ok(rows()[0].classList.contains('dir'), 'folder row');
+    eq(rows()[2].children[1].textContent, '5.0 MB', 'size');
+
+    rows()[0].dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    await until(() => $('files-path').value === '/home/me/logs', 'into logs');
+    ok(!$('files-msg').hidden && $('files-msg').textContent.includes('trống'), 'empty folder note');
+    key($('files-list'), { key: 'Backspace', keyCode: 8 });
+    await until(() => rows().length === 3, 'back up');
+    eq($('files-path').value, '/home/me', 'path after Backspace');
+
+    rows()[1].click();
+    rows()[2].dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: true }));
+    eq(rows().filter((r) => r.classList.contains('sel')).length, 2, 'two selected');
+    const tool = (a) => $('files-tools').querySelector(`[data-act="${a}"]`);
+    ok(tool('rename').disabled && !tool('download').disabled, 'rename needs exactly one');
+    T.pickDir = 'D:\\dl';
+    tool('download').click();
+    await until(() => calls('Download').length === 1, 'Download');
+    eq(calls('Download')[0].args, [id, ['/home/me/a.txt', '/home/me/b.tar.gz'], 'D:\\dl'], 'download args');
+    await until(() => $('xfers').children.length === 1, 'transfer row');
+    const row = () => $('xfers').children[0];
+    eq(row().querySelector('button').textContent, 'Huỷ', 'cancel while running');
+    const xf = { id: T.lastXfer, tab_id: id, kind: 'download', name: 'a.txt và 1 mục khác', dest: 'D:\\dl', total: 200, files: 0 };
+    T.emit('files:transfer', { ...xf, done: 100, state: 'running' });
+    eq(row().querySelector('.xfer-bar i').style.width, '50%', 'progress');
+    row().querySelector('button').click();
+    await until(() => calls('CancelTransfer').length === 1, 'CancelTransfer');
+    eq(calls('CancelTransfer')[0].args, [T.lastXfer], 'cancel args');
+    T.emit('files:transfer', { ...xf, done: 200, files: 2, state: 'done' });
+    ok(row().querySelector('.xfer-info').textContent.startsWith('Xong · 2 file'), 'done: ' + row().textContent);
+    T.emit('files:transfer', { ...xf, done: 150, state: 'running' });
+    ok(row().classList.contains('done'), 'a late running report does not undo done');
+    row().querySelector('button').click();
+    await until(() => calls('OpenLocalFolder').length === 1, 'OpenLocalFolder');
+    eq(calls('OpenLocalFolder')[0].args, ['D:\\dl'], 'open folder args');
+
+    // Upload over an existing name asks first.
+    T.pickFiles = ['C:\\x\\a.txt'];
+    tool('upload').click();
+    await until(() => $('confirm-dialog').open, 'overwrite question');
+    ok($('confirm-message').textContent.includes('a.txt'), 'names the file');
+    $('confirm-dialog').close('ok');
+    await until(() => calls('Upload').length === 1, () => `Upload: ${calls('Upload').length} calls, ${calls('UploadConflicts').length} checks, dialog open ${$('confirm-dialog').open}, rv ${$('confirm-dialog').returnValue}, show ${$('confirm-dialog')._show}`);
+    eq(calls('Upload')[0].args, [id, ['C:\\x\\a.txt'], '/home/me'], 'upload args');
+
+    rows()[1].click();
+    key($('files-list'), { key: 'Delete', keyCode: 46 });
+    await until(() => $('confirm-dialog').open, 'delete question');
+    $('confirm-dialog').close('ok');
+    await until(() => calls('DeleteFiles').length === 1, () => `DeleteFiles: ${calls('DeleteFiles').length} calls, dialog open ${$('confirm-dialog').open}, rv ${$('confirm-dialog').returnValue}, msg ${$('confirm-message').textContent}`);
+    eq(calls('DeleteFiles')[0].args, [id, ['/home/me/a.txt']], 'delete args');
+
+    tool('mkdir').click();
+    ok($('input-dialog').open, 'name asked');
+    $('input-value').value = 'newdir';
+    $('input-dialog').close('ok');
+    await until(() => calls('MakeDir').length === 1, 'MakeDir');
+    eq(calls('MakeDir')[0].args, [id, '/home/me/newdir'], 'mkdir args');
+    await until(() => rows().some((r) => r.classList.contains('sel') && r.textContent.includes('newdir')), 'new folder selected');
+
+    key($('files-list'), { key: 'E', code: 'KeyE', ctrlKey: true, shiftKey: true, keyCode: 69 });
+    ok($('files').hidden, 'Ctrl+Shift+E closes it');
+  });
+
   test('multi mode types into every ticked, connected tab', async () => {
     // Name every open tab after its id, all connected.
     const last = Number(T.lastTab.slice(3));

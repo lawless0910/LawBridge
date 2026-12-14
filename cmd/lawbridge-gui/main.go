@@ -59,6 +59,8 @@ func main() {
 		OnBeforeClose:    app.beforeClose,
 		OnShutdown:       app.shutdown,
 		Bind:             []any{app},
+		// Files dropped on the file browser are uploaded (frontend: OnFileDrop).
+		DragAndDrop: &options.DragAndDrop{EnableFileDrop: true},
 		Windows: &windows.Options{
 			IsZoomControlEnabled: false,
 			DisablePinchZoom:     true,

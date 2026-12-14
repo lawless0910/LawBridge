@@ -28,6 +28,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/pkg/sftp"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -47,6 +48,9 @@ type Options struct {
 	// DirectTCPIP lets clients open "direct-tcpip" channels (what a
 	// ProxyJump uses): the server dials the requested address.
 	DirectTCPIP bool
+	// SFTP, if set, serves the "sftp" subsystem from these handlers (for
+	// example sftp.InMemHandler(), shared by every connection).
+	SFTP *sftp.Handlers
 }
 
 // Exec is one "exec" request.
@@ -413,7 +417,8 @@ func (s *Server) session(ch ssh.Channel, reqs <-chan *ssh.Request, nc net.Conn) 
 	started := make(chan struct{})
 	var startOnce sync.Once
 	reqsDone := make(chan struct{})
-	var execCmd string // written before started is closed
+	var execCmd string   // written before started is closed
+	var subsystem string // likewise
 	go func() {
 		defer close(reqsDone)
 		for req := range reqs {
@@ -464,6 +469,18 @@ func (s *Server) session(ch ssh.Channel, reqs <-chan *ssh.Request, nc net.Conn) 
 					execCmd = e.Command
 					close(started)
 				})
+			case "subsystem":
+				var sub struct{ Name string }
+				if ssh.Unmarshal(req.Payload, &sub) != nil || sub.Name != "sftp" || s.opts.SFTP == nil {
+					s.record("subsystem refused " + sub.Name)
+					ok = false
+					break
+				}
+				s.record("subsystem sftp")
+				startOnce.Do(func() {
+					subsystem = sub.Name
+					close(started)
+				})
 			default:
 				s.record("request " + req.Type)
 				ok = false
@@ -485,6 +502,12 @@ func (s *Server) session(ch ssh.Channel, reqs <-chan *ssh.Request, nc net.Conn) 
 		return
 	}
 
+	if subsystem == "sftp" {
+		srv := sftp.NewRequestServer(ch, *s.opts.SFTP)
+		srv.Serve()
+		srv.Close()
+		return
+	}
 	if execCmd != "" {
 		size.mu.Lock()
 		pty := size.pty

@@ -717,6 +717,7 @@
         case 'W': if (S.active) closeTab(S.active); break;
         case 'B': toggleSidebar(); break;
         case 'M': toggleMulti(); break;
+        case 'E': toggleFiles(); break;
         case 'Tab': cycleTab(-1); break;
         case '+': zoom(1); break;
         default: return false;
@@ -984,6 +985,454 @@
     return closed(d).then((rv) => rv === 'ok');
   }
 
+  // ----------------------------------------------------------- file browser
+  // SFTP on the active tab's own connection (desktop/files.go). Each tab
+  // keeps its folder and selection; transfers are listed for all tabs.
+  const F = {
+    open: pref('lb.files') === '1',
+    xfers: new Map(), // id -> transfer, newest last
+    lastDownload: pref('lb.downloadDir') || '',
+    synced: '', // active tab and state the panel last showed
+  };
+
+  const isConnected = (t) => !!t && t.state.state === 'connected';
+  const joinPath = (dir, name) => (dir === '/' ? '/' : dir + '/') + name;
+  const parentPath = (p) => p.replace(/\/[^/]*\/?$/, '') || '/';
+
+  function fstate(tab) {
+    if (!tab.files) tab.files = { path: '', entries: [], sel: new Set(), anchor: -1, loaded: false, loading: false, error: '' };
+    return tab.files;
+  }
+
+  function fmtSize(n) {
+    if (n < 1024) return n + ' B';
+    const u = ['KB', 'MB', 'GB', 'TB'];
+    let i = -1;
+    do { n /= 1024; i++; } while (n >= 1024 && i < u.length - 1);
+    return (n < 10 ? n.toFixed(1) : Math.round(n)) + ' ' + u[i];
+  }
+
+  function fmtTime(ms) {
+    const d = new Date(ms);
+    const p = (x) => String(x).padStart(2, '0');
+    const sameYear = d.getFullYear() === new Date().getFullYear();
+    return `${p(d.getDate())}/${p(d.getMonth() + 1)}${sameYear ? '' : '/' + String(d.getFullYear()).slice(2)} ${p(d.getHours())}:${p(d.getMinutes())}`;
+  }
+
+  function toggleFiles(on = !F.open) {
+    F.open = on;
+    pref('lb.files', on ? '1' : '0');
+    $('files').hidden = !on;
+    $('files-toggle').classList.toggle('on', on);
+    $('files-toggle').setAttribute('aria-pressed', String(on));
+    requestAnimationFrame(() => S.tabs.forEach(fitTab));
+    F.synced = '';
+    syncFiles();
+    if (on && isConnected(S.tabs.get(S.active))) $('files-list').focus();
+    else if (!on) {
+      const t = S.tabs.get(S.active);
+      if (t) t.term.focus();
+    }
+  }
+
+  // syncFiles shows the active tab's folder, loading it the first time
+  // (and again after a reconnect).
+  function syncFiles() {
+    const t = S.tabs.get(S.active);
+    const key = t ? t.id + '|' + t.state.state : '';
+    if (key === F.synced) return;
+    F.synced = key;
+    if (t && !isConnected(t) && t.files) t.files.loaded = false;
+    renderFiles();
+    if (F.open && isConnected(t)) {
+      const f = fstate(t);
+      if (!f.loaded && !f.loading) loadDir(t, f.path);
+    }
+  }
+
+  async function loadDir(tab, p, keepSel) {
+    const f = fstate(tab);
+    f.loading = true;
+    renderFiles();
+    try {
+      const l = await api().ListDir(tab.id, p);
+      const same = l.path === f.path;
+      f.path = l.path;
+      f.entries = l.entries || [];
+      const names = new Set(f.entries.map((e) => e.name));
+      f.sel = keepSel && same ? new Set([...f.sel].filter((n) => names.has(n))) : new Set();
+      f.anchor = -1;
+      f.error = '';
+    } catch (e) {
+      f.error = errText(e);
+      if (!f.path) f.entries = [];
+    }
+    f.loaded = true;
+    f.loading = false;
+    if (tab === S.tabs.get(S.active)) renderFiles();
+  }
+
+  function renderFiles() {
+    if (!F.open) return;
+    const t = S.tabs.get(S.active);
+    const ok = isConnected(t);
+    const f = t ? fstate(t) : null;
+    $('files-host').textContent = t ? t.state.target : '';
+    let text = '';
+    if (!t) text = 'Mở một tab SSH để duyệt file trên server.';
+    else if (!ok) text = 'Tab này chưa kết nối.';
+    else if (f.error) text = f.error;
+    else if (f.loading && !f.loaded) text = 'Đang tải…';
+    else if (!f.entries.length) text = 'Thư mục trống. Kéo thả file từ máy vào đây để tải lên.';
+    const msg = $('files-msg');
+    msg.hidden = !text;
+    msg.textContent = text;
+    msg.classList.toggle('err', ok && !!f.error);
+    if (document.activeElement !== $('files-path')) $('files-path').value = ok ? f.path : '';
+    $('files-path').disabled = !ok;
+    const show = ok && f.loaded;
+    $('files-list').replaceChildren(...(show ? f.entries.map((e, i) => fileRow(t, f, e, i)) : []));
+    const n = ok ? f.sel.size : 0;
+    for (const b of $('files-tools').querySelectorAll('button')) {
+      const a = b.dataset.act;
+      b.disabled = !ok || ((a === 'download' || a === 'delete') && n === 0) || (a === 'rename' && n !== 1)
+        || (a === 'up' && f.path === '/');
+    }
+  }
+
+  function fileRow(tab, f, e, i) {
+    const sel = f.sel.has(e.name);
+    return h('div', {
+      class: 'file-row' + (e.dir ? ' dir' : '') + (e.link ? ' link' : '') + (sel ? ' sel' : ''),
+      role: 'option',
+      'aria-selected': String(sel),
+      title: `${e.name}\n${e.mode}${e.dir ? '' : ' · ' + fmtSize(e.size)}${e.link ? ' · liên kết' : ''}`,
+      onclick: (ev) => selectFile(tab, i, ev),
+      ondblclick: () => openEntry(tab, e),
+      oncontextmenu: (ev) => {
+        ev.preventDefault();
+        ev.stopPropagation();
+        if (!f.sel.has(e.name)) selectFile(tab, i, {});
+        fileMenu(tab, ev.clientX, ev.clientY);
+      },
+    },
+    h('span', { class: 'file-name' }, icon(e.dir ? 'i-dir' : 'i-file'), h('span', { text: e.name })),
+    h('span', { text: e.dir ? '' : fmtSize(e.size) }),
+    h('span', { text: e.mtime ? fmtTime(e.mtime) : '' }));
+  }
+
+  function selectFile(tab, i, ev) {
+    const f = fstate(tab);
+    const name = f.entries[i].name;
+    if (ev.shiftKey && f.anchor >= 0) {
+      const [a, b] = [Math.min(f.anchor, i), Math.max(f.anchor, i)];
+      f.sel = new Set(f.entries.slice(a, b + 1).map((e) => e.name));
+    } else if (ev.ctrlKey) {
+      if (f.sel.has(name)) f.sel.delete(name);
+      else f.sel.add(name);
+      f.anchor = i;
+    } else {
+      f.sel = new Set([name]);
+      f.anchor = i;
+    }
+    renderFiles();
+    $('files-list').focus();
+    const row = $('files-list').children[i];
+    if (row) row.scrollIntoView({ block: 'nearest' });
+  }
+
+  const selected = (tab) => {
+    const f = fstate(tab);
+    return f.entries.filter((e) => f.sel.has(e.name));
+  };
+
+  function openEntry(tab, e) {
+    const f = fstate(tab);
+    if (e.dir) loadDir(tab, joinPath(f.path, e.name));
+    else downloadFiles(tab, [joinPath(f.path, e.name)]);
+  }
+
+  async function fileAction(act) {
+    const tab = S.tabs.get(S.active);
+    if (!isConnected(tab)) return;
+    const f = fstate(tab);
+    const sel = selected(tab);
+    try {
+      switch (act) {
+        case 'up': if (f.path !== '/') await loadDir(tab, parentPath(f.path)); break;
+        case 'home': await loadDir(tab, ''); break;
+        case 'refresh': await loadDir(tab, f.path, true); break;
+        case 'open': if (sel.length === 1) openEntry(tab, sel[0]); break;
+        case 'mkdir': {
+          const name = await inputDialog('Tạo thư mục', `Tên thư mục mới trong ${f.path}`, '', 'Tạo');
+          if (!name) return;
+          await api().MakeDir(tab.id, joinPath(f.path, name));
+          await afterChange(tab, name);
+          break;
+        }
+        case 'touch': {
+          const name = await inputDialog('Tạo file trống', `Tên file mới trong ${f.path}`, '', 'Tạo');
+          if (!name) return;
+          await api().NewFile(tab.id, joinPath(f.path, name));
+          await afterChange(tab, name);
+          break;
+        }
+        case 'rename': {
+          if (sel.length !== 1) return;
+          const old = sel[0].name;
+          const name = await inputDialog('Đổi tên', `Tên mới cho ${old}`, old, 'Đổi tên');
+          if (!name || name === old) return;
+          await api().RenameFile(tab.id, joinPath(f.path, old), name.startsWith('/') ? name : joinPath(f.path, name));
+          await afterChange(tab, name);
+          break;
+        }
+        case 'delete': {
+          if (!sel.length) return;
+          const what = sel.length === 1 ? sel[0].name : `${sel.length} mục`;
+          const dirs = sel.some((e) => e.dir && !e.link);
+          const ok = await confirmDialog(`Xoá ${what}?`,
+            `Xoá vĩnh viễn trên ${tab.state.target}: ${sel.map((e) => e.name).join(', ')}.`
+            + (dirs ? ' Thư mục bị xoá cùng mọi thứ bên trong.' : '') + ' Không hoàn tác được.', 'Xoá', true);
+          if (!ok) return;
+          await api().DeleteFiles(tab.id, sel.map((e) => joinPath(f.path, e.name)));
+          await loadDir(tab, f.path);
+          break;
+        }
+        case 'upload': {
+          const paths = await api().PickUploadFiles();
+          if (paths && paths.length) await uploadPaths(tab, paths);
+          break;
+        }
+        case 'upload-dir': {
+          const p = await api().PickUploadFolder();
+          if (p) await uploadPaths(tab, [p]);
+          break;
+        }
+        case 'download': if (sel.length) await downloadFiles(tab, sel.map((e) => joinPath(f.path, e.name))); break;
+        case 'copy-path': {
+          const p = sel.length ? sel.map((e) => joinPath(f.path, e.name)).join('\n') : f.path;
+          await rt().ClipboardSetText(p);
+          toast('Đã copy đường dẫn');
+          break;
+        }
+        case 'cd': {
+          // Takes the terminal there too: the shell does not follow SFTP.
+          const p = sel.length === 1 && sel[0].dir ? joinPath(f.path, sel[0].name) : f.path;
+          sendInput(tab, ` cd '${p.replace(/'/g, `'\\''`)}'\r`, false);
+          tab.term.focus();
+          break;
+        }
+        default:
+      }
+    } catch (e) {
+      toast(errText(e), true);
+    }
+  }
+
+  // afterChange reloads the folder and selects the item just made.
+  async function afterChange(tab, name) {
+    const f = fstate(tab);
+    await loadDir(tab, f.path);
+    const i = f.entries.findIndex((e) => e.name === name);
+    if (i >= 0 && tab === S.tabs.get(S.active)) selectFile(tab, i, {});
+  }
+
+  function fileMenu(tab, x, y) {
+    const sel = selected(tab);
+    const items = [];
+    if (sel.length === 1) items.push({ label: sel[0].dir ? 'Mở thư mục' : 'Tải về máy…', run: () => fileAction('open') });
+    if (sel.length > 1 || (sel.length === 1 && sel[0].dir)) items.push({ label: 'Tải về máy…', run: () => fileAction('download') });
+    if (sel.length === 1) items.push({ label: 'Đổi tên… (F2)', run: () => fileAction('rename') });
+    items.push({ label: sel.length ? 'Copy đường dẫn' : 'Copy đường dẫn thư mục', run: () => fileAction('copy-path') });
+    items.push({ label: 'Mở thư mục này trong terminal', run: () => fileAction('cd') });
+    items.push('-');
+    items.push({ label: 'Tải file lên đây…', run: () => fileAction('upload') });
+    items.push({ label: 'Tải cả thư mục lên đây…', run: () => fileAction('upload-dir') });
+    items.push({ label: 'Tạo thư mục…', run: () => fileAction('mkdir') });
+    items.push({ label: 'Tạo file trống…', run: () => fileAction('touch') });
+    items.push({ label: 'Làm mới (F5)', run: () => fileAction('refresh') });
+    if (sel.length) items.push('-', { label: `Xoá${sel.length > 1 ? ` ${sel.length} mục` : ''}… (Delete)`, danger: true, run: () => fileAction('delete') });
+    showMenu(x, y, items);
+  }
+
+  function filesKey(e) {
+    const tab = S.tabs.get(S.active);
+    if (!isConnected(tab) || e.altKey || e.metaKey) return;
+    const f = fstate(tab);
+    const n = f.entries.length;
+    const cur = f.anchor >= 0 ? f.anchor : -1;
+    let act = '';
+    if (e.ctrlKey && !e.shiftKey && e.key.toLowerCase() === 'a') {
+      f.sel = new Set(f.entries.map((x) => x.name));
+      renderFiles();
+    } else if (e.ctrlKey) return;
+    else if (e.key === 'ArrowDown' && n) selectFile(tab, Math.min(cur + 1, n - 1), { shiftKey: e.shiftKey });
+    else if (e.key === 'ArrowUp' && n) selectFile(tab, Math.max(cur - 1, 0), { shiftKey: e.shiftKey });
+    else if (e.key === 'Home' && n) selectFile(tab, 0, {});
+    else if (e.key === 'End' && n) selectFile(tab, n - 1, {});
+    else if (e.key === 'Enter') act = 'open';
+    else if (e.key === 'Backspace') act = 'up';
+    else if (e.key === 'Delete') act = 'delete';
+    else if (e.key === 'F2') act = 'rename';
+    else if (e.key === 'F5') act = 'refresh';
+    else return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (act) fileAction(act);
+  }
+
+  async function uploadPaths(tab, paths, dir = fstate(tab).path) {
+    try {
+      const have = (await api().UploadConflicts(tab.id, paths, dir)) || [];
+      if (have.length && !(await confirmDialog('Ghi đè trên server?',
+        `${dir} đã có: ${have.join(', ')}. Tải lên sẽ ghi đè các file trùng tên.`, 'Ghi đè', true))) return;
+      onTransfer(await api().Upload(tab.id, paths, dir));
+    } catch (e) {
+      toast(errText(e), true);
+    }
+  }
+
+  async function downloadFiles(tab, paths) {
+    try {
+      const dir = await api().PickDownloadDir(F.lastDownload);
+      if (!dir) return;
+      F.lastDownload = dir;
+      pref('lb.downloadDir', dir);
+      onTransfer(await api().Download(tab.id, paths, dir));
+    } catch (e) {
+      toast(errText(e), true);
+    }
+  }
+
+  function onTransfer(x) {
+    const old = F.xfers.get(x.id);
+    // The call's own result can arrive after the first events.
+    if (old && (old.state !== 'running' || old.done > x.done)) return;
+    const now = Date.now();
+    F.xfers.set(x.id, { ...x, t0: old ? old.t0 : now, t: now });
+    if (x.state === 'done' && x.kind === 'upload') {
+      const tab = S.tabs.get(x.tab_id);
+      if (tab && tab.files && tab.files.path === x.dest && isConnected(tab)) loadDir(tab, x.dest, true);
+    }
+    if (x.state !== 'running' && !F.open && x.state !== 'cancelled') {
+      toast(x.state === 'done' ? `${x.kind === 'upload' ? 'Đã tải lên' : 'Đã tải về'}: ${x.name}` : `Lỗi: ${x.message}`, x.state === 'failed');
+    }
+    renderXfers();
+  }
+
+  function renderXfers() {
+    const rows = [...F.xfers.values()].reverse().map((x) => {
+      const pct = x.total ? Math.min(100, (x.done / x.total) * 100) : (x.state === 'done' ? 100 : 0);
+      let info;
+      if (x.state === 'running') {
+        const secs = (x.t - x.t0) / 1000;
+        const speed = secs > 0.5 ? ` · ${fmtSize(x.done / secs)}/s` : '';
+        info = `${fmtSize(x.done)} / ${x.total ? fmtSize(x.total) : '…'}${speed}`;
+      } else if (x.state === 'done') {
+        info = `Xong · ${x.files} file · ${fmtSize(x.total)} → ${x.dest}`;
+      } else {
+        info = x.message || x.state;
+      }
+      const btns = [];
+      if (x.state === 'running') {
+        btns.push(h('button', { class: 'btn btn-ghost xfer-btn', type: 'button', text: 'Huỷ', onclick: () => api().CancelTransfer(x.id) }));
+      } else {
+        if (x.state === 'done' && x.kind === 'download') {
+          btns.push(h('button', {
+            class: 'btn btn-ghost xfer-btn', type: 'button', text: 'Mở thư mục',
+            onclick: () => api().OpenLocalFolder(x.dest).catch((e) => toast(errText(e), true)),
+          }));
+        }
+        btns.push(h('button', {
+          class: 'btn btn-ghost btn-square btn-xs', type: 'button', title: 'Bỏ khỏi danh sách', 'aria-label': 'Bỏ khỏi danh sách',
+          onclick: () => { F.xfers.delete(x.id); renderXfers(); },
+        }, icon('i-x')));
+      }
+      return h('div', { class: 'xfer ' + x.state, title: `${x.name} → ${x.dest}` },
+        h('div', { class: 'xfer-top' }, icon(x.kind === 'upload' ? 'i-upload' : 'i-download'), h('span', { class: 'xfer-name', text: x.name }), ...btns),
+        h('div', { class: 'xfer-bar' }, h('i', { style: `width:${pct.toFixed(1)}%` })),
+        h('div', { class: 'xfer-info', text: info }));
+    });
+    $('xfers').replaceChildren(...rows);
+  }
+
+  function inputDialog(title, label, value, okLabel) {
+    const d = $('input-dialog');
+    $('input-title').textContent = title;
+    $('input-label').textContent = label;
+    $('input-ok').textContent = okLabel || 'OK';
+    const inp = $('input-value');
+    inp.value = value || '';
+    d.returnValue = 'cancel';
+    d.showModal();
+    inp.focus();
+    // Select the name without its extension, as Explorer does.
+    const dot = inp.value.lastIndexOf('.');
+    inp.setSelectionRange(0, dot > 0 ? dot : inp.value.length);
+    return closed(d).then((rv) => {
+      const v = inp.value.trim();
+      return rv === 'ok' && v ? v : '';
+    });
+  }
+
+  function bindFiles() {
+    $('files-toggle').addEventListener('click', () => toggleFiles());
+    $('files-close').addEventListener('click', () => toggleFiles(false));
+    $('files-tools').addEventListener('click', (e) => {
+      const b = e.target.closest('button[data-act]');
+      if (b && !b.disabled) fileAction(b.dataset.act);
+    });
+    $('files-path-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const tab = S.tabs.get(S.active);
+      const p = $('files-path').value.trim();
+      if (isConnected(tab) && p) loadDir(tab, p).then(() => $('files-list').focus());
+    });
+    $('files-path').addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        const tab = S.tabs.get(S.active);
+        $('files-path').value = tab && tab.files ? tab.files.path : '';
+        $('files-list').focus();
+      }
+    });
+    $('files-list').addEventListener('keydown', filesKey);
+    $('files-list').addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      const tab = S.tabs.get(S.active);
+      if (!isConnected(tab)) return;
+      fstate(tab).sel = new Set();
+      renderFiles();
+      fileMenu(tab, e.clientX, e.clientY);
+    });
+    $('files-list').addEventListener('click', (e) => {
+      if (e.target !== $('files-list')) return;
+      const tab = S.tabs.get(S.active);
+      if (tab && tab.files) { tab.files.sel = new Set(); renderFiles(); }
+    });
+    $('input-form').addEventListener('submit', (e) => {
+      // Names only: no slashes but for a rename's target path.
+      const v = $('input-value').value.trim();
+      if (e.submitter && e.submitter.value === 'ok' && (v === '.' || v === '..')) {
+        e.preventDefault();
+        toast('Tên không hợp lệ', true);
+      }
+    });
+    if (rt().OnFileDrop) {
+      rt().OnFileDrop((_x, _y, paths) => {
+        const tab = S.tabs.get(S.active);
+        if (!F.open || !isConnected(tab)) {
+          toast('Mở bảng duyệt file của một tab đã kết nối rồi thả file vào đó', true);
+          return;
+        }
+        uploadPaths(tab, paths);
+      }, true);
+    }
+    rt().EventsOn('files:transfer', onTransfer);
+    $('files').hidden = !F.open;
+    $('files-toggle').classList.toggle('on', F.open);
+    $('files-toggle').setAttribute('aria-pressed', String(F.open));
+  }
+
   // ------------------------------------------------------------- status bar
   const STATE_TEXT = {
     connecting: (s) => `Đang kết nối tới ${s.target}…`,
@@ -1002,6 +1451,7 @@
     $('status-size').textContent = tab ? `${tab.term.cols}×${tab.term.rows}` : '';
     updateNet();
     updateUptime();
+    syncFiles();
     const title = tab ? `${s.title} — LawBridge` : 'LawBridge';
     if (title !== S.windowTitle) {
       S.windowTitle = title;
@@ -1195,6 +1645,7 @@
     rt().EventsOn('prompt', onPrompt);
     rt().EventsOn('prompt:done', withdrawPrompt);
     bindUI();
+    bindFiles();
     toggleSidebar(pref('lb.sidebarHidden') === '1');
     renderTargetHistory();
     renderQuickKey();

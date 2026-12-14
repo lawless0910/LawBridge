@@ -34,6 +34,7 @@ type fakeUI struct {
 	output  map[string]*strings.Builder
 	prompts []PromptRequest
 	done    []string
+	xfers   map[string]Transfer // last report of each transfer
 	// answer decides how to reply to a prompt; nil leaves it unanswered.
 	answer func(PromptRequest) (ok bool, values []string)
 	// autoAck acknowledges output as it arrives.
@@ -71,6 +72,12 @@ func (u *fakeUI) Emit(name string, args ...any) {
 		}
 	case EventPromptDone:
 		u.done = append(u.done, args[0].(string))
+	case EventTransfer:
+		x := args[0].(Transfer)
+		if u.xfers == nil {
+			u.xfers = map[string]Transfer{}
+		}
+		u.xfers[x.ID] = x
 	}
 }
 

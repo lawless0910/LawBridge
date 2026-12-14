@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 
 	"github.com/lawless0910/LawBridge/internal/audit"
 	"github.com/lawless0910/LawBridge/internal/buildinfo"
@@ -182,4 +183,70 @@ func (a *App) OpenConfigDir() error {
 		return err
 	}
 	return openFolder(a.paths.Dir)
+}
+
+// File browser (SFTP on the tab's connection); see desktop/files.go.
+
+// ListDir lists a remote folder; "" is the home folder.
+func (a *App) ListDir(id, dir string) (desktop.DirListing, error) { return a.mgr.ListDir(id, dir) }
+
+// MakeDir creates a remote folder.
+func (a *App) MakeDir(id, p string) error { return a.mgr.MakeDir(id, p) }
+
+// NewFile creates an empty remote file.
+func (a *App) NewFile(id, p string) error { return a.mgr.NewFile(id, p) }
+
+// RenameFile renames a remote file or folder.
+func (a *App) RenameFile(id, from, to string) error { return a.mgr.Rename(id, from, to) }
+
+// DeleteFiles removes remote files and folders.
+func (a *App) DeleteFiles(id string, paths []string) error { return a.mgr.Delete(id, paths) }
+
+// UploadConflicts names the local items already present in remote dir.
+func (a *App) UploadConflicts(id string, local []string, dir string) ([]string, error) {
+	return a.mgr.UploadConflicts(id, local, dir)
+}
+
+// Upload copies local files and folders into remote dir.
+func (a *App) Upload(id string, local []string, dir string) (desktop.Transfer, error) {
+	return a.mgr.Upload(id, local, dir)
+}
+
+// Download copies remote files and folders into local dir.
+func (a *App) Download(id string, remote []string, dir string) (desktop.Transfer, error) {
+	return a.mgr.Download(id, remote, dir)
+}
+
+// CancelTransfer stops an upload or download.
+func (a *App) CancelTransfer(id string) { a.mgr.CancelTransfer(id) }
+
+// PickUploadFiles lets the person choose local files to upload.
+func (a *App) PickUploadFiles() ([]string, error) {
+	return runtime.OpenMultipleFilesDialog(a.ctx, runtime.OpenDialogOptions{Title: "Chọn file để tải lên server", ShowHiddenFiles: true})
+}
+
+// PickUploadFolder lets the person choose a local folder to upload.
+func (a *App) PickUploadFolder() (string, error) {
+	return runtime.OpenDirectoryDialog(a.ctx, runtime.OpenDialogOptions{Title: "Chọn thư mục để tải lên server"})
+}
+
+// PickDownloadDir lets the person choose where downloads go, starting
+// from the last folder used or Downloads.
+func (a *App) PickDownloadDir(last string) (string, error) {
+	opts := runtime.OpenDialogOptions{Title: "Lưu file tải về vào thư mục…", CanCreateDirectories: true}
+	if st, err := os.Stat(last); last != "" && err == nil && st.IsDir() {
+		opts.DefaultDirectory = last
+	} else if home, err := os.UserHomeDir(); err == nil {
+		opts.DefaultDirectory = filepath.Join(home, "Downloads")
+	}
+	return runtime.OpenDirectoryDialog(a.ctx, opts)
+}
+
+// OpenLocalFolder shows a local folder, e.g. where a download went. Only
+// folders: explorer.exe would run a program it is given.
+func (a *App) OpenLocalFolder(dir string) error {
+	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
+		return fmt.Errorf("%s is not a folder", dir)
+	}
+	return openFolder(dir)
 }
