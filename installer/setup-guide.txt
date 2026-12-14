@@ -95,6 +95,12 @@ này (hoặc riêng file .exe) sang máy cần dùng rồi làm theo các bướ
   - Phím tắt: Ctrl+Shift+T kết nối mới, Ctrl+Shift+W đóng tab, Ctrl+Tab
     chuyển tab, Ctrl+= / Ctrl+- phóng to / thu nhỏ chữ, Ctrl+Shift+B ẩn/hiện
     danh sách server.
+  - Gõ một lần cho nhiều máy: bấm nút hai ô vuông cạnh dấu + trên thanh tab
+    (hoặc Ctrl+Shift+M). Các tab đang kết nối được tick sẵn; bỏ tick tab nào
+    không muốn điều khiển. Gõ ở một tab đã tick thì phím được gửi tới mọi
+    tab đã tick. Khi chế độ này bật, có thanh màu vàng ở trên và viền vàng
+    quanh terminal. Tắt bằng nút "Tắt" hoặc Ctrl+Shift+M. Cẩn thận: lệnh sẽ
+    chạy trên tất cả các máy đã chọn.
   - Thoát LawBridge khi còn phiên SSH đang mở: app hỏi lại, vì thoát sẽ đóng
     tất cả các phiên.
 

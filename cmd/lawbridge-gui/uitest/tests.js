@@ -220,7 +220,7 @@
     f.querySelector('button[value="connect"]').click();
     await until(() => calls('SaveSession').length === 1, 'save');
     eq(calls('SaveSession')[0].args[0],
-      { id: '', name: 'gamma', host: 'h1', port: 2200, user: 'u1', key_path: '' }, 'saved');
+      { id: '', name: 'gamma', host: 'h1', port: 2200, user: 'u1', key_path: '', jump: '' }, 'saved');
     await until(() => $('session-list').children.length === 3, 'list refresh');
     ok(!$('session-dialog').open, 'dialog closed');
     await until(() => calls('Connect').some((c) => c.args[0].session_id === T.lastSaved), 'connect');
@@ -368,6 +368,53 @@
     eq($('prompt-ok').textContent, 'Cài đặt', 'confirm label');
     $('prompt-form').requestSubmit();
     eq(calls('AnswerPrompt').at(-1).args, ['p9', true, []], 'answer');
+  });
+
+  test('multi mode types into every ticked, connected tab', async () => {
+    // Name every open tab after its id, all connected.
+    const last = Number(T.lastTab.slice(3));
+    for (let k = 1; k <= last; k++) {
+      T.emit('tab:state', { id: 'tab' + k, title: 'm' + k, target: 'u@h' + k, state: 'connected', internet: { state: '' } });
+    }
+    const btns = [...$('tabs').children];
+    const ids = btns.map((b) => 'tab' + b.querySelector('.tab-title').textContent.slice(1));
+    ok(ids.length >= 3, 'needs three open tabs, have ' + ids.length);
+    const [a, b, c] = ids;
+    T.emit('tab:state', { id: c, title: 'm' + c.slice(3), target: 'u@h', state: 'closed', internet: { state: '' } });
+    btns[0].click();
+    ok($('multi-bar').hidden, 'bar hidden while off');
+    ok(btns.every((x) => x.querySelector('.tab-multi').hidden), 'no checkboxes while off');
+
+    key(activeTerm().textarea, { key: 'M', code: 'KeyM', ctrlKey: true, shiftKey: true, keyCode: 77 });
+    ok(!$('multi-bar').hidden, 'bar shown');
+    ok($('app').classList.contains('multi-on'), 'warning outline');
+    ok(btns[0].querySelector('.tab-multi').checked && btns[1].querySelector('.tab-multi').checked, 'connected tabs ticked');
+    ok(!btns[2].querySelector('.tab-multi').checked, 'closed tab not ticked');
+    ok($('multi-text').textContent.includes(`${ids.length - 1} máy`), 'count: ' + $('multi-text').textContent);
+
+    const before = Object.fromEntries(ids.map((id) => [id, writes(id)]));
+    const typed = (id) => writes(id).slice(before[id].length);
+    activeTerm().input('uptime\r');
+    await until(() => typed(a) === 'uptime\r' && typed(b) === 'uptime\r', () => `broadcast, have ${typed(a)}|${typed(b)}`);
+    await sleep(30);
+    eq(typed(c), '', 'closed tab (Enter would reconnect it)');
+
+    // Untick b: it stops getting keys.
+    const box = btns[1].querySelector('.tab-multi');
+    box.checked = false;
+    box.dispatchEvent(new Event('change'));
+    ok(!btns[1].classList.contains('in-multi'), 'unticked tab unmarked');
+    activeTerm().input('w');
+    await until(() => typed(a) === 'uptime\rw', 'a gets w');
+    await sleep(30);
+    eq(typed(b), 'uptime\r', 'unticked tab');
+
+    $('multi-off').click();
+    ok($('multi-bar').hidden && !$('app').classList.contains('multi-on'), 'off');
+    activeTerm().input('z');
+    await until(() => typed(a) === 'uptime\rwz', 'a gets z');
+    await sleep(30);
+    eq([typed(b), typed(c)], ['uptime\r', ''], 'others after multi mode is off');
   });
 
   test('Ctrl+Shift+W closes tabs, then the welcome screen returns', async () => {

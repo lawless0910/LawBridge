@@ -109,6 +109,7 @@
     fontSize: clamp(parseInt(pref('lb.fontSize') || '14', 10) || 14, 9, 28),
     windowTitle: '',
     quickKey: pref('lb.quickKey') || '', // key file for quick connect, kept until cleared
+    multi: false, // typing goes to every tab ticked for it (tab.multi)
   };
 
   const FONT = '"Cascadia Mono", "Cascadia Code", Consolas, "DejaVu Sans Mono", monospace';
@@ -341,6 +342,7 @@
       id: st.id, req, state: st, el, term, fit,
       btn: null, dot: null, label: null,
       queue: [], sending: false,
+      multi: false,
       unacked: 0, ackTimer: 0, resizeTimer: 0, copyTimer: 0,
     };
     S.tabs.set(tab.id, tab);
@@ -384,6 +386,18 @@
   // Input is sent one call at a time: Wails runs bound calls concurrently,
   // so separate calls could reach the shell out of order.
   function sendInput(tab, data, binary) {
+    // In multi mode, what is typed in a ticked tab goes to every ticked
+    // tab that is connected (not to closed ones: Enter would reconnect them).
+    if (S.multi && tab.multi) {
+      for (const t of S.tabs.values()) {
+        if (t === tab || (t.multi && t.state.state === 'connected')) enqueue(t, data, binary);
+      }
+      return;
+    }
+    enqueue(tab, data, binary);
+  }
+
+  function enqueue(tab, data, binary) {
     const last = tab.queue[tab.queue.length - 1];
     if (last && last.binary === binary) last.data += data;
     else tab.queue.push({ binary, data });
@@ -547,6 +561,12 @@
     const id = tab.id;
     tab.dot = h('span', { class: 'dot' });
     tab.label = h('span', { class: 'tab-title' });
+    tab.mcheck = h('input', {
+      type: 'checkbox', class: 'tab-multi', hidden: true,
+      title: 'Gửi phím gõ tới tab này', 'aria-label': 'Gửi phím gõ tới tab này',
+      onclick: (e) => e.stopPropagation(),
+      onchange: (e) => { tab.multi = e.target.checked; renderTabs(); },
+    });
     tab.netIco = h('span', { class: 'tab-net', title: 'Server này đang dùng Internet qua máy này', hidden: true }, icon('i-globe'));
     tab.btn = h('div', {
       class: 'tab',
@@ -559,6 +579,7 @@
         tabMenu(tab, e.clientX, e.clientY);
       },
     },
+    tab.mcheck,
     tab.dot,
     tab.label,
     tab.netIco,
@@ -586,7 +607,37 @@
       const ns = netState(tab);
       tab.netIco.hidden = ns === '';
       tab.netIco.classList.toggle('busy', ns === 'starting' || ns === 'stopping');
+      tab.mcheck.hidden = !S.multi;
+      tab.mcheck.checked = tab.multi;
+      tab.btn.classList.toggle('in-multi', S.multi && tab.multi);
     }
+    renderMulti();
+  }
+
+  // ------------------------------------------------------------ multi mode
+  // Like MobaXterm's MultiExec: while on, keys typed in a ticked tab go to
+  // every ticked, connected tab.
+  function toggleMulti(on = !S.multi) {
+    S.multi = on;
+    if (on) {
+      // Start with every connected tab ticked; untick the ones to leave out.
+      for (const t of S.tabs.values()) t.multi = t.state.state === 'connected';
+    }
+    renderTabs();
+    const tab = S.tabs.get(S.active);
+    if (tab) tab.term.focus();
+  }
+
+  function renderMulti() {
+    const ticked = S.order.map((id) => S.tabs.get(id)).filter((t) => t.multi && t.state.state === 'connected');
+    $('multi-bar').hidden = !S.multi;
+    $('app').classList.toggle('multi-on', S.multi);
+    $('multi-toggle').classList.toggle('on', S.multi);
+    $('multi-toggle').setAttribute('aria-pressed', String(S.multi));
+    if (!S.multi) return;
+    $('multi-text').textContent = ticked.length
+      ? `Gõ một lần cho ${ticked.length} máy: ${ticked.map((t) => t.state.title).join(', ')}`
+      : 'Gõ một lần cho nhiều máy: tick ô ở các tab muốn điều khiển cùng lúc';
   }
 
   function showStage(hasTabs) {
@@ -665,6 +716,7 @@
         case 'N': openSessionDialog(); break;
         case 'W': if (S.active) closeTab(S.active); break;
         case 'B': toggleSidebar(); break;
+        case 'M': toggleMulti(); break;
         case 'Tab': cycleTab(-1); break;
         case '+': zoom(1); break;
         default: return false;
@@ -1038,6 +1090,12 @@
     $('new-session').addEventListener('click', () => openSessionDialog());
     $('status-net').addEventListener('click', () => toggleInternet(S.tabs.get(S.active)));
     $('tab-new').addEventListener('click', focusQuick);
+    $('multi-toggle').addEventListener('click', () => toggleMulti());
+    $('multi-off').addEventListener('click', () => toggleMulti(false));
+    $('multi-all').addEventListener('click', () => {
+      for (const t of S.tabs.values()) t.multi = true;
+      renderTabs();
+    });
     $('toggle-sidebar').addEventListener('click', () => toggleSidebar());
     $('open-config').addEventListener('click', () => {
       api().OpenConfigDir().catch((e) => toast(errText(e), true));

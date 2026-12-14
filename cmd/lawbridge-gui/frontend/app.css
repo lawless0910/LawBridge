@@ -312,3 +312,19 @@ input[type=number]::-webkit-inner-spin-button { opacity: .4; }
   box-shadow: 0 10px 30px rgba(0, 0, 0, .45); font-size: 12.5px;
 }
 .toast.error { border-color: var(--err); background: #2a1519; }
+
+/* ---------- Multi mode (type once, many servers) ---------- */
+.multi-toggle.on { color: var(--warn); background: rgba(240, 180, 41, 0.14); }
+.multi-bar {
+  display: flex; align-items: center; gap: 10px; flex: none; padding: 3px 8px 3px 12px;
+  background: rgba(240, 180, 41, 0.12); border-bottom: 1px solid rgba(240, 180, 41, 0.45);
+  color: var(--warn); font-size: 12.5px;
+}
+.multi-bar[hidden] { display: none; }
+.multi-bar .ico { width: 15px; height: 15px; flex: none; }
+.multi-bar #multi-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.multi-btn { height: 24px; padding: 0 8px; font-size: 12px; color: var(--warn); }
+.tab-multi { flex: none; margin: 0; accent-color: var(--warn); cursor: pointer; }
+.tab-multi[hidden] { display: none; }
+.tab.in-multi { box-shadow: inset 0 -2px 0 var(--warn); }
+.multi-on .stage { outline: 2px solid rgba(240, 180, 41, 0.55); outline-offset: -2px; }
