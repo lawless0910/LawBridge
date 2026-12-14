@@ -47,6 +47,8 @@
     <symbol id="i-trash" viewBox="0 0 16 16"><path d="M2.8 4.2h10.4M6.2 4.2V2.6h3.6v1.6M4.2 4.2l.7 9.2h6.2l.7-9.2M6.8 6.8v4.4M9.2 6.8v4.4" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="i-dir" viewBox="0 0 16 16"><path d="M1.8 4.2c0-.7.5-1.2 1.2-1.2h3l1.4 1.6H13c.7 0 1.2.5 1.2 1.2v6.2c0 .7-.5 1.2-1.2 1.2H3c-.7 0-1.2-.5-1.2-1.2z" fill="currentColor" fill-opacity=".22" stroke="currentColor" stroke-width="1.2"/></symbol>
     <symbol id="i-globe" viewBox="0 0 16 16"><circle cx="8" cy="8" r="5.8" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M2.4 8h11.2M8 2.2c1.7 1.6 2.5 3.5 2.5 5.8S9.7 12.2 8 13.8M8 2.2C6.3 3.8 5.5 5.7 5.5 8s.8 4.2 2.5 5.8" fill="none" stroke="currentColor" stroke-width="1.2"/></symbol>
+    <symbol id="i-tools" viewBox="0 0 16 16"><path d="M9.8 2.3a3.3 3.3 0 0 0-3.4 4.4L2.5 10.6a1.3 1.3 0 0 0 1.9 1.9l3.9-3.9a3.3 3.3 0 0 0 4.4-3.4l-2 2-1.8-.4-.4-1.8z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></symbol>
+    <symbol id="i-net" viewBox="0 0 16 16"><rect x="6" y="1.8" width="4" height="3.4" rx=".7" fill="none" stroke="currentColor" stroke-width="1.2"/><rect x="1.6" y="10.8" width="4" height="3.4" rx=".7" fill="none" stroke="currentColor" stroke-width="1.2"/><rect x="10.4" y="10.8" width="4" height="3.4" rx=".7" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M8 5.2v2.6M3.6 10.8V8h8.8v2.8" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></symbol>
   </defs>
 </svg>
 
@@ -60,7 +62,8 @@
 
     <nav class="side-tabs" role="tablist">
       <button class="side-tab active" id="side-tab-servers" type="button" role="tab" aria-selected="true"><svg class="ico"><use href="#i-server"/></svg>Server</button>
-      <button class="side-tab" id="side-tab-files" type="button" role="tab" aria-selected="false" title="Duyệt file trên server của tab đang chọn (Ctrl+Shift+E)"><svg class="ico"><use href="#i-folder"/></svg>File (SFTP)</button>
+      <button class="side-tab" id="side-tab-files" type="button" role="tab" aria-selected="false" title="Duyệt file (SFTP) trên server của tab đang chọn (Ctrl+Shift+E)"><svg class="ico"><use href="#i-folder"/></svg>File</button>
+      <button class="side-tab" id="side-tab-tools" type="button" role="tab" aria-selected="false" title="Công cụ chạy trên server của tab đang chọn"><svg class="ico"><use href="#i-tools"/></svg>Công cụ</button>
     </nav>
 
     <div class="side-servers" id="side-servers">
@@ -131,6 +134,20 @@
       <div class="files-list" id="files-list" tabindex="0" role="listbox" aria-multiselectable="true"></div>
       <p class="files-msg" id="files-msg" hidden></p>
       <div class="xfers" id="xfers"></div>
+    </div>
+
+    <div class="tools" id="tools" hidden aria-label="Công cụ">
+      <header class="files-head">
+        <span class="dot" id="tools-dot"></span>
+        <span class="files-host mono" id="tools-host"></span>
+      </header>
+      <div class="tool-list" id="tool-list">
+        <button class="tool-card" id="tool-net" type="button">
+          <svg class="ico tool-ico" aria-hidden="true"><use href="#i-net"/></svg>
+          <span class="tool-text"><b>Cấu hình mạng</b><span>Card mạng, IP, gateway, DNS, route, MTU, bond, VLAN, bridge</span></span>
+        </button>
+      </div>
+      <p class="files-msg" id="tools-msg" hidden></p>
     </div>
   </aside>
 
@@ -285,6 +302,55 @@
     <footer class="dialog-foot">
       <button class="btn" value="cancel">Huỷ</button>
       <button class="btn btn-danger" value="ok" id="confirm-ok">Xoá</button>
+    </footer>
+  </form>
+</dialog>
+
+<dialog class="dialog dialog-xl" id="net-dialog" aria-labelledby="net-title">
+  <form method="dialog" id="net-form" autocomplete="off">
+    <header class="dialog-head">
+      <svg class="dialog-ico" aria-hidden="true"><use href="#i-net"/></svg>
+      <div class="net-title">
+        <h2 id="net-title">Cấu hình mạng</h2>
+        <p class="dialog-sub" id="net-sub"></p>
+      </div>
+      <button class="btn btn-ghost btn-square" id="net-reload" type="button" title="Đọc lại cấu hình từ server" aria-label="Đọc lại"><svg class="ico"><use href="#i-refresh"/></svg></button>
+      <button class="btn btn-ghost btn-square" value="close" formnovalidate title="Đóng" aria-label="Đóng"><svg class="ico"><use href="#i-x"/></svg></button>
+    </header>
+    <div class="net-notes" id="net-notes" hidden></div>
+    <div class="net-body">
+      <div class="net-side">
+        <div class="net-list" id="net-list" role="listbox" aria-label="Card mạng" tabindex="-1"></div>
+        <div class="net-add">
+          <button class="btn btn-ghost" type="button" data-add="bond"><svg class="ico"><use href="#i-plus"/></svg>Bond</button>
+          <button class="btn btn-ghost" type="button" data-add="vlan"><svg class="ico"><use href="#i-plus"/></svg>VLAN</button>
+          <button class="btn btn-ghost" type="button" data-add="bridge"><svg class="ico"><use href="#i-plus"/></svg>Bridge</button>
+        </div>
+        <label class="net-all"><input type="checkbox" id="net-show-all"> Hiện cả card ảo khác (docker, veth…)</label>
+      </div>
+      <div class="net-edit" id="net-edit"></div>
+    </div>
+    <footer class="dialog-foot">
+      <span class="net-status" id="net-status"></span>
+      <button class="btn" type="button" id="net-reset">Bỏ thay đổi</button>
+      <button class="btn btn-primary" type="button" id="net-apply">Xem trước &amp; áp dụng</button>
+    </footer>
+  </form>
+</dialog>
+
+<dialog class="dialog dialog-lg" id="net-review" aria-labelledby="net-review-title">
+  <form method="dialog">
+    <header class="dialog-head">
+      <svg class="dialog-ico" aria-hidden="true"><use href="#i-net"/></svg>
+      <div><h2 id="net-review-title">Áp dụng cấu hình mạng?</h2><p class="dialog-sub" id="net-review-sub"></p></div>
+    </header>
+    <div class="dialog-body">
+      <div class="net-warn" id="net-review-warn" hidden></div>
+      <pre class="net-diff mono" id="net-review-text"></pre>
+    </div>
+    <footer class="dialog-foot">
+      <button class="btn" value="cancel">Quay lại</button>
+      <button class="btn btn-primary" value="ok" id="net-review-ok">Áp dụng</button>
     </footer>
   </form>
 </dialog>

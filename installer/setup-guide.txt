@@ -26,7 +26,7 @@ này (hoặc riêng file .exe) sang máy cần dùng rồi làm theo các bướ
   2) Nếu Windows hiện "Windows protected your PC" (Windows đã bảo vệ PC
      của bạn): bộ cài chưa được ký số. Chỉ khi file đến từ nguồn bạn tin
      tưởng, bấm "More info" (Thông tin thêm) rồi "Run anyway" (Vẫn chạy).
-     Muốn kiểm tra file, xem mục 10.
+     Muốn kiểm tra file, xem mục 11.
   3) Hộp "Chọn chế độ cài đặt": bấm "Chỉ cài đặt cho tôi" (không cần quyền
      admin). "Cài đặt cho tất cả người dùng" thì cần quyền admin.
   4) Bấm "Tiếp theo" qua các bước, chọn có "Tạo lối tắt trên màn hình nền"
@@ -108,7 +108,7 @@ này (hoặc riêng file .exe) sang máy cần dùng rồi làm theo các bướ
 
 7. DUYỆT FILE, TẢI LÊN / TẢI VỀ (SFTP)
 
-  - Bấm tab "File (SFTP)" ở đầu cột bên trái, nút hình thư mục trên thanh tab,
+  - Bấm tab "File" ở đầu cột bên trái, nút hình thư mục trên thanh tab,
     hoặc Ctrl+Shift+E: bảng file của server ở tab đang chọn thay chỗ danh sách
     server trong cột trái, bắt đầu từ thư mục home. Bấm tab "Server" để quay
     lại danh sách server.
@@ -134,7 +134,32 @@ này (hoặc riêng file .exe) sang máy cần dùng rồi làm theo các bướ
     để quay về user thường (hoặc bật root trước khi cần). File và thư mục tạo
     ra lúc đang dùng root thuộc về root.
 
-8. CHO SERVER DÙNG INTERNET QUA MÁY NÀY
+8. CẤU HÌNH MẠNG CỦA SERVER (tab "Công cụ")
+
+  - Bấm tab "Công cụ" ở đầu cột bên trái rồi chọn "Cấu hình mạng". Công cụ
+    chạy trên server của tab đang chọn và cần sudo: sudo cần mật khẩu thì
+    LawBridge hỏi một lần khi mở (không lưu lại).
+  - Bên trái là các card mạng của server: card nào đang giữ kết nối SSH có
+    nhãn "SSH"; card chưa được cấu hình có nhãn "chưa cấu hình". Bấm vào một
+    card để xem và sửa: DHCP hoặc IP tĩnh (IPv4, IPv6), gateway, DNS, search
+    domain, MTU, route tĩnh.
+  - Nút "+ Bond", "+ VLAN", "+ Bridge" tạo card ảo mới. Bond: chọn card
+    thành viên và chế độ (active-backup, 802.3ad/LACP, ...). VLAN: chọn card
+    gốc và VLAN ID. Bridge: chọn card thành viên, bật/tắt STP. Card đã vào
+    bond/bridge thì không có IP riêng: IP đặt trên bond/bridge.
+  - Bấm "Xem trước & áp dụng": LawBridge hiện đúng những dòng sẽ đổi trong
+    file cấu hình (hoặc lệnh nmcli sẽ chạy); đồng ý thì áp dụng ngay.
+    Đổi đụng tới card đang giữ SSH thì có cảnh báo đỏ: cấu hình sai sẽ làm
+    mất kết nối, khi đó phải vào console của máy để sửa.
+  - Dùng được với netplan (Ubuntu), NetworkManager (RHEL, Rocky, Alma) và
+    ifupdown/ifupdown2 (Debian, Proxmox). Chỉ những gì công cụ quản lý được
+    mới bị sửa; comment và tuỳ chọn khác trong file giữ nguyên. Với netplan
+    và ifupdown, nếu cấu hình mới bị chính công cụ của server báo lỗi thì
+    file cũ được trả lại, không áp dụng gì.
+  - Trên server không cài thêm gì; file tạm trong /tmp được xoá khi xong.
+
+
+9. CHO SERVER DÙNG INTERNET QUA MÁY NÀY
 
   Server không ra được Internet (ví dụ "apt update" bị treo) có thể tạm
   dùng Internet của máy đang chạy LawBridge, qua chính phiên SSH đang mở.
@@ -152,7 +177,7 @@ này (hoặc riêng file .exe) sang máy cần dùng rồi làm theo các bướ
         . /etc/profile.d/zz-proxy.sh
   - Chỉ đi được tới các domain được phép. Mặc định đó là kho apt của
     Ubuntu hoặc Debian, theo distro của server. Muốn thêm domain, sửa file
-    config.yaml trong thư mục dữ liệu (mục 9).
+    config.yaml trong thư mục dữ liệu (mục 10).
   - Tắt: bấm lại nút đó. Internet cũng tự tắt khi bạn đóng tab, khi mất
     kết nối, khi thoát app, sau 30 phút không dùng hoặc sau 8 giờ.
   - Khi tắt, server trở về đúng như trước khi bật: file cấu hình proxy và
@@ -168,7 +193,7 @@ này (hoặc riêng file .exe) sang máy cần dùng rồi làm theo các bướ
     proxy-guard khỏi server…".
 
 
-9. DỮ LIỆU, CẬP NHẬT, GỠ CÀI ĐẶT
+10. DỮ LIỆU, CẬP NHẬT, GỠ CÀI ĐẶT
 
   - Danh sách server và các host key đã tin tưởng nằm trong
     %AppData%\lawbridge (nút "Thư mục dữ liệu" ở góc dưới bên trái của app
@@ -185,7 +210,7 @@ này (hoặc riêng file .exe) sang máy cần dùng rồi làm theo các bướ
     xoá thư mục đó nếu muốn xoá sạch.
 
 
-10. KIỂM TRA FILE BỘ CÀI (không bắt buộc)
+11. KIỂM TRA FILE BỘ CÀI (không bắt buộc)
 
   Mở PowerShell trong thư mục này rồi chạy:
 

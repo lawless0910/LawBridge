@@ -23,6 +23,17 @@
     pickFiles: [], // what the upload dialog returns
     pickDir: '', // what the download folder dialog returns
     asRoot: false, // FilesSudo was called; /root opens only then
+    net: { // what NetOpen returns
+      os: 'Ubuntu 24.04 LTS', backend: 'netplan', backend_name: 'netplan', ssh_addr: '10.0.0.5', ssh_iface: 'eth0', version: 'v1', notes: [],
+      links: [
+        { name: 'lo', kind: 'loopback', mac: '', state: 'unknown', carrier: true, speed: 0, mtu: 65536, master: '', addrs: [] },
+        { name: 'eth0', kind: 'ethernet', mac: '00:00:00:00:00:01', state: 'up', carrier: true, speed: 1000, mtu: 1500, master: '', addrs: ['10.0.0.5/24'] },
+        { name: 'eth1', kind: 'ethernet', mac: '00:00:00:00:00:02', state: 'down', carrier: false, speed: 0, mtu: 1500, master: '', addrs: [] },
+        { name: 'eth2', kind: 'ethernet', mac: '00:00:00:00:00:03', state: 'up', carrier: true, speed: 10000, mtu: 1500, master: '', addrs: [] },
+      ],
+      ifaces: [{ name: 'eth0', kind: 'ethernet', dhcp4: false, dhcp6: false, addrs: ['10.0.0.5/24'], gateway4: '10.0.0.1', gateway6: '', dns: ['1.1.1.1'], search: [], mtu: 0, routes: [],
+        members: [], bond_mode: '', bond_miimon: 0, bond_lacp: '', bond_hash: '', bond_primary: '', vlan_link: '', vlan_id: 0, stp: false, kept: ['optional'] }],
+    },
     fs: {
       '/home/me': [
         { name: 'logs', dir: true, link: false, size: 0, mode: 'drwxr-xr-x', mtime: 1765000000000 },
@@ -174,6 +185,19 @@
       record('FilesUser', id);
       T.asRoot = false;
     },
+    NetOpen: async (id) => {
+      record('NetOpen', id);
+      return JSON.parse(JSON.stringify(T.net));
+    },
+    NetPreview: async (id, want) => {
+      record('NetPreview', id, want);
+      return { text: 'Sửa file /etc/netplan/50.yaml\n- a\n+ b', warnings: ['Thay đổi này đụng tới eth0'] };
+    },
+    NetApply: async (id, want, version) => {
+      record('NetApply', id, want, version);
+      return { info: { ...JSON.parse(JSON.stringify(T.net)), version: 'v2', ifaces: want }, output: 'NETCFG-OK', lost: false };
+    },
+    NetClose: async (...a) => record('NetClose', ...a),
     CancelTransfer: async (...a) => record('CancelTransfer', ...a),
     PickUploadFiles: async () => T.pickFiles,
     PickUploadFolder: async () => '',

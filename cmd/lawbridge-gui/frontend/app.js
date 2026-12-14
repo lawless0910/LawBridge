@@ -1064,10 +1064,12 @@
   // its top), so it costs no extra column.
   function showFilesMode() {
     const on = F.open;
+    const mode = on ? 'files' : TL.open ? 'tools' : 'servers';
     $('files').hidden = !on;
-    $('side-servers').hidden = on;
+    $('tools').hidden = mode !== 'tools';
+    $('side-servers').hidden = mode !== 'servers';
     $('app').classList.toggle('files-mode', on);
-    for (const [id, active] of [['side-tab-servers', !on], ['side-tab-files', on]]) {
+    for (const [id, active] of [['side-tab-servers', mode === 'servers'], ['side-tab-files', on], ['side-tab-tools', mode === 'tools']]) {
       $(id).classList.toggle('active', active);
       $(id).setAttribute('aria-selected', String(active));
     }
@@ -1077,6 +1079,7 @@
 
   function toggleFiles(on = !F.open) {
     F.open = on;
+    if (on) TL.open = false;
     pref('lb.files', on ? '1' : '0');
     if (on && $('app').classList.contains('sidebar-hidden')) toggleSidebar(false);
     showFilesMode();
@@ -1565,9 +1568,572 @@
       }, true);
     }
     rt().EventsOn('files:transfer', onTransfer);
-    $('side-tab-servers').addEventListener('click', () => toggleFiles(false));
+    $('side-tab-servers').addEventListener('click', () => {
+      TL.open = false;
+      toggleFiles(false);
+    });
     $('side-tab-files').addEventListener('click', () => toggleFiles(true));
     showFilesMode();
+  }
+
+  // ------------------------------------------------------------------ tools
+  // Tools work on the active tab's server. The network tool runs on a
+  // root shell Go keeps open while its dialog is (desktop/net.go): Go
+  // reads the configuration, works out the change and applies it; here
+  // the person edits a copy of it (the draft).
+  const TL = { open: false };
+
+  function toggleTools(on = !TL.open) {
+    TL.open = on;
+    if (on && F.open) {
+      F.open = false;
+      pref('lb.files', '0');
+    }
+    if (on && $('app').classList.contains('sidebar-hidden')) toggleSidebar(false);
+    showFilesMode();
+    requestAnimationFrame(() => S.tabs.forEach(fitTab));
+    renderTools();
+  }
+
+  function renderTools() {
+    if (!TL.open) return;
+    const t = S.tabs.get(S.active);
+    const ok = isConnected(t);
+    $('tools-host').textContent = t ? t.state.target : '';
+    $('tools-dot').className = 'dot ' + (t ? t.state.state : '');
+    $('tool-net').disabled = !ok;
+    $('tools-msg').hidden = ok;
+    $('tools-msg').textContent = t ? 'Tab này chưa kết nối.' : 'Mở một tab SSH để dùng công cụ.';
+  }
+
+  const N = { tab: null, info: null, draft: [], sel: '', busy: false, showAll: false, named: new Set(), statusErr: false };
+
+  const KIND_TEXT = { ethernet: 'Ethernet', bond: 'Bond', vlan: 'VLAN', bridge: 'Bridge', wifi: 'Wi-Fi', loopback: 'Loopback', other: 'Khác' };
+  const BOND_MODES = [['active-backup', 'active-backup (dự phòng)'], ['802.3ad', '802.3ad (LACP)'], ['balance-rr', 'balance-rr'],
+    ['balance-xor', 'balance-xor'], ['broadcast', 'broadcast'], ['balance-tlb', 'balance-tlb'], ['balance-alb', 'balance-alb']];
+  const BOND_HASHES = [['', 'Mặc định'], ['layer2', 'layer2'], ['layer2+3', 'layer2+3'], ['layer3+4', 'layer3+4'], ['encap2+3', 'encap2+3'], ['encap3+4', 'encap3+4']];
+  const NET_FIELDS = { name: '', kind: '', dhcp4: false, dhcp6: false, addrs: [], gateway4: '', gateway6: '', dns: [], search: [], mtu: 0, routes: [],
+    members: [], bond_mode: '', bond_miimon: 0, bond_lacp: '', bond_hash: '', bond_primary: '', vlan_link: '', vlan_id: 0, stp: false };
+
+  const clone = (x) => JSON.parse(JSON.stringify(x));
+  const blankIface = (name, kind) => ({ ...clone(NET_FIELDS), name, kind });
+  const splitList = (s) => s.split(/[\s,;]+/).filter(Boolean);
+  const isV6 = (a) => a.includes(':');
+
+  // norm is an interface as Go takes it: the known fields, nothing else.
+  function norm(f) {
+    const o = {};
+    for (const [k, v] of Object.entries(NET_FIELDS)) o[k] = f[k] == null ? clone(v) : clone(f[k]);
+    return o;
+  }
+
+  const draftOf = (n) => N.draft.find((f) => f.name === n);
+  const haveOf = (n) => N.info.ifaces.find((f) => f.name === n);
+  const linkOf = (n) => N.info.links.find((l) => l.name === n);
+  const ownerOf = (n) => N.draft.find((f) => (f.members || []).includes(n));
+  const sameIface = (a, b) => JSON.stringify(norm(a)) === JSON.stringify(norm(b));
+
+  function dirtyNames() {
+    if (!N.info) return [];
+    const out = [];
+    for (const f of N.draft) {
+      const hv = haveOf(f.name);
+      if (!hv || !sameIface(f, hv)) out.push(f.name);
+    }
+    for (const hv of N.info.ifaces) if (!draftOf(hv.name)) out.push(hv.name);
+    return out;
+  }
+
+  async function openNet() {
+    const tab = S.tabs.get(S.active);
+    if (!isConnected(tab)) return;
+    Object.assign(N, { tab, info: null, draft: [], sel: '', busy: false, named: new Set() });
+    const d = $('net-dialog');
+    netStatus('');
+    renderNet();
+    d.returnValue = '';
+    d.showModal();
+    $('net-list').focus();
+    closed(d).then(() => {
+      if (N.tab === tab) N.tab = null;
+      api().NetClose(tab.id);
+    });
+    await loadNet();
+  }
+
+  async function loadNet() {
+    const tab = N.tab;
+    if (!tab) return;
+    N.busy = true;
+    netStatus('Đang đọc cấu hình mạng…');
+    renderNet();
+    try {
+      const info = await api().NetOpen(tab.id);
+      if (N.tab !== tab) return;
+      netStatus('');
+      setNetInfo(info);
+    } catch (e) {
+      if (N.tab !== tab) return;
+      if (/^đã huỷ$/i.test(errText(e))) {
+        $('net-dialog').close();
+        return;
+      }
+      netStatus(errText(e), true);
+    } finally {
+      N.busy = false;
+      if (N.tab === tab) renderNet();
+    }
+  }
+
+  function setNetInfo(info) {
+    info.ifaces = info.ifaces || [];
+    info.links = info.links || [];
+    N.info = info;
+    N.draft = clone(info.ifaces);
+    N.named = new Set();
+    const items = netItems();
+    if (!items.some((x) => x.name === N.sel)) {
+      const ssh = items.find((x) => x.name === info.ssh_iface);
+      N.sel = (ssh || items[0] || { name: '' }).name;
+    }
+    renderNet();
+  }
+
+  function netStatus(text, err) {
+    N.statusErr = !!(err && text);
+    $('net-status').textContent = text;
+    $('net-status').className = 'net-status' + (N.statusErr ? ' err' : '');
+  }
+
+  // netItems is what the list shows: configured interfaces, those to be
+  // deleted, then cards the kernel has that nothing configures.
+  function netItems() {
+    if (!N.info) return [];
+    const out = N.draft.map((f) => ({ name: f.name, kind: f.kind }));
+    for (const hv of N.info.ifaces) if (!draftOf(hv.name)) out.push({ name: hv.name, kind: hv.kind });
+    for (const l of N.info.links) {
+      if (l.kind === 'loopback' || out.some((x) => x.name === l.name)) continue;
+      if (l.kind === 'other' && !N.showAll) continue;
+      out.push({ name: l.name, kind: l.kind });
+    }
+    return out;
+  }
+
+  function renderNet() {
+    const info = N.info;
+    $('net-sub').textContent = N.tab ? [N.tab.state.target, info && info.os, info && (info.backend_name || 'không có công cụ cấu hình mạng')].filter(Boolean).join(' · ') : '';
+    const notes = $('net-notes');
+    notes.replaceChildren(...((info && info.notes) || []).map((t) => h('p', { text: t })));
+    notes.hidden = !notes.childElementCount;
+    renderNetList();
+    renderNetEdit();
+    renderNetFoot();
+  }
+
+  function renderNetFoot() {
+    const dirty = dirtyNames().length;
+    const can = !!(N.info && N.info.backend);
+    $('net-apply').disabled = N.busy || !dirty || !can;
+    $('net-reset').disabled = N.busy || !dirty;
+    $('net-reload').disabled = N.busy || !N.tab;
+    for (const b of document.querySelectorAll('#net-dialog [data-add]')) b.disabled = N.busy || !can;
+    if (!N.statusErr && !N.busy) $('net-status').textContent = dirty ? `${dirty} card có thay đổi chưa áp dụng` : '';
+  }
+
+  function linkUp(l) {
+    return l && (l.state === 'up' || (l.state === 'unknown' && l.carrier));
+  }
+
+  function renderNetList() {
+    const list = $('net-list');
+    list.replaceChildren();
+    if (!N.info) return;
+    for (const it of netItems()) {
+      const l = linkOf(it.name);
+      const f = draftOf(it.name);
+      const hv = haveOf(it.name);
+      const own = ownerOf(it.name);
+      const tags = [];
+      if (it.name === N.info.ssh_iface) tags.push(['ssh', 'SSH']);
+      if (f && !hv) tags.push(['new', 'mới']);
+      else if (hv && !f) tags.push(['', 'sẽ xoá']);
+      else if (f && !sameIface(f, hv)) tags.push(['dirty', 'đã sửa']);
+      if (own) tags.push(['', 'thuộc ' + own.name]);
+      if (!f && !hv && !own && it.kind !== 'other') tags.push(['', 'chưa cấu hình']);
+      if (hv && !l) tags.push(['', 'không thấy card']);
+      const ips = l ? (l.addrs || []).join(', ') : '';
+      list.append(h('button', {
+        class: 'net-item' + (it.name === N.sel ? ' sel' : ''), type: 'button', role: 'option', 'data-name': it.name,
+        onclick: () => { N.sel = it.name; renderNet(); },
+      },
+      h('span', { class: 'dot ' + (l ? (linkUp(l) ? 'up' : 'down') : '') }),
+      h('span', { class: 'net-name', text: it.name }),
+      h('span', { class: 'net-kind', text: KIND_TEXT[it.kind] || it.kind }),
+      ips ? h('span', { class: 'net-ips', text: ips }) : null,
+      tags.length ? h('span', { class: 'net-tags' }, tags.map(([c, t]) => h('span', { class: 'net-tag ' + c, text: t }))) : null));
+    }
+  }
+
+  // Small builders for the editor.
+  const netMsg = (text) => h('div', { class: 'net-msg', text });
+  const field = (label, input, wide) => h('label', { class: 'field' + (wide ? ' wide' : '') }, h('span', { text: label }), input);
+  function textInput(value, onInput, attrs) {
+    const i = h('input', { class: 'input mono', spellcheck: 'false', ...attrs });
+    i.value = value == null ? '' : String(value);
+    i.addEventListener('input', () => { onInput(i.value); netTouched(); });
+    return i;
+  }
+  function select(value, options, onChange) {
+    const s = h('select', { class: 'input' }, options.map(([v, t]) => h('option', { value: v, text: t })));
+    s.value = value;
+    s.addEventListener('change', () => { onChange(s.value); renderNet(); });
+    return s;
+  }
+
+  // netTouched follows a typed edit without rebuilding the editor (focus
+  // stays where it is).
+  function netTouched() {
+    if (N.statusErr) netStatus('');
+    renderNetList();
+    renderNetFoot();
+  }
+
+  function renderNetEdit() {
+    const box = $('net-edit');
+    box.replaceChildren();
+    if (!N.info) return;
+    const name = N.sel;
+    if (!name) {
+      box.append(h('p', { class: 'net-empty', text: 'Chọn một card ở bên trái.' }));
+      return;
+    }
+    const l = linkOf(name);
+    const f = draftOf(name);
+    const hv = haveOf(name);
+    const own = ownerOf(name);
+    const kind = f ? f.kind : hv ? hv.kind : l ? l.kind : '';
+    box.append(h('h3', null, h('span', { class: 'mono', text: name }), h('span', { class: 'net-tag', text: KIND_TEXT[kind] || kind })));
+    if (l) {
+      const bits = [];
+      if (l.mac) bits.push('MAC ' + l.mac);
+      bits.push(linkUp(l) ? 'đang chạy' : 'không có tín hiệu / tắt');
+      if (l.speed) bits.push(l.speed >= 1000 ? l.speed / 1000 + ' Gb/s' : l.speed + ' Mb/s');
+      bits.push('MTU ' + l.mtu);
+      if (l.detail) bits.push(l.detail);
+      if (l.master) bits.push('thuộc ' + l.master);
+      if ((l.addrs || []).length) bits.push('IP hiện tại ' + l.addrs.join(', '));
+      box.append(h('p', { class: 'net-info mono' }, bits.map((b) => h('span', { text: b }))));
+    } else {
+      box.append(h('p', { class: 'net-info', text: f && !hv ? 'Card mới: tạo khi áp dụng.' : 'Không thấy card này trên máy: cấu hình có thể dành cho một card đã đổi tên hoặc đã tháo.' }));
+    }
+    if (name === N.info.ssh_iface) box.append(netMsg(`Kết nối SSH đang đi qua card này (${N.info.ssh_addr}). Đổi sai IP hoặc gateway sẽ mất kết nối.`));
+    if (!N.info.backend) {
+      box.append(netMsg('Server không có netplan, NetworkManager hay ifupdown: chỉ xem được.'));
+      return;
+    }
+    if (hv && !f) {
+      box.append(netMsg('Card này sẽ bị xoá khi áp dụng.'),
+        h('div', { class: 'net-del' }, h('button', { class: 'btn', type: 'button', onclick: () => { N.draft.push(clone(hv)); renderNet(); } }, 'Giữ lại')));
+      return;
+    }
+    if (own) {
+      box.append(netMsg(`Card này là thành viên của ${own.name}: IP, gateway, DNS đặt trên ${own.name}.`),
+        h('div', { class: 'net-del' }, h('button', { class: 'btn', type: 'button', onclick: () => {
+          own.members = own.members.filter((m) => m !== name);
+          if (own.bond_primary === name) own.bond_primary = '';
+          renderNet();
+        } }, 'Bỏ khỏi ' + own.name)));
+      return;
+    }
+    if (!f) {
+      if (kind !== 'ethernet') {
+        box.append(netMsg(kind === 'other' ? 'Card ảo do phần mềm khác tạo (docker, VM…): công cụ không cấu hình loại này.'
+          : 'Card này không có trong cấu hình đã lưu (có thể được tạo bằng tay) và sẽ mất khi khởi động lại.'));
+        return;
+      }
+      box.append(netMsg('Card này chưa được cấu hình.'),
+        h('div', { class: 'net-del' }, h('button', { class: 'btn btn-primary', type: 'button', onclick: () => {
+          N.draft.push(Object.assign(blankIface(name, 'ethernet'), { _m4: 'dhcp', dhcp4: true }));
+          renderNet();
+        } }, 'Cấu hình card này')));
+      return;
+    }
+    editIface(box, f, hv);
+  }
+
+  function editIface(box, f, hv) {
+    const grid = (...kids) => h('div', { class: 'net-grid' }, ...kids);
+    if (!hv) {
+      box.append(grid(field('Tên card', textInput(f.name, (v) => {
+        const nv = v.trim();
+        if (!nv || draftOf(nv) || linkOf(nv)) return;
+        for (const o of N.draft) {
+          o.members = (o.members || []).map((m) => (m === f.name ? nv : m));
+          if (o.vlan_link === f.name) o.vlan_link = nv;
+        }
+        f.name = nv;
+        N.sel = nv;
+        N.named.add(nv);
+      }, { maxlength: 15 }))));
+    }
+
+    if (f.kind === 'bond' || f.kind === 'bridge') {
+      box.append(h('h4', { text: f.kind === 'bond' ? 'Bond' : 'Bridge' }));
+      const can = f.kind === 'bond' ? ['ethernet'] : ['ethernet', 'bond', 'vlan'];
+      const names = [...new Set([...N.draft.map((x) => x.name), ...N.info.links.map((x) => x.name)])]
+        .filter((n) => n !== f.name && can.includes((draftOf(n) || linkOf(n) || {}).kind));
+      const checks = h('div', { class: 'net-check' });
+      for (const n of names) {
+        const other = N.draft.find((o) => o !== f && (o.members || []).includes(n));
+        const cb = h('input', { type: 'checkbox', 'data-member': n, checked: (f.members || []).includes(n), disabled: !!other });
+        cb.addEventListener('change', () => toggleMember(f, n, cb.checked));
+        checks.append(h('label', { class: other ? 'busy' : '', title: other ? 'Đang thuộc ' + other.name : '' }, cb, n + (n === N.info.ssh_iface ? ' (SSH)' : '')));
+      }
+      if (!names.length) checks.append(h('span', { class: 'muted', text: 'Không có card nào dùng được.' }));
+      box.append(field('Card thành viên', checks, true));
+      if (f.kind === 'bond') {
+        const kids = [field('Chế độ', select(f.bond_mode, BOND_MODES, (v) => {
+          f.bond_mode = v;
+          if (v !== '802.3ad') f.bond_lacp = '';
+          if (v !== 'active-backup') f.bond_primary = '';
+        })),
+        field('MII monitor (ms)', textInput(f.bond_miimon || '', (v) => { f.bond_miimon = parseInt(v, 10) || 0; }, { type: 'number', min: 0, placeholder: '100' }))];
+        if (f.bond_mode === '802.3ad') kids.push(field('LACP rate', select(f.bond_lacp, [['', 'Mặc định (slow)'], ['slow', 'slow'], ['fast', 'fast']], (v) => { f.bond_lacp = v; })));
+        if (['802.3ad', 'balance-xor', 'balance-tlb', 'balance-alb'].includes(f.bond_mode)) kids.push(field('Hash policy', select(f.bond_hash, BOND_HASHES, (v) => { f.bond_hash = v; })));
+        if (f.bond_mode === 'active-backup') kids.push(field('Card chính', select(f.bond_primary, [['', 'Không chọn'], ...(f.members || []).map((m) => [m, m])], (v) => { f.bond_primary = v; })));
+        box.append(grid(...kids));
+      } else {
+        const stp = h('input', { type: 'checkbox', checked: !!f.stp });
+        stp.addEventListener('change', () => { f.stp = stp.checked; netTouched(); });
+        box.append(h('div', { class: 'net-check' }, h('label', null, stp, 'Bật STP (spanning tree)')));
+      }
+    }
+    if (f.kind === 'vlan') {
+      box.append(h('h4', { text: 'VLAN' }));
+      box.append(grid(
+        field('Card gốc', select(f.vlan_link, vlanLinks(f).map((n) => [n, n]), (v) => { f.vlan_link = v; autoVlanName(f); })),
+        field('VLAN ID', textInput(f.vlan_id || '', (v) => {
+          f.vlan_id = parseInt(v, 10) || 0;
+          if (autoVlanName(f)) renderNetList();
+        }, { type: 'number', min: 1, max: 4094 }))));
+    }
+
+    const v4 = f.addrs.filter((a) => !isV6(a));
+    const v6 = f.addrs.filter(isV6);
+    f._m4 = f._m4 || (f.dhcp4 ? 'dhcp' : v4.length || f.gateway4 ? 'static' : 'off');
+    f._m6 = f._m6 || (v6.length || f.gateway6 ? 'static' : f.dhcp6 ? 'auto' : 'off');
+    box.append(h('h4', { text: 'IPv4' }));
+    const k4 = [field('Cách lấy IP', select(f._m4, [['dhcp', 'DHCP (tự động)'], ['static', 'IP tĩnh'], ['off', 'Không dùng IPv4']], (v) => {
+      f._m4 = v;
+      f.dhcp4 = v === 'dhcp';
+      if (v !== 'static') {
+        f.addrs = f.addrs.filter(isV6);
+        f.gateway4 = '';
+      }
+    }))];
+    if (f._m4 === 'static') {
+      k4.push(field('Gateway', textInput(f.gateway4, (v) => { f.gateway4 = v.trim(); }, { placeholder: 'vd: 192.168.1.1', 'data-f': 'gateway4' })));
+      k4.push(field('Địa chỉ (mỗi dòng một IP/prefix)', addrBox(v4, (list) => { f.addrs = [...list, ...f.addrs.filter(isV6)]; }, '192.168.1.10/24', 'addrs4'), true));
+    }
+    box.append(grid(...k4));
+
+    box.append(h('h4', { text: 'IPv6' }));
+    const k6 = [field('Cách lấy IP', select(f._m6, [['auto', 'Tự động (SLAAC/DHCPv6)'], ['static', 'IP tĩnh'], ['off', 'Không cấu hình']], (v) => {
+      f._m6 = v;
+      f.dhcp6 = v === 'auto';
+      if (v !== 'static') {
+        f.addrs = f.addrs.filter((a) => !isV6(a));
+        f.gateway6 = '';
+      }
+    }))];
+    if (f._m6 === 'static') {
+      k6.push(field('Gateway', textInput(f.gateway6, (v) => { f.gateway6 = v.trim(); }, { placeholder: 'vd: fd00::1' })));
+      k6.push(field('Địa chỉ (mỗi dòng một IP/prefix)', addrBox(v6, (list) => { f.addrs = [...f.addrs.filter((a) => !isV6(a)), ...list]; }, 'fd00::10/64', 'addrs6'), true));
+    }
+    box.append(grid(...k6));
+
+    box.append(h('h4', { text: 'DNS và khác' }));
+    box.append(grid(
+      field('DNS server', textInput(f.dns.join(', '), (v) => { f.dns = splitList(v); }, { placeholder: 'vd: 1.1.1.1, 8.8.8.8', 'data-f': 'dns' })),
+      field('Search domain', textInput(f.search.join(', '), (v) => { f.search = splitList(v); }, { placeholder: 'vd: corp.local' })),
+      field('MTU', textInput(f.mtu || '', (v) => { f.mtu = parseInt(v, 10) || 0; }, { type: 'number', min: 68, max: 65535, placeholder: 'Mặc định' }))));
+
+    box.append(h('h4', { text: 'Route tĩnh' }));
+    const routes = h('div', { class: 'net-routes' });
+    f.routes.forEach((r, i) => {
+      routes.append(h('div', { class: 'net-route' },
+        textInput(r.to, (v) => { r.to = v.trim(); }, { placeholder: 'Đích, vd: 10.20.0.0/16', 'aria-label': 'Đích' }),
+        textInput(r.via, (v) => { r.via = v.trim(); }, { placeholder: 'Qua (next hop)', 'aria-label': 'Qua' }),
+        textInput(r.metric || '', (v) => { r.metric = parseInt(v, 10) || 0; }, { type: 'number', min: 0, placeholder: 'Metric', 'aria-label': 'Metric' }),
+        h('button', { class: 'btn btn-ghost btn-square', type: 'button', title: 'Bỏ route này', onclick: () => { f.routes.splice(i, 1); renderNet(); } }, icon('i-x'))));
+    });
+    routes.append(h('div', null, h('button', { class: 'btn btn-ghost', type: 'button', onclick: () => { f.routes.push({ to: '', via: '', metric: 0 }); renderNet(); } }, icon('i-plus'), 'Thêm route')));
+    box.append(routes);
+
+    const kept = (hv && hv.kept) || [];
+    if (kept.length) box.append(h('p', { class: 'net-kept', text: 'Giữ nguyên, công cụ không sửa: ' + kept.join(', ') }));
+    if (['bond', 'vlan', 'bridge'].includes(f.kind)) {
+      box.append(h('div', { class: 'net-del' }, h('button', { class: 'btn', type: 'button', 'data-act': 'delete', onclick: () => deleteVirtual(f) }, icon('i-trash'), 'Xoá ' + f.name)));
+    }
+  }
+
+  function addrBox(list, onInput, placeholder, tag) {
+    const t = h('textarea', { class: 'input mono', rows: Math.max(2, list.length + 1), spellcheck: 'false', placeholder, 'data-f': tag });
+    t.value = list.join('\n');
+    t.addEventListener('input', () => { onInput(splitList(t.value)); netTouched(); });
+    return t;
+  }
+
+  function toggleMember(f, n, on) {
+    f.members = (f.members || []).filter((m) => m !== n);
+    if (on) {
+      f.members.push(n);
+      const own = draftOf(n);
+      if (own && (own.dhcp4 || own.dhcp6 || own.addrs.length || own.gateway4 || own.gateway6 || own.routes.length || own.dns.length)) {
+        Object.assign(own, norm(blankIface(n, own.kind)), { _m4: 'off', _m6: 'off' });
+        toast(`Đã bỏ IP riêng của ${n}: thành viên không có IP`);
+      }
+    } else if (f.bond_primary === n) {
+      f.bond_primary = '';
+    }
+    renderNet();
+  }
+
+  function vlanLinks(f) {
+    const ok = (n) => ['ethernet', 'bond', 'bridge'].includes((draftOf(n) || linkOf(n) || {}).kind) && !ownerOf(n) && n !== f.name;
+    const names = N.draft.map((x) => x.name);
+    if (N.info.backend !== 'netplan') names.push(...N.info.links.filter((l) => l.kind === 'ethernet').map((l) => l.name));
+    return [...new Set(names)].filter(ok);
+  }
+
+  // autoVlanName names a new VLAN link.id until the person names it.
+  function autoVlanName(f) {
+    if (haveOf(f.name) || N.named.has(f.name) || !f.vlan_link || !f.vlan_id) return false;
+    const n = `${f.vlan_link}.${f.vlan_id}`;
+    if (n === f.name || n.length > 15 || draftOf(n) || linkOf(n)) return false;
+    if (N.sel === f.name) N.sel = n;
+    f.name = n;
+    return true;
+  }
+
+  function addVirtual(kind) {
+    if (!N.info || !N.info.backend) return;
+    const taken = (n) => draftOf(n) || linkOf(n) || haveOf(n);
+    let f;
+    if (kind === 'vlan') {
+      const links = vlanLinks({ name: '' });
+      if (!links.length) {
+        toast('Chưa có card nào đặt VLAN lên được (cấu hình card gốc trước)', true);
+        return;
+      }
+      let id = 10;
+      while (taken(`${links[0]}.${id}`)) id++;
+      f = Object.assign(blankIface(`${links[0]}.${id}`, 'vlan'), { vlan_link: links[0], vlan_id: id });
+    } else {
+      const base = kind === 'bond' ? 'bond' : 'br';
+      let i = 0;
+      while (taken(base + i)) i++;
+      f = blankIface(base + i, kind);
+      if (kind === 'bond') Object.assign(f, { bond_mode: 'active-backup', bond_miimon: 100 });
+    }
+    f._m4 = 'off';
+    f._m6 = 'off';
+    N.draft.push(f);
+    N.sel = f.name;
+    renderNet();
+  }
+
+  function deleteVirtual(f) {
+    const users = N.draft.filter((o) => o.vlan_link === f.name || (o.members || []).includes(f.name));
+    if (users.length) {
+      toast(`${users.map((u) => u.name).join(', ')} đang dùng ${f.name}: bỏ chúng trước`, true);
+      return;
+    }
+    N.draft = N.draft.filter((o) => o !== f);
+    if (!haveOf(f.name)) N.sel = '';
+    renderNet();
+  }
+
+  async function applyNet() {
+    const tab = N.tab;
+    if (!tab || N.busy || !N.info) return;
+    const want = N.draft.map(norm);
+    let pv;
+    N.busy = true;
+    netStatus('Đang tính thay đổi…');
+    renderNetFoot();
+    try {
+      pv = await api().NetPreview(tab.id, want);
+      netStatus('');
+    } catch (e) {
+      netStatus(errText(e), true);
+      return;
+    } finally {
+      N.busy = false;
+      renderNetFoot();
+    }
+    if (!(await reviewNet(pv)) || N.tab !== tab) return;
+    N.busy = true;
+    netStatus('Đang áp dụng…');
+    renderNetFoot();
+    let failed = '';
+    try {
+      const res = await api().NetApply(tab.id, want, N.info.version);
+      if (res.lost) {
+        $('net-dialog').close();
+        toast('Mất kết nối trong lúc áp dụng. Thay đổi vẫn chạy tiếp trên server; nếu IP đã đổi, hãy kết nối lại bằng IP mới.', true);
+        return;
+      }
+      netStatus('');
+      if (res.info && res.info.version) setNetInfo(res.info);
+      toast('Đã áp dụng cấu hình mạng');
+    } catch (e) {
+      failed = errText(e);
+    } finally {
+      N.busy = false;
+    }
+    if (failed && /vừa thay đổi/.test(failed)) await loadNet();
+    if (failed) netStatus(failed, true);
+    renderNetFoot();
+  }
+
+  function reviewNet(pv) {
+    const d = $('net-review');
+    const warns = pv.warnings || [];
+    $('net-review-sub').textContent = N.tab.state.target;
+    $('net-review-warn').replaceChildren(...warns.map((t) => h('p', { text: t })));
+    $('net-review-warn').hidden = !warns.length;
+    const pre = $('net-review-text');
+    pre.replaceChildren();
+    for (const line of pv.text.split('\n')) {
+      const cls = line.startsWith('+ ') ? 'add' : line.startsWith('- ') ? 'del' : /^(Sửa|Tạo|Xoá) file|^Lệnh sẽ chạy/.test(line) ? 'file' : '';
+      pre.append(cls ? h('span', { class: cls, text: line }) : line, '\n');
+    }
+    $('net-review-ok').className = 'btn ' + (warns.length ? 'btn-danger' : 'btn-primary');
+    d.returnValue = 'cancel';
+    d.showModal();
+    return closed(d).then((rv) => rv === 'ok');
+  }
+
+  async function closeNetAsk(e) {
+    if (!dirtyNames().length || N.busy) return;
+    e.preventDefault();
+    if (await confirmDialog('Bỏ các thay đổi?', 'Các thay đổi chưa áp dụng sẽ mất.', 'Bỏ thay đổi', true)) $('net-dialog').close();
+  }
+
+  function bindTools() {
+    $('side-tab-tools').addEventListener('click', () => toggleTools(true));
+    $('tool-net').addEventListener('click', openNet);
+    $('net-reload').addEventListener('click', () => {
+      if (!dirtyNames().length) return loadNet();
+      confirmDialog('Đọc lại cấu hình?', 'Các thay đổi chưa áp dụng sẽ mất.', 'Đọc lại', true).then((ok) => ok && loadNet());
+    });
+    $('net-reset').addEventListener('click', () => { if (N.info) setNetInfo(N.info); });
+    $('net-apply').addEventListener('click', applyNet);
+    $('net-show-all').addEventListener('change', (e) => { N.showAll = e.target.checked; renderNet(); });
+    for (const b of document.querySelectorAll('#net-dialog [data-add]')) b.addEventListener('click', () => addVirtual(b.dataset.add));
+    $('net-form').addEventListener('submit', (e) => { if (e.submitter && e.submitter.value === 'close') closeNetAsk(e); });
+    $('net-dialog').addEventListener('cancel', closeNetAsk);
   }
 
   // ------------------------------------------------------------- status bar
@@ -1589,6 +2155,7 @@
     updateNet();
     updateUptime();
     syncFiles();
+    renderTools();
     const title = tab ? `${s.title} — LawBridge` : 'LawBridge';
     if (title !== S.windowTitle) {
       S.windowTitle = title;
@@ -1783,6 +2350,7 @@
     rt().EventsOn('prompt:done', withdrawPrompt);
     bindUI();
     bindFiles();
+    bindTools();
     toggleSidebar(pref('lb.sidebarHidden') === '1');
     renderTargetHistory();
     renderQuickKey();

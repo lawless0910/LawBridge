@@ -453,6 +453,56 @@
     ok($('files').hidden, 'Server tab closes it');
   });
 
+  test('network tool edits a card, makes a bond, previews, applies', async () => {
+    const id = T.lastTab;
+    T.emit('tab:state', { id, title: 'net', target: 'me@net', state: 'connected', internet: { state: '' } });
+    [...$('tabs').children].at(-1).click();
+    $('side-tab-tools').click();
+    ok(!$('tools').hidden && $('side-servers').hidden && $('files').hidden, 'tools in place of the server list');
+    ok(!$('tool-net').disabled, 'usable on a connected tab');
+    $('tool-net').click();
+    const item = (n) => $('net-list').querySelector(`[data-name="${n}"]`);
+    await until(() => calls('NetOpen').length === 1 && item('eth2'), 'listing');
+    eq(calls('NetOpen')[0].args, [id], 'open args');
+    ok(!item('lo'), 'no loopback');
+    ok(item('eth0').classList.contains('sel') && item('eth0').textContent.includes('SSH'), 'SSH card first');
+    ok(item('eth1').textContent.includes('chưa cấu hình'), 'unconfigured card');
+    ok($('net-apply').disabled, 'nothing to apply yet');
+    ok($('net-edit').textContent.includes('optional'), 'kept keys shown');
+    const ta = $('net-edit').querySelector('[data-f="addrs4"]');
+    eq(ta.value, '10.0.0.5/24', 'address shown');
+    ta.value = '10.0.0.6/24';
+    ta.dispatchEvent(new Event('input'));
+    ok(!$('net-apply').disabled && item('eth0').textContent.includes('đã sửa'), 'edited');
+
+    $('net-dialog').querySelector('[data-add="bond"]').click();
+    ok(item('bond0') && item('bond0').classList.contains('sel'), 'new bond selected');
+    for (const n of ['eth1', 'eth2']) {
+      const cb = $('net-edit').querySelector(`[data-member="${n}"]`);
+      cb.checked = true;
+      cb.dispatchEvent(new Event('change'));
+    }
+    ok(item('eth1').textContent.includes('thuộc bond0'), 'member tag');
+
+    $('net-apply').click();
+    await until(() => $('net-review').open, 'preview');
+    const want = calls('NetPreview')[0].args[1];
+    eq(want.map((f) => f.name), ['eth0', 'bond0'], 'interfaces sent');
+    eq(want[0].addrs, ['10.0.0.6/24'], 'new address');
+    eq(want[1].members, ['eth1', 'eth2'], 'bond members');
+    eq(want[1].bond_mode, 'active-backup', 'bond mode');
+    ok(!('_m4' in want[0]) && !('kept' in want[0]), 'only what Go takes');
+    ok($('net-review-text').textContent.includes('+ b') && !$('net-review-warn').hidden, 'diff and warning');
+    $('net-review').close('ok');
+    await until(() => calls('NetApply').length === 1, 'NetApply');
+    eq(calls('NetApply')[0].args[2], 'v1', 'version');
+    await until(() => $('net-apply').disabled && !item('eth0').textContent.includes('đã sửa'), 'clean after apply');
+    $('net-dialog').close();
+    await until(() => calls('NetClose').length === 1, 'NetClose');
+    $('side-tab-servers').click();
+    ok(!$('side-servers').hidden && $('tools').hidden, 'server list back');
+  });
+
   test('a folder refused for lack of permission opens as root after sudo', async () => {
     const id = T.lastTab;
     $('side-tab-files').click();
