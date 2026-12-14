@@ -453,6 +453,26 @@
     ok($('files').hidden, 'Server tab closes it');
   });
 
+  test('a folder refused for lack of permission opens as root after sudo', async () => {
+    const id = T.lastTab;
+    $('side-tab-files').click();
+    const rows = () => [...$('files-list').children];
+    await until(() => rows().length > 0, 'listing');
+    ok(!$('files-root').classList.contains('on'), 'starts as the login user');
+    $('files-path').value = '/root';
+    $('files-path-form').requestSubmit();
+    await until(() => calls('FilesSudo').length === 1, 'FilesSudo after the refusal');
+    eq(calls('FilesSudo')[0].args, [id], 'sudo args');
+    await until(() => $('files-path').value === '/root' && rows().length === 1, '/root listed');
+    ok($('files-root').classList.contains('on'), 'root button on');
+    $('files-root').click();
+    await until(() => calls('FilesUser').length === 1, 'FilesUser');
+    await until(() => !$('files-root').classList.contains('on'), 'back to the login user');
+    await until(() => $('files-path').value === '/home/me', 'home, since /root is closed to the login user');
+    eq(calls('FilesSudo').length, 1, 'no second sudo');
+    $('side-tab-servers').click();
+  });
+
   test('multi mode types into every ticked, connected tab', async () => {
     // Name every open tab after its id, all connected.
     const last = Number(T.lastTab.slice(3));

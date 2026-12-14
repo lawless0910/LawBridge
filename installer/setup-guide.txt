@@ -123,9 +123,16 @@ này (hoặc riêng file .exe) sang máy cần dùng rồi làm theo các bướ
     copy đường dẫn, mở thư mục đó trong terminal.
   - Tiến độ tải lên/tải về hiện ở cuối bảng; bấm "Huỷ" để dừng (file đang
     chép dở bị xoá).
-  - File được đọc/ghi bằng quyền của user đang đăng nhập SSH, không dùng
-    sudo. Server cần bật SFTP (dòng "Subsystem sftp" trong sshd_config, có
-    sẵn trên hầu hết các bản Linux).
+  - File được đọc/ghi bằng quyền của user đang đăng nhập SSH. Server cần bật
+    SFTP (dòng "Subsystem sftp" trong sshd_config, có sẵn trên hầu hết các
+    bản Linux).
+  - Mở thư mục, tải lên hay sửa file mà user không có quyền (ví dụ /root,
+    /etc): LawBridge chuyển sang quyền root qua sudo rồi làm lại. sudo cần
+    mật khẩu thì LawBridge hỏi mật khẩu của user đăng nhập (dùng một lần,
+    không lưu); sudo không cần mật khẩu thì chuyển luôn, không hỏi.
+  - Nút "root" trên đầu bảng file sáng lên khi đang dùng quyền root; bấm vào
+    để quay về user thường (hoặc bật root trước khi cần). File và thư mục tạo
+    ra lúc đang dùng root thuộc về root.
 
 8. CHO SERVER DÙNG INTERNET QUA MÁY NÀY
 

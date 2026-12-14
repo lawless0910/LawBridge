@@ -37,6 +37,7 @@ type FileEntry struct {
 type DirListing struct {
 	Path    string      `json:"path"` // absolute, without .. or links in it
 	Entries []FileEntry `json:"entries"`
+	Root    bool        `json:"root"` // listed as root through sudo
 }
 
 // Transfer is an upload or download as the UI shows it.
@@ -74,27 +75,38 @@ type transfer struct {
 // files returns the tab's SFTP client, opening one on the current
 // connection if needed.
 func (t *tab) files() (*sftp.Client, error) {
+	s, _, err := t.filesAs()
+	return s, err
+}
+
+// filesAs is files, also reporting whether the client runs as root.
+func (t *tab) filesAs() (*sftp.Client, bool, error) {
 	t.mu.Lock()
 	c := t.client
 	t.mu.Unlock()
 	if c == nil {
-		return nil, errNoTab
+		return nil, false, errNoTab
 	}
 	t.sftpMu.Lock()
 	defer t.sftpMu.Unlock()
 	if t.sftp != nil && t.sftpOf == c {
-		return t.sftp, nil
+		return t.sftp, t.sftpRoot, nil
 	}
-	if t.sftp != nil {
-		t.sftp.Close() // from a connection that is gone
-		t.sftp = nil
-	}
+	t.dropFiles() // from a connection that is gone
 	s, err := sftp.NewClient(c.Client, sftp.UseConcurrentWrites(true))
 	if err != nil {
-		return nil, fmt.Errorf("server không mở được SFTP (cần dòng \"Subsystem sftp\" trong /etc/ssh/sshd_config): %v", err)
+		return nil, false, fmt.Errorf("server không mở được SFTP (cần dòng \"Subsystem sftp\" trong /etc/ssh/sshd_config): %v", err)
 	}
-	t.sftp, t.sftpOf = s, c
-	return s, nil
+	t.sftp, t.sftpOf, t.sftpRoot, t.sftpStop = s, c, false, func() { s.Close() }
+	return s, false, nil
+}
+
+// dropFiles closes the SFTP client; sftpMu is held.
+func (t *tab) dropFiles() {
+	if t.sftpStop != nil {
+		t.sftpStop()
+	}
+	t.sftp, t.sftpOf, t.sftpRoot, t.sftpStop = nil, nil, false, nil
 }
 
 func (m *Manager) files(id string) (*sftp.Client, error) {
@@ -107,7 +119,11 @@ func (m *Manager) files(id string) (*sftp.Client, error) {
 
 // ListDir lists a remote folder; "" is the home folder.
 func (m *Manager) ListDir(id, dir string) (DirListing, error) {
-	c, err := m.files(id)
+	t, err := m.get(id)
+	if err != nil {
+		return DirListing{}, err
+	}
+	c, root, err := t.filesAs()
 	if err != nil {
 		return DirListing{}, err
 	}
@@ -122,7 +138,7 @@ func (m *Manager) ListDir(id, dir string) (DirListing, error) {
 	if err != nil {
 		return DirListing{}, fileErr("mở", abs, err)
 	}
-	out := DirListing{Path: abs, Entries: make([]FileEntry, 0, len(infos))}
+	out := DirListing{Path: abs, Root: root, Entries: make([]FileEntry, 0, len(infos))}
 	for _, fi := range infos {
 		e := FileEntry{
 			Name:  fi.Name(),

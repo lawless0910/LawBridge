@@ -4,7 +4,7 @@ package desktop
 
 // File browser against the lab VM (real OpenSSH sftp-server). Run with
 //
-//	LAWBRIDGE_LAB=1 go test -tags lab -run TestLabFiles ./internal/desktop
+//	LAWBRIDGE_LAB=1 [LAWBRIDGE_LAB_SUDO_PASSWORD=…] go test -tags lab -run TestLabFiles ./internal/desktop
 //
 // It connects to Host "lab" of testenv/ssh_config (the testenv key, the
 // pinned host key, no agent) and only touches a fresh folder under /tmp.
@@ -78,6 +78,21 @@ func TestLabFiles(t *testing.T) {
 	}
 	if _, err := m.ListDir(id, "/root"); err == nil || !strings.Contains(err.Error(), "không có quyền") {
 		t.Errorf("/root as a normal user: %v", err)
+	}
+	if pw := os.Getenv("LAWBRIDGE_LAB_SUDO_PASSWORD"); pw != "" {
+		ui.answer = func(p PromptRequest) (bool, []string) { return true, []string{pw} }
+		if err := m.FilesSudo(id); err != nil {
+			t.Fatal(err)
+		}
+		if l, err := m.ListDir(id, "/root"); err != nil || !l.Root {
+			t.Fatalf("/root through sudo: %+v %v", l, err)
+		}
+		if err := m.FilesUser(id); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := m.ListDir(id, "/root"); err == nil {
+			t.Error("/root still open after FilesUser")
+		}
 	}
 
 	dst := t.TempDir()

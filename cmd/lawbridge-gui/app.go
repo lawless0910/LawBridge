@@ -190,6 +190,12 @@ func (a *App) OpenConfigDir() error {
 // ListDir lists a remote folder; "" is the home folder.
 func (a *App) ListDir(id, dir string) (desktop.DirListing, error) { return a.mgr.ListDir(id, dir) }
 
+// FilesSudo reopens the file browser of a tab as root, through sudo.
+func (a *App) FilesSudo(id string) error { return a.mgr.FilesSudo(id) }
+
+// FilesUser goes back to browsing files as the login user.
+func (a *App) FilesUser(id string) error { return a.mgr.FilesUser(id) }
+
 // MakeDir creates a remote folder.
 func (a *App) MakeDir(id, p string) error { return a.mgr.MakeDir(id, p) }
 

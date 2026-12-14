@@ -160,9 +160,11 @@ type tab struct {
 	netDomains []string
 
 	// SFTP on the current connection (files.go), opened on first use.
-	sftpMu sync.Mutex
-	sftp   *sftp.Client
-	sftpOf *sshx.Client
+	sftpMu   sync.Mutex
+	sftp     *sftp.Client
+	sftpOf   *sshx.Client
+	sftpRoot bool   // sftp runs as root through sudo
+	sftpStop func() // closes sftp and what it runs on
 
 	flow flow
 }

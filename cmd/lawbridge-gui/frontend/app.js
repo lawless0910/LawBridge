@@ -1031,6 +1031,7 @@
   const F = {
     open: pref('lb.files') === '1',
     xfers: new Map(), // id -> transfer, newest last
+    retry: new Map(), // transfer id -> how to start it again (as root)
     lastDownload: pref('lb.downloadDir') || '',
     synced: '', // active tab and state the panel last showed
   };
@@ -1040,7 +1041,7 @@
   const parentPath = (p) => p.replace(/\/[^/]*\/?$/, '') || '/';
 
   function fstate(tab) {
-    if (!tab.files) tab.files = { path: '', entries: [], sel: new Set(), anchor: -1, loaded: false, loading: false, error: '' };
+    if (!tab.files) tab.files = { path: '', entries: [], sel: new Set(), anchor: -1, loaded: false, loading: false, error: '', root: false };
     return tab.files;
   }
 
@@ -1104,12 +1105,17 @@
     }
   }
 
-  async function loadDir(tab, p, keepSel) {
+  // loadDir lists p. Refused for lack of permission, it offers root
+  // unless asUser is set; then it falls back to the home folder.
+  async function loadDir(tab, p, keepSel, asUser) {
     const f = fstate(tab);
     f.loading = true;
     renderFiles();
     try {
-      const l = await api().ListDir(tab.id, p);
+      const l = asUser
+        ? await api().ListDir(tab.id, p).catch((e) => (denied(e) ? api().ListDir(tab.id, '') : Promise.reject(e)))
+        : await asRoot(tab, () => api().ListDir(tab.id, p));
+      f.root = !!l.root;
       const same = l.path === f.path;
       f.path = l.path;
       f.entries = l.entries || [];
@@ -1126,6 +1132,43 @@
     if (tab === S.tabs.get(S.active)) renderFiles();
   }
 
+  const denied = (e) => /không có quyền/i.test(errText(e));
+
+  // elevate switches the tab's file browser to root through sudo; Go asks
+  // for the sudo password only if sudo wants one.
+  async function elevate(tab) {
+    try {
+      await api().FilesSudo(tab.id);
+      fstate(tab).root = true;
+      return true;
+    } catch (e) {
+      if (!/^đã huỷ$/i.test(errText(e))) toast(errText(e), true);
+      return false;
+    }
+  }
+
+  // asRoot runs fn; refused for lack of permission, it switches to root
+  // (asking for the sudo password if needed) and runs fn again.
+  async function asRoot(tab, fn) {
+    try {
+      return await fn();
+    } catch (e) {
+      if (!denied(e) || fstate(tab).root || !(await elevate(tab))) throw e;
+      return fn();
+    }
+  }
+
+  async function toggleRoot() {
+    const tab = S.tabs.get(S.active);
+    if (!isConnected(tab)) return;
+    const f = fstate(tab);
+    if (f.root) {
+      await api().FilesUser(tab.id).catch((e) => toast(errText(e), true));
+      f.root = false;
+    } else if (!(await elevate(tab))) return;
+    await loadDir(tab, f.path, true, !f.root);
+  }
+
   function renderFiles() {
     if (!F.open) return;
     const t = S.tabs.get(S.active);
@@ -1133,6 +1176,13 @@
     const f = t ? fstate(t) : null;
     $('files-host').textContent = t ? t.state.target : '';
     $('files-dot').className = 'dot ' + (t ? t.state.state : '');
+    const root = ok && f.root;
+    $('files-root').classList.toggle('on', root);
+    $('files-root').disabled = !ok;
+    $('files-root').setAttribute('aria-pressed', String(root));
+    $('files-root').title = root
+      ? 'Đang dùng quyền root (sudo): file tạo mới thuộc root. Bấm để về user ' + t.state.target.split('@')[0]
+      : 'Dùng quyền root (sudo) để xem và sửa mọi file';
     let text = '';
     if (!t) text = 'Mở một tab SSH để duyệt file trên server.';
     else if (!ok) text = 'Tab này chưa kết nối.';
@@ -1221,14 +1271,14 @@
         case 'mkdir': {
           const name = await inputDialog('Tạo thư mục', `Tên thư mục mới trong ${f.path}`, '', 'Tạo');
           if (!name) return;
-          await api().MakeDir(tab.id, joinPath(f.path, name));
+          await asRoot(tab, () => api().MakeDir(tab.id, joinPath(f.path, name)));
           await afterChange(tab, name);
           break;
         }
         case 'touch': {
           const name = await inputDialog('Tạo file trống', `Tên file mới trong ${f.path}`, '', 'Tạo');
           if (!name) return;
-          await api().NewFile(tab.id, joinPath(f.path, name));
+          await asRoot(tab, () => api().NewFile(tab.id, joinPath(f.path, name)));
           await afterChange(tab, name);
           break;
         }
@@ -1237,7 +1287,7 @@
           const old = sel[0].name;
           const name = await inputDialog('Đổi tên', `Tên mới cho ${old}`, old, 'Đổi tên');
           if (!name || name === old) return;
-          await api().RenameFile(tab.id, joinPath(f.path, old), name.startsWith('/') ? name : joinPath(f.path, name));
+          await asRoot(tab, () => api().RenameFile(tab.id, joinPath(f.path, old), name.startsWith('/') ? name : joinPath(f.path, name)));
           await afterChange(tab, name);
           break;
         }
@@ -1249,7 +1299,7 @@
             `Xoá vĩnh viễn trên ${tab.state.target}: ${sel.map((e) => e.name).join(', ')}.`
             + (dirs ? ' Thư mục bị xoá cùng mọi thứ bên trong.' : '') + ' Không hoàn tác được.', 'Xoá', true);
           if (!ok) return;
-          await api().DeleteFiles(tab.id, sel.map((e) => joinPath(f.path, e.name)));
+          await asRoot(tab, () => api().DeleteFiles(tab.id, sel.map((e) => joinPath(f.path, e.name))));
           await loadDir(tab, f.path);
           break;
         }
@@ -1341,7 +1391,10 @@
       const have = (await api().UploadConflicts(tab.id, paths, dir)) || [];
       if (have.length && !(await confirmDialog('Ghi đè trên server?',
         `${dir} đã có: ${have.join(', ')}. Tải lên sẽ ghi đè các file trùng tên.`, 'Ghi đè', true))) return;
-      onTransfer(await api().Upload(tab.id, paths, dir));
+      const x = await api().Upload(tab.id, paths, dir);
+      F.retry.set(x.id, { tab, run: () => uploadPaths(tab, paths, dir) });
+      onTransfer(x);
+      retryAsRoot(F.xfers.get(x.id));
     } catch (e) {
       toast(errText(e), true);
     }
@@ -1353,10 +1406,37 @@
       if (!dir) return;
       F.lastDownload = dir;
       pref('lb.downloadDir', dir);
-      onTransfer(await api().Download(tab.id, paths, dir));
+      const x = await api().Download(tab.id, paths, dir);
+      F.retry.set(x.id, { tab, run: () => startDownload(tab, paths, dir) });
+      onTransfer(x);
+      retryAsRoot(F.xfers.get(x.id));
     } catch (e) {
       toast(errText(e), true);
     }
+  }
+
+  async function startDownload(tab, paths, dir) {
+    try {
+      const x = await api().Download(tab.id, paths, dir);
+      onTransfer(x);
+    } catch (e) {
+      toast(errText(e), true);
+    }
+  }
+
+  // retryAsRoot starts a transfer refused for lack of permission again,
+  // as root, once the person gives the sudo password. The failure can be
+  // reported before the call that started it returns, so both call this.
+  async function retryAsRoot(x) {
+    const r = x && F.retry.get(x.id);
+    if (!r || x.state === 'running') return;
+    F.retry.delete(x.id);
+    if (x.state !== 'failed' || !/không có quyền/i.test(x.message || '')) return;
+    if (!S.tabs.has(r.tab.id) || fstate(r.tab).root || !(await elevate(r.tab))) return;
+    F.xfers.delete(x.id);
+    renderXfers();
+    if (r.tab === S.tabs.get(S.active)) loadDir(r.tab, fstate(r.tab).path, true);
+    r.run();
   }
 
   function onTransfer(x) {
@@ -1365,6 +1445,7 @@
     if (old && (old.state !== 'running' || old.done > x.done)) return;
     const now = Date.now();
     F.xfers.set(x.id, { ...x, t0: old ? old.t0 : now, t: now });
+    if (x.state !== 'running') retryAsRoot(F.xfers.get(x.id));
     if (x.state === 'done' && x.kind === 'upload') {
       const tab = S.tabs.get(x.tab_id);
       if (tab && tab.files && tab.files.path === x.dest && isConnected(tab)) loadDir(tab, x.dest, true);
@@ -1433,6 +1514,7 @@
   function bindFiles() {
     $('files-toggle').addEventListener('click', () => toggleFiles());
     $('files-close').addEventListener('click', () => toggleFiles(false));
+    $('files-root').addEventListener('click', toggleRoot);
     $('files-tools').addEventListener('click', (e) => {
       const b = e.target.closest('button[data-act]');
       if (b && !b.disabled) fileAction(b.dataset.act);

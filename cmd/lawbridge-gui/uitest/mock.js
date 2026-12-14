@@ -22,6 +22,7 @@
     pickResult: '', // what the key file dialog returns ('' = cancelled)
     pickFiles: [], // what the upload dialog returns
     pickDir: '', // what the download folder dialog returns
+    asRoot: false, // FilesSudo was called; /root opens only then
     fs: {
       '/home/me': [
         { name: 'logs', dir: true, link: false, size: 0, mode: 'drwxr-xr-x', mtime: 1765000000000 },
@@ -29,6 +30,7 @@
         { name: 'b.tar.gz', dir: false, link: false, size: 5 << 20, mode: '-rw-r--r--', mtime: 1765000000000 },
       ],
       '/home/me/logs': [],
+      '/root': [{ name: 'secret', dir: false, link: false, size: 10, mode: '-rw-------', mtime: 1765000000000 }],
       '/home': [{ name: 'me', dir: true, link: false, size: 0, mode: 'drwxr-xr-x', mtime: 1765000000000 }],
     },
     sessions: [
@@ -138,7 +140,8 @@
       record('ListDir', id, p);
       const path = p === '' ? '/home/me' : p.replace(/\/[^/]+\/\.\.$/, '') || '/';
       if (!T.fs[path]) throw `${path} không tồn tại`;
-      return { path, entries: T.fs[path].slice() };
+      if (path === '/root' && !T.asRoot) throw 'Không có quyền mở /root';
+      return { path, entries: T.fs[path].slice(), root: T.asRoot };
     },
     MakeDir: async (id, p) => {
       record('MakeDir', id, p);
@@ -162,6 +165,14 @@
       record('Download', id, remote, dir);
       T.lastXfer = 'x' + (++n);
       return { id: T.lastXfer, tab_id: id, kind: 'download', name: remote[0], dest: dir, done: 0, total: 100, files: 0, state: 'running' };
+    },
+    FilesSudo: async (id) => {
+      record('FilesSudo', id);
+      T.asRoot = true;
+    },
+    FilesUser: async (id) => {
+      record('FilesUser', id);
+      T.asRoot = false;
     },
     CancelTransfer: async (...a) => record('CancelTransfer', ...a),
     PickUploadFiles: async () => T.pickFiles,

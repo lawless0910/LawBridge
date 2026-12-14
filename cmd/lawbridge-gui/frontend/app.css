@@ -413,3 +413,7 @@ input[type=number]::-webkit-inner-spin-button { opacity: .4; }
 .pane-multi { display: flex; align-items: center; gap: 5px; color: var(--warn); font-size: 11.5px; cursor: pointer; flex: none; }
 .stage.grid .term { position: relative; inset: auto; flex: 1; min-height: 0; margin: 4px 2px 2px 8px; visibility: visible; }
 .stage.grid .welcome { display: none; }
+.files-root { width: auto; padding: 0 7px; gap: 4px; font-size: 11.5px; color: var(--text-3); display: inline-flex; align-items: center; }
+.files-root .ico { width: 13px; height: 13px; }
+.files-root.on { color: var(--warn); background: rgba(240, 180, 41, 0.14); }
+.files-root:disabled { opacity: .35; cursor: default; }
