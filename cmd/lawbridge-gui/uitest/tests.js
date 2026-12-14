@@ -503,6 +503,31 @@
     ok(!$('side-servers').hidden && $('tools').hidden, 'server list back');
   });
 
+  test('a card not in the configuration is edited in place, joining it on the first edit', async () => {
+    $('side-tab-tools').click();
+    $('tool-net').click();
+    const item = (n) => $('net-list').querySelector(`[data-name="${n}"]`);
+    await until(() => calls('NetOpen').length === 2 && item('eth1'), 'listing');
+    item('eth1').click();
+    const mode = $('net-edit').querySelector('select');
+    ok(mode, 'fields shown without a button');
+    ok($('net-edit').textContent.includes('không có tín hiệu'), 'no carrier noted');
+    eq(mode.value, 'off', 'no address now: IPv4 off');
+    ok($('net-apply').disabled && item('eth1').textContent.includes('chưa cấu hình'), 'looking changes nothing');
+    mode.value = 'dhcp';
+    mode.dispatchEvent(new Event('change'));
+    ok(!$('net-apply').disabled && item('eth1').textContent.includes('mới'), 'joined on the first edit');
+    $('net-apply').click();
+    await until(() => $('net-review').open, 'preview');
+    const want = calls('NetPreview').at(-1).args[1];
+    eq(want.map((f) => [f.name, f.dhcp4]), [['eth0', false], ['eth1', true]], 'sent');
+    $('net-review').close('cancel');
+    await sleep(20);
+    $('net-dialog').close();
+    await until(() => calls('NetClose').length === 2, 'NetClose');
+    $('side-tab-servers').click();
+  });
+
   test('a folder refused for lack of permission opens as root after sudo', async () => {
     const id = T.lastTab;
     $('side-tab-files').click();

@@ -1606,7 +1606,7 @@
     $('tools-msg').textContent = t ? 'Tab này chưa kết nối.' : 'Mở một tab SSH để dùng công cụ.';
   }
 
-  const N = { tab: null, info: null, draft: [], sel: '', busy: false, showAll: false, named: new Set(), statusErr: false };
+  const N = { tab: null, info: null, draft: [], sel: '', busy: false, showAll: false, named: new Set(), statusErr: false, phantom: new Map(), editing: null };
 
   const KIND_TEXT = { ethernet: 'Ethernet', bond: 'Bond', vlan: 'VLAN', bridge: 'Bridge', wifi: 'Wi-Fi', loopback: 'Loopback', other: 'Khác' };
   const BOND_MODES = [['active-backup', 'active-backup (dự phòng)'], ['802.3ad', '802.3ad (LACP)'], ['balance-rr', 'balance-rr'],
@@ -1647,7 +1647,7 @@
   async function openNet() {
     const tab = S.tabs.get(S.active);
     if (!isConnected(tab)) return;
-    Object.assign(N, { tab, info: null, draft: [], sel: '', busy: false, named: new Set() });
+    Object.assign(N, { tab, info: null, draft: [], sel: '', busy: false, named: new Set(), phantom: new Map(), editing: null });
     const d = $('net-dialog');
     netStatus('');
     renderNet();
@@ -1693,6 +1693,7 @@
     N.info = info;
     N.draft = clone(info.ifaces);
     N.named = new Set();
+    N.phantom = new Map();
     const items = netItems();
     if (!items.some((x) => x.name === N.sel)) {
       const ssh = items.find((x) => x.name === info.ssh_iface);
@@ -1788,13 +1789,14 @@
   function select(value, options, onChange) {
     const s = h('select', { class: 'input' }, options.map(([v, t]) => h('option', { value: v, text: t })));
     s.value = value;
-    s.addEventListener('change', () => { onChange(s.value); renderNet(); });
+    s.addEventListener('change', () => { adoptEditing(); onChange(s.value); renderNet(); });
     return s;
   }
 
   // netTouched follows a typed edit without rebuilding the editor (focus
   // stays where it is).
   function netTouched() {
+    adoptEditing();
     if (N.statusErr) netStatus('');
     renderNetList();
     renderNetFoot();
@@ -1803,6 +1805,7 @@
   function renderNetEdit() {
     const box = $('net-edit');
     box.replaceChildren();
+    N.editing = null;
     if (!N.info) return;
     const name = N.sel;
     if (!name) {
@@ -1847,25 +1850,49 @@
         } }, 'Bỏ khỏi ' + own.name)));
       return;
     }
-    if (!f) {
-      if (kind !== 'ethernet') {
-        box.append(netMsg(kind === 'other' ? 'Card ảo do phần mềm khác tạo (docker, VM…): công cụ không cấu hình loại này.'
-          : 'Card này không có trong cấu hình đã lưu (có thể được tạo bằng tay) và sẽ mất khi khởi động lại.'));
+    if (l && kind === 'ethernet' && !l.carrier) {
+      box.append(netMsg('Card không có tín hiệu (chưa cắm dây hoặc đầu bên kia tắt): vẫn cấu hình được, có hiệu lực khi có tín hiệu.'));
+    }
+    let cur = f;
+    if (!cur) {
+      if (kind === 'other' || kind === 'wifi' || !l) {
+        box.append(netMsg(kind === 'wifi' ? 'Card Wi-Fi: công cụ chưa cấu hình Wi-Fi.' : 'Card ảo do phần mềm khác tạo (docker, VM…): công cụ không cấu hình loại này.'));
         return;
       }
-      box.append(netMsg('Card này chưa được cấu hình.'),
-        h('div', { class: 'net-del' }, h('button', { class: 'btn btn-primary', type: 'button', onclick: () => {
-          N.draft.push(Object.assign(blankIface(name, 'ethernet'), { _m4: 'dhcp', dhcp4: true }));
-          renderNet();
-        } }, 'Cấu hình card này')));
-      return;
+      box.append(netMsg('Card này chưa có trong cấu hình đã lưu; dưới đây là cấu hình nó đang chạy. Sửa gì thì card được thêm vào cấu hình khi áp dụng.'));
+      cur = phantomOf(name);
     }
-    editIface(box, f, hv);
+    N.editing = cur;
+    editIface(box, cur, hv);
+  }
+
+  // phantomOf is where a card the saved configuration does not cover
+  // starts from: how it runs now. It joins the draft on its first edit
+  // (adoptEditing), so looking at it changes nothing.
+  function phantomOf(name) {
+    if (N.phantom.has(name)) return N.phantom.get(name);
+    const l = linkOf(name);
+    const f = blankIface(name, l.kind);
+    const addrs = l.addrs || [];
+    if (l.dhcp4) f.dhcp4 = true;
+    else f.addrs.push(...addrs.filter((a) => !isV6(a)));
+    if (l.dhcp6) f.dhcp6 = true;
+    else f.addrs.push(...addrs.filter(isV6));
+    if (l.kind === 'bond' || l.kind === 'bridge') f.members = N.info.links.filter((x) => x.master === name).map((x) => x.name);
+    if (l.kind === 'bond') Object.assign(f, { bond_mode: BOND_MODES.some(([m]) => m === l.detail) ? l.detail : 'active-backup', bond_miimon: 100 });
+    if (l.kind === 'vlan') Object.assign(f, { vlan_link: l.vlan_link || '', vlan_id: l.vlan_id || 0 });
+    N.phantom.set(name, f);
+    return f;
+  }
+
+  function adoptEditing() {
+    const f = N.editing;
+    if (f && !N.draft.includes(f) && N.phantom.get(f.name) === f) N.draft.push(f);
   }
 
   function editIface(box, f, hv) {
     const grid = (...kids) => h('div', { class: 'net-grid' }, ...kids);
-    if (!hv) {
+    if (!hv && !linkOf(f.name)) {
       box.append(grid(field('Tên card', textInput(f.name, (v) => {
         const nv = v.trim();
         if (!nv || draftOf(nv) || linkOf(nv)) return;
@@ -1967,14 +1994,14 @@
         textInput(r.to, (v) => { r.to = v.trim(); }, { placeholder: 'Đích, vd: 10.20.0.0/16', 'aria-label': 'Đích' }),
         textInput(r.via, (v) => { r.via = v.trim(); }, { placeholder: 'Qua (next hop)', 'aria-label': 'Qua' }),
         textInput(r.metric || '', (v) => { r.metric = parseInt(v, 10) || 0; }, { type: 'number', min: 0, placeholder: 'Metric', 'aria-label': 'Metric' }),
-        h('button', { class: 'btn btn-ghost btn-square', type: 'button', title: 'Bỏ route này', onclick: () => { f.routes.splice(i, 1); renderNet(); } }, icon('i-x'))));
+        h('button', { class: 'btn btn-ghost btn-square', type: 'button', title: 'Bỏ route này', onclick: () => { adoptEditing(); f.routes.splice(i, 1); renderNet(); } }, icon('i-x'))));
     });
-    routes.append(h('div', null, h('button', { class: 'btn btn-ghost', type: 'button', onclick: () => { f.routes.push({ to: '', via: '', metric: 0 }); renderNet(); } }, icon('i-plus'), 'Thêm route')));
+    routes.append(h('div', null, h('button', { class: 'btn btn-ghost', type: 'button', onclick: () => { adoptEditing(); f.routes.push({ to: '', via: '', metric: 0 }); renderNet(); } }, icon('i-plus'), 'Thêm route')));
     box.append(routes);
 
     const kept = (hv && hv.kept) || [];
     if (kept.length) box.append(h('p', { class: 'net-kept', text: 'Giữ nguyên, công cụ không sửa: ' + kept.join(', ') }));
-    if (['bond', 'vlan', 'bridge'].includes(f.kind)) {
+    if (['bond', 'vlan', 'bridge'].includes(f.kind) && N.draft.includes(f)) {
       box.append(h('div', { class: 'net-del' }, h('button', { class: 'btn', type: 'button', 'data-act': 'delete', onclick: () => deleteVirtual(f) }, icon('i-trash'), 'Xoá ' + f.name)));
     }
   }
@@ -1987,6 +2014,7 @@
   }
 
   function toggleMember(f, n, on) {
+    adoptEditing();
     f.members = (f.members || []).filter((m) => m !== n);
     if (on) {
       f.members.push(n);

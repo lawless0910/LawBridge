@@ -140,9 +140,13 @@ này (hoặc riêng file .exe) sang máy cần dùng rồi làm theo các bướ
     chạy trên server của tab đang chọn và cần sudo: sudo cần mật khẩu thì
     LawBridge hỏi một lần khi mở (không lưu lại).
   - Bên trái là các card mạng của server: card nào đang giữ kết nối SSH có
-    nhãn "SSH"; card chưa được cấu hình có nhãn "chưa cấu hình". Bấm vào một
-    card để xem và sửa: DHCP hoặc IP tĩnh (IPv4, IPv6), gateway, DNS, search
-    domain, MTU, route tĩnh.
+    nhãn "SSH"; card chưa có trong file cấu hình có nhãn "chưa cấu hình".
+    Bấm vào một card để xem và sửa: DHCP hoặc IP tĩnh (IPv4, IPv6), gateway,
+    DNS, search domain, MTU, route tĩnh. Card chưa cấu hình cũng sửa được
+    ngay: các ô điền sẵn theo cách card đang chạy, sửa gì thì card được thêm
+    vào cấu hình khi áp dụng (chỉ xem thì không đổi gì). Card chưa cắm dây
+    vẫn cấu hình được, có hiệu lực khi có tín hiệu. Card Wi-Fi và card của
+    docker/máy ảo thì không sửa ở đây.
   - Nút "+ Bond", "+ VLAN", "+ Bridge" tạo card ảo mới. Bond: chọn card
     thành viên và chế độ (active-backup, 802.3ad/LACP, ...). VLAN: chọn card
     gốc và VLAN ID. Bridge: chọn card thành viên, bật/tắt STP. Card đã vào
