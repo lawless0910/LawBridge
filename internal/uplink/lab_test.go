@@ -306,15 +306,15 @@ func (l *labVM) testDnfPodman(t *testing.T) {
 	}
 	sid := s.ID
 	out := l.root(t, "stat -c '%a %U:%G %n' /etc/dnf/dnf.conf /etc/yum.repos.d/lab.repo /etc/containers/containers.conf.d "+
-		"/etc/containers/containers.conf.d/99-lawbridge.conf; echo ---; cat /etc/dnf/dnf.conf; echo; echo ---; "+
-		"cat /etc/yum.repos.d/lab.repo; echo ---; cat /etc/containers/containers.conf.d/99-lawbridge.conf; echo ---; "+
+		"/etc/containers/containers.conf.d/99-proxy.conf; echo ---; cat /etc/dnf/dnf.conf; echo; echo ---; "+
+		"cat /etc/yum.repos.d/lab.repo; echo ---; cat /etc/containers/containers.conf.d/99-proxy.conf; echo ---; "+
 		"ls /var/lib/lawbridge/backup/"+sid)
 	port := strconv.Itoa(s.Port)
 	for _, want := range []string{
 		"600 root:root /etc/dnf/dnf.conf", // the token is in it
 		"644 root:root /etc/yum.repos.d/lab.repo",
 		"755 root:root /etc/containers/containers.conf.d",
-		"600 root:root /etc/containers/containers.conf.d/99-lawbridge.conf",
+		"600 root:root /etc/containers/containers.conf.d/99-proxy.conf",
 		"[main]\n# BEGIN lawbridge " + sid + "\nproxy=http://127.0.0.1:" + port + "\nproxy_username=lawbridge\nproxy_password=",
 		"proxy_auth_method=basic\n# END lawbridge " + sid + "\ngpgcheck=1\ninstallonly_limit=3\nbest=True\n",
 		"[internal]\n# BEGIN lawbridge " + sid + "\nproxy=\n# END lawbridge " + sid + "\nname=Internal",
@@ -532,8 +532,8 @@ func (l *labVM) testReboot(t *testing.T, crash bool) {
 
 const (
 	guardPath   = "/usr/local/sbin/lawbridge-guard"
-	aptFile     = "/etc/apt/apt.conf.d/99lawbridge"
-	profileFile = "/etc/profile.d/zz-lawbridge.sh"
+	aptFile     = "/etc/apt/apt.conf.d/99proxy"
+	profileFile = "/etc/profile.d/zz-proxy.sh"
 	// privateName is allowed by the lab policy but resolves to a private
 	// address (labResolver), so the proxy must still refuse it.
 	privateName = "private.lawbridge-lab.test"

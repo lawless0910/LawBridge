@@ -325,7 +325,7 @@ func TestUninstall(t *testing.T) {
 
 func TestStatusAndSweep(t *testing.T) {
 	ctx := context.Background()
-	st, err := GuardStatus(ctx, hostClient(t, &fakeHost{guardOut: "SESSION none\nLEFTOVER apt|create|/etc/apt/apt.conf.d/99lawbridge\nCLEAN no\n"}))
+	st, err := GuardStatus(ctx, hostClient(t, &fakeHost{guardOut: "SESSION none\nLEFTOVER apt|create|/etc/apt/apt.conf.d/99proxy\nCLEAN no\n"}))
 	if err != nil || st.Session != "" || st.Clean || len(st.Leftovers) != 1 {
 		t.Errorf("status = %+v, %v", st, err)
 	}

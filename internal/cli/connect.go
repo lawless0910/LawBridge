@@ -258,9 +258,9 @@ func (e *Env) printReady(t sshx.Target, s *uplink.Session, domains, explicit []s
 	fmt.Fprintf(w, "  ends:    %s; the server then goes back to how it was.\n", ends)
 	switch {
 	case slices.Contains(r.Applied, "apt") && slices.Contains(r.Applied, "shell"):
-		fmt.Fprintln(w, "  On the server, sudo apt update works now. Shells already open: . /etc/profile.d/zz-lawbridge.sh (new ones have it).")
+		fmt.Fprintln(w, "  On the server, sudo apt update works now. Shells already open: . /etc/profile.d/zz-proxy.sh (new ones have it).")
 	case slices.Contains(r.Applied, "shell"):
-		fmt.Fprintln(w, "  On the server, shells already open: . /etc/profile.d/zz-lawbridge.sh (new ones have it).")
+		fmt.Fprintln(w, "  On the server, shells already open: . /etc/profile.d/zz-proxy.sh (new ones have it).")
 	}
 }
 

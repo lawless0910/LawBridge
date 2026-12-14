@@ -186,7 +186,7 @@ func (h *Host) guard(e *sshtest.Exec) uint32 {
 		h.running = false
 		h.mu.Unlock()
 	}()
-	io.WriteString(e.Stdout, "WARN apt apt without sudo (apt list, apt-cache) cannot read /etc/apt/apt.conf.d/99lawbridge while the session is open\n")
+	io.WriteString(e.Stdout, "WARN apt apt without sudo (apt list, apt-cache) cannot read /etc/apt/apt.conf.d/99proxy while the session is open\n")
 	if h.Probe != nil {
 		port, _ := strconv.Atoi(hs["port"])
 		if err := h.Probe(port, hs["token"]); err != nil {

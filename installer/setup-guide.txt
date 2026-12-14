@@ -114,7 +114,7 @@ này (hoặc riêng file .exe) sang máy cần dùng rồi làm theo các bướ
   - Bật xong, tab in ra các domain được phép và giờ tự tắt. "sudo apt
     update" và "sudo apt install" dùng được ngay. Shell mở sau đó tự có
     biến proxy cho curl, wget...; shell đang mở thì chạy:
-        . /etc/profile.d/zz-lawbridge.sh
+        . /etc/profile.d/zz-proxy.sh
   - Chỉ đi được tới các domain được phép. Mặc định đó là kho apt của
     Ubuntu hoặc Debian, theo distro của server. Muốn thêm domain, sửa file
     config.yaml trong thư mục dữ liệu (mục 8).

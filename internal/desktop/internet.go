@@ -353,9 +353,9 @@ func (t *tab) printReady(gen int, s *uplink.Session) {
 	if idle := s.IdleTimeout(); idle > 0 {
 		lines = append(lines, dim(fmt.Sprintf("[Internet] Tự tắt sau %v không dùng, hoặc khi đóng tab/ngắt kết nối; server sẽ trở về như cũ.", idle)))
 	}
-	hint := "[Internet] sudo apt update dùng được ngay. Shell đang mở chưa có biến proxy: chạy  . /etc/profile.d/zz-lawbridge.sh  (shell mới tự có)."
+	hint := "[Internet] sudo apt update dùng được ngay. Shell đang mở chưa có biến proxy: chạy  . /etc/profile.d/zz-proxy.sh  (shell mới tự có)."
 	if !contains(r.Applied, "apt") {
-		hint = "[Internet] Shell đang mở chưa có biến proxy: chạy  . /etc/profile.d/zz-lawbridge.sh  (shell mới tự có)."
+		hint = "[Internet] Shell đang mở chưa có biến proxy: chạy  . /etc/profile.d/zz-proxy.sh  (shell mới tự có)."
 	}
 	if !contains(r.Applied, "shell") {
 		hint = ""

@@ -376,13 +376,13 @@ Mỗi module có 4 hàm: `detect` (module có áp dụng được trên máy nà
 
 **`shell`** — mọi distro.
 - Apply:
-  - `/etc/profile.d/zz-lawbridge.sh` (0644, **không chứa token**). File này chỉ làm hai việc: nếu đọc được `/run/lawbridge/env.$(id -u)` thì `source` nó; với shell tương tác thì in một dòng banner `[lawbridge] internet qua <user>@<client> đến HH:MM`.
+  - `/etc/profile.d/zz-proxy.sh` (0644, **không chứa token**). File này chỉ làm hai việc: nếu đọc được `/run/lawbridge/env.$(id -u)` thì `source` nó; với shell tương tác thì in một dòng banner `[lawbridge] internet qua <user>@<client> đến HH:MM`.
   - `/run/lawbridge/env.<uid>` (0400, owner = uid) cho mỗi UID được phép, chứa `export http_proxy https_proxy HTTP_PROXY HTTPS_PROXY no_proxy NO_PROXY`.
 - Revert: xoá cả hai.
 
 **`apt`** — Debian / Ubuntu / Proxmox.
 - Apply:
-  - Ghi `/etc/apt/apt.conf.d/99lawbridge` gồm `Acquire::http::Proxy` và `Acquire::https::Proxy`.
+  - Ghi `/etc/apt/apt.conf.d/99proxy` gồm `Acquire::http::Proxy` và `Acquire::https::Proxy`.
   - Với mỗi host repo nội bộ, thêm `Acquire::http::Proxy::<host> "DIRECT";` (và tương tự cho https). Host repo lấy từ `sources.list`, `sources.list.d/*.list` và `*.sources` (deb822). Host được coi là nội bộ khi resolve ra IP private hoặc tên không có dấu chấm.
 - Revert: xoá file.
 
@@ -397,7 +397,7 @@ Mỗi module có 4 hàm: `detect` (module có áp dụng được trên máy nà
 **`yum`** — EL7/OL7. Giống `dnf` nhưng trên file `/etc/yum.conf`.
 
 **`podman`** — máy có podman.
-- Apply: ghi `/etc/containers/containers.conf.d/99-lawbridge.conf` với nội dung:
+- Apply: ghi `/etc/containers/containers.conf.d/99-proxy.conf` với nội dung:
   - `[engine] env = ["HTTP_PROXY=…", "HTTPS_PROXY=…", "NO_PROXY=…"]`
   - `[containers] http_proxy = false` — để container tạo ra trong phiên không mang theo biến proxy sẽ chết sau khi ngắt.
 - Podman không hỗ trợ thư mục drop-in → skip module, kèm WARN.
@@ -406,7 +406,7 @@ Mỗi module có 4 hàm: `detect` (module có áp dụng được trên máy nà
 **`docker`** — máy có dockerd.
 - Chỉ apply khi có `--apply docker` **và** thoả một trong hai: live-restore đang bật, hoặc có `restart_ok=1`.
 - Apply:
-  - Drop-in `/run/systemd/system/docker.service.d/99-lawbridge.conf` với nội dung `[Service]` + `EnvironmentFile=/run/lawbridge/docker.env` (file env mode 0600).
+  - Drop-in `/run/systemd/system/docker.service.d/99-proxy.conf` với nội dung `[Service]` + `EnvironmentFile=/run/lawbridge/docker.env` (file env mode 0600).
   - Chạy `systemctl daemon-reload`, rồi restart docker.
 - Revert: xoá drop-in và file env, `daemon-reload`, restart docker (cùng điều kiện như lúc apply).
 
@@ -600,7 +600,7 @@ Chạy cho mỗi distro Tier 1, trên VM thật hoặc container có systemd (Pr
 | Handshake độc: `port=1;id`, `apply=shell;id`, một dòng 10KB | `ERR`, không có thay đổi nào trên server |
 | Sửa một byte trong guard | `connect` từ chối |
 | `firewall-cmd --reload` hoặc `nft delete table inet lawbridge` trong lúc phiên chạy | rule được dựng lại trong ≤ 30s |
-| `ps aux`, `systemctl show lawbridge-session`, đọc `/etc/profile.d/zz-lawbridge.sh` bằng user thường | không thấy token |
+| `ps aux`, `systemctl show lawbridge-session`, đọc `/etc/profile.d/zz-proxy.sh` bằng user thường | không thấy token |
 
 **5. Unit test**
 - Go: policy (bảng host/IP/port), parser config, state machine của phiên.

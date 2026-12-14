@@ -329,10 +329,10 @@ func TestHostKeyNeedsYes(t *testing.T) {
 }
 
 func TestStatusAndSweepLeftovers(t *testing.T) {
-	s := newServer(t, &uplinktest.Host{Installed: true, Leftovers: []string{"apt|file|/etc/apt/apt.conf.d/99lawbridge"}})
+	s := newServer(t, &uplinktest.Host{Installed: true, Leftovers: []string{"apt|file|/etc/apt/apt.conf.d/99proxy"}})
 	known(t, s)
 	code, out, _ := s.run("pw\n", "status", s.target)
-	if code != ExitOK || !strings.Contains(out, "leftovers: apt|file|/etc/apt/apt.conf.d/99lawbridge (lawbridge sweep "+s.target+" removes them)") {
+	if code != ExitOK || !strings.Contains(out, "leftovers: apt|file|/etc/apt/apt.conf.d/99proxy (lawbridge sweep "+s.target+" removes them)") {
 		t.Errorf("status: exit %d\n%s", code, out)
 	}
 	code, out, _ = s.run("pw\n", "sweep", s.target)

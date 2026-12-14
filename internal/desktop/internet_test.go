@@ -186,7 +186,7 @@ func TestInternetInstallsGuardThenTurnsOnAndOff(t *testing.T) {
 	}
 	e.ui.waitOutput(e.tab, "[Internet] Đã bật")
 	e.ui.waitOutput(e.tab, "[lawbridge] apt: apt without sudo")
-	e.ui.waitOutput(e.tab, ". /etc/profile.d/zz-lawbridge.sh")
+	e.ui.waitOutput(e.tab, ". /etc/profile.d/zz-proxy.sh")
 	if e.m.InternetActive() != 1 {
 		t.Errorf("InternetActive = %d", e.m.InternetActive())
 	}

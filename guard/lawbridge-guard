@@ -42,13 +42,15 @@ readonly MLOCK=$RUN/manifest.lock
 readonly STASH=$RUN/handshake # .<session>: start hands the handshake to session
 readonly SESSION_FILE=$RUN/session
 readonly REVERTED_FLAG=$RUN/reverted
-readonly PROFILE_FILE=/etc/profile.d/zz-lawbridge.sh
-readonly APT_FILE=/etc/apt/apt.conf.d/99lawbridge
+readonly PROFILE_FILE=/etc/profile.d/zz-proxy.sh
+readonly APT_FILE=/etc/apt/apt.conf.d/99proxy
 readonly DNF_CONF=/etc/dnf/dnf.conf
 readonly YUM_CONF=/etc/yum.conf
 readonly REPO_DIR=/etc/yum.repos.d
 readonly PODMAN_DIR=/etc/containers/containers.conf.d
-readonly PODMAN_FILE=$PODMAN_DIR/99-lawbridge.conf
+readonly PODMAN_FILE=$PODMAN_DIR/99-proxy.conf
+# Names older guards used; a crashed session of theirs may have left one.
+readonly OLD_FILES="/etc/profile.d/zz-lawbridge.sh /etc/apt/apt.conf.d/99lawbridge $PODMAN_DIR/99-lawbridge.conf"
 readonly UNIT=lawbridge-session
 readonly NFT_TABLE='inet lawbridge'
 readonly IPT_CHAIN=LAWBRIDGE
@@ -1077,7 +1079,12 @@ cmd_status() {
 			say "LEFTOVER $(cut -d'|' -f2,3,4 <<<"$line")"
 			clean=no
 		done <"$MANIFEST"
-		for f in "$PROFILE_FILE" "$APT_FILE" "$PODMAN_FILE" "$RUN"/env.*; do
+		# The names are generic: such a file is ours only if it says so.
+		for f in "$PROFILE_FILE" "$APT_FILE" "$PODMAN_FILE"; do
+			[[ -f $f ]] && grep -q lawbridge "$f" 2>/dev/null && { say "LEFTOVER file $f"; clean=no; }
+		done
+		# shellcheck disable=SC2086 # OLD_FILES is a list
+		for f in $OLD_FILES "$RUN"/env.*; do
 			[[ -e $f ]] && { say "LEFTOVER file $f"; clean=no; }
 		done
 		for f in "$DNF_CONF" "$YUM_CONF" "$REPO_DIR"/*.repo; do
