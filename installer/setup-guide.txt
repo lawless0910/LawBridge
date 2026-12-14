@@ -98,8 +98,9 @@ này (hoặc riêng file .exe) sang máy cần dùng rồi làm theo các bướ
   - Gõ một lần cho nhiều máy: bấm nút hai ô vuông cạnh dấu + trên thanh tab
     (hoặc Ctrl+Shift+M). Các tab đang kết nối được tick sẵn; bỏ tick tab nào
     không muốn điều khiển. Gõ ở một tab đã tick thì phím được gửi tới mọi
-    tab đã tick. Khi chế độ này bật, có thanh màu vàng ở trên và viền vàng
-    quanh terminal. Tắt bằng nút "Tắt" hoặc Ctrl+Shift+M. Cẩn thận: lệnh sẽ
+    tab đã tick. Khi chế độ này bật, các terminal được chia ô để thấy hết các
+    máy cùng lúc; mỗi ô có ô tick "Gõ chung", và có thanh màu vàng ở trên.
+    Bấm vào ô nào để gõ ở máy đó. Tắt bằng nút "Tắt" hoặc Ctrl+Shift+M. Cẩn thận: lệnh sẽ
     chạy trên tất cả các máy đã chọn.
   - Thoát LawBridge khi còn phiên SSH đang mở: app hỏi lại, vì thoát sẽ đóng
     tất cả các phiên.
@@ -107,8 +108,10 @@ này (hoặc riêng file .exe) sang máy cần dùng rồi làm theo các bướ
 
 7. DUYỆT FILE, TẢI LÊN / TẢI VỀ (SFTP)
 
-  - Bấm nút hình thư mục trên thanh tab (hoặc Ctrl+Shift+E): bảng file của
-    server ở tab đang chọn hiện bên trái terminal, bắt đầu từ thư mục home.
+  - Bấm tab "File (SFTP)" ở đầu cột bên trái, nút hình thư mục trên thanh tab,
+    hoặc Ctrl+Shift+E: bảng file của server ở tab đang chọn thay chỗ danh sách
+    server trong cột trái, bắt đầu từ thư mục home. Bấm tab "Server" để quay
+    lại danh sách server.
     Mỗi tab nhớ thư mục riêng của nó.
   - Bấm đúp vào thư mục để mở, Backspace để lên thư mục cha, hoặc gõ đường
     dẫn vào ô phía trên rồi Enter. Ctrl/Shift + bấm để chọn nhiều mục.

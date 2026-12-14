@@ -303,12 +303,18 @@
   // showTerm makes el the only visible terminal, including one whose tab
   // is still being created.
   function showTerm(el) {
-    for (const t of $('stage').querySelectorAll('.term')) t.classList.toggle('active', t === el);
+    for (const t of $('stage').querySelectorAll('.term')) {
+      t.classList.toggle('active', t === el);
+      t.parentElement.classList.toggle('active', t === el);
+    }
   }
 
   async function openTab(req) {
+    // A pane holds the terminal and, when panes are tiled (multi mode),
+    // a title bar with the tab's state and its multi checkbox.
     const el = h('div', { class: 'term' });
-    $('stage').append(el);
+    const pane = h('div', { class: 'pane' }, el);
+    $('stage').append(pane);
     showStage(true);
     showTerm(el);
 
@@ -333,13 +339,13 @@
       st = await api().Connect({ ...req, cols: term.cols, rows: term.rows });
     } catch (e) {
       term.dispose();
-      el.remove();
+      pane.remove();
       if (S.tabs.has(S.active)) activate(S.active);
       else showStage(S.tabs.size > 0);
       throw e;
     }
     const tab = {
-      id: st.id, req, state: st, el, term, fit,
+      id: st.id, req, state: st, el, pane, term, fit,
       btn: null, dot: null, label: null,
       queue: [], sending: false,
       multi: false,
@@ -359,6 +365,16 @@
 
   function wireTerminal(tab) {
     const { term, el } = tab;
+    tab.paneDot = h('span', { class: 'dot' });
+    tab.paneTitle = h('span', { class: 'pane-title' });
+    tab.paneCheck = h('input', {
+      type: 'checkbox', class: 'tab-multi', title: 'Gửi phím gõ tới máy này', 'aria-label': 'Gửi phím gõ tới máy này',
+      onchange: (e) => { tab.multi = e.target.checked; renderTabs(); },
+    });
+    tab.pane.prepend(h('div', { class: 'pane-head', onclick: () => activate(tab.id) },
+      tab.paneDot, tab.paneTitle, h('label', { class: 'pane-multi', onclick: (e) => e.stopPropagation() }, tab.paneCheck, 'Gõ chung')));
+    // With panes tiled, clicking into one makes its tab the active one.
+    el.addEventListener('focusin', () => { if (S.active !== tab.id) activate(tab.id); });
     term.onData((d) => sendInput(tab, d, false));
     term.onBinary((d) => sendInput(tab, d, true));
     term.onResize(({ cols, rows }) => {
@@ -489,7 +505,7 @@
     tab.queue.length = 0;
     api().CloseTab(id).catch(() => {});
     tab.term.dispose();
-    tab.el.remove();
+    tab.pane.remove();
     if (tab.btn) tab.btn.remove();
     if (S.active === id) {
       S.active = null;
@@ -610,8 +626,14 @@
       tab.mcheck.hidden = !S.multi;
       tab.mcheck.checked = tab.multi;
       tab.btn.classList.toggle('in-multi', S.multi && tab.multi);
+      tab.paneDot.className = 'dot ' + (s.state || '');
+      tab.paneTitle.textContent = s.title;
+      tab.paneCheck.checked = tab.multi;
+      tab.pane.classList.toggle('ticked', S.multi && tab.multi);
+      tab.pane.style.order = String(S.order.indexOf(id));
     }
     renderMulti();
+    layoutPanes();
   }
 
   // ------------------------------------------------------------ multi mode
@@ -626,6 +648,24 @@
     renderTabs();
     const tab = S.tabs.get(S.active);
     if (tab) tab.term.focus();
+  }
+
+  // In multi mode the open tabs are tiled, so every server can be seen
+  // while typing once for all of them.
+  let paneLayout = '';
+  function layoutPanes() {
+    const n = S.order.length;
+    const grid = S.multi && n > 1;
+    const cols = grid ? Math.ceil(Math.sqrt(n)) : 1;
+    const rows = grid ? Math.ceil(n / cols) : 1;
+    const key = grid ? `${cols}x${rows}:${S.order.join()}` : '';
+    if (key === paneLayout) return;
+    paneLayout = key;
+    const st = $('stage');
+    st.classList.toggle('grid', grid);
+    st.style.gridTemplateColumns = grid ? `repeat(${cols}, minmax(0, 1fr))` : '';
+    st.style.gridTemplateRows = grid ? `repeat(${rows}, minmax(0, 1fr))` : '';
+    requestAnimationFrame(() => S.tabs.forEach(fitTab));
   }
 
   function renderMulti() {
@@ -1019,12 +1059,26 @@
     return `${p(d.getDate())}/${p(d.getMonth() + 1)}${sameYear ? '' : '/' + String(d.getFullYear()).slice(2)} ${p(d.getHours())}:${p(d.getMinutes())}`;
   }
 
+  // The file browser takes the sidebar's place (Server / File tabs at
+  // its top), so it costs no extra column.
+  function showFilesMode() {
+    const on = F.open;
+    $('files').hidden = !on;
+    $('side-servers').hidden = on;
+    $('app').classList.toggle('files-mode', on);
+    for (const [id, active] of [['side-tab-servers', !on], ['side-tab-files', on]]) {
+      $(id).classList.toggle('active', active);
+      $(id).setAttribute('aria-selected', String(active));
+    }
+    $('files-toggle').classList.toggle('on', on);
+    $('files-toggle').setAttribute('aria-pressed', String(on));
+  }
+
   function toggleFiles(on = !F.open) {
     F.open = on;
     pref('lb.files', on ? '1' : '0');
-    $('files').hidden = !on;
-    $('files-toggle').classList.toggle('on', on);
-    $('files-toggle').setAttribute('aria-pressed', String(on));
+    if (on && $('app').classList.contains('sidebar-hidden')) toggleSidebar(false);
+    showFilesMode();
     requestAnimationFrame(() => S.tabs.forEach(fitTab));
     F.synced = '';
     syncFiles();
@@ -1078,6 +1132,7 @@
     const ok = isConnected(t);
     const f = t ? fstate(t) : null;
     $('files-host').textContent = t ? t.state.target : '';
+    $('files-dot').className = 'dot ' + (t ? t.state.state : '');
     let text = '';
     if (!t) text = 'Mở một tab SSH để duyệt file trên server.';
     else if (!ok) text = 'Tab này chưa kết nối.';
@@ -1428,9 +1483,9 @@
       }, true);
     }
     rt().EventsOn('files:transfer', onTransfer);
-    $('files').hidden = !F.open;
-    $('files-toggle').classList.toggle('on', F.open);
-    $('files-toggle').setAttribute('aria-pressed', String(F.open));
+    $('side-tab-servers').addEventListener('click', () => toggleFiles(false));
+    $('side-tab-files').addEventListener('click', () => toggleFiles(true));
+    showFilesMode();
   }
 
   // ------------------------------------------------------------- status bar

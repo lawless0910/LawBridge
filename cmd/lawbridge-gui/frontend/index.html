@@ -58,6 +58,12 @@
       <span class="brand-version" id="version"></span>
     </header>
 
+    <nav class="side-tabs" role="tablist">
+      <button class="side-tab active" id="side-tab-servers" type="button" role="tab" aria-selected="true"><svg class="ico"><use href="#i-server"/></svg>Server</button>
+      <button class="side-tab" id="side-tab-files" type="button" role="tab" aria-selected="false" title="Duyệt file trên server của tab đang chọn (Ctrl+Shift+E)"><svg class="ico"><use href="#i-folder"/></svg>File (SFTP)</button>
+    </nav>
+
+    <div class="side-servers" id="side-servers">
     <form class="quick" id="quick-form" autocomplete="off">
       <label class="label" for="quick-input">Kết nối nhanh</label>
       <div class="quick-row">
@@ -95,6 +101,36 @@
         <svg class="ico"><use href="#i-folder"/></svg> Thư mục dữ liệu
       </button>
     </footer>
+    </div>
+
+    <div class="files" id="files" hidden aria-label="Duyệt file (SFTP)">
+      <header class="files-head">
+        <span class="dot" id="files-dot"></span>
+        <span class="files-host mono" id="files-host"></span>
+        <button class="btn btn-ghost btn-square btn-xs" id="files-close" type="button" title="Về danh sách server (Ctrl+Shift+E)" aria-label="Về danh sách server"><svg class="ico"><use href="#i-x"/></svg></button>
+      </header>
+      <div class="files-tools" id="files-tools">
+        <button class="btn btn-ghost btn-square btn-xs" data-act="up" type="button" title="Lên thư mục cha (Backspace)"><svg class="ico"><use href="#i-up"/></svg></button>
+        <button class="btn btn-ghost btn-square btn-xs" data-act="home" type="button" title="Thư mục home"><svg class="ico"><use href="#i-home"/></svg></button>
+        <button class="btn btn-ghost btn-square btn-xs" data-act="refresh" type="button" title="Làm mới (F5)"><svg class="ico"><use href="#i-refresh"/></svg></button>
+        <span class="files-sep"></span>
+        <button class="btn btn-ghost btn-square btn-xs" data-act="mkdir" type="button" title="Tạo thư mục"><svg class="ico"><use href="#i-folder-plus"/></svg></button>
+        <button class="btn btn-ghost btn-square btn-xs" data-act="touch" type="button" title="Tạo file trống"><svg class="ico"><use href="#i-file-plus"/></svg></button>
+        <span class="files-sep"></span>
+        <button class="btn btn-ghost btn-square btn-xs" data-act="upload" type="button" title="Tải file lên thư mục này (hoặc kéo thả file vào đây)"><svg class="ico"><use href="#i-upload"/></svg></button>
+        <button class="btn btn-ghost btn-square btn-xs" data-act="download" type="button" title="Tải về máy các mục đã chọn"><svg class="ico"><use href="#i-download"/></svg></button>
+        <span class="files-sep"></span>
+        <button class="btn btn-ghost btn-square btn-xs" data-act="rename" type="button" title="Đổi tên (F2)"><svg class="ico"><use href="#i-edit"/></svg></button>
+        <button class="btn btn-ghost btn-square btn-xs files-danger" data-act="delete" type="button" title="Xoá (Delete)"><svg class="ico"><use href="#i-trash"/></svg></button>
+      </div>
+      <form class="files-path" id="files-path-form" autocomplete="off">
+        <input class="input mono" id="files-path" spellcheck="false" aria-label="Đường dẫn trên server">
+      </form>
+      <div class="files-cols"><span>Tên</span><span>Cỡ</span><span>Sửa lúc</span></div>
+      <div class="files-list" id="files-list" tabindex="0" role="listbox" aria-multiselectable="true"></div>
+      <p class="files-msg" id="files-msg" hidden></p>
+      <div class="xfers" id="xfers"></div>
+    </div>
   </aside>
 
   <main class="main">
@@ -121,35 +157,6 @@
       <button class="btn btn-ghost multi-btn" id="multi-off" type="button">Tắt (Ctrl+Shift+M)</button>
     </div>
     <div class="work">
-    <aside class="files" id="files" hidden aria-label="Duyệt file (SFTP)">
-      <header class="files-head">
-        <svg class="ico" aria-hidden="true"><use href="#i-folder"/></svg>
-        <span class="files-title">Duyệt file (SFTP)</span>
-        <span class="files-host mono" id="files-host"></span>
-        <button class="btn btn-ghost btn-square btn-xs" id="files-close" type="button" title="Đóng (Ctrl+Shift+E)" aria-label="Đóng"><svg class="ico"><use href="#i-x"/></svg></button>
-      </header>
-      <div class="files-tools" id="files-tools">
-        <button class="btn btn-ghost btn-square btn-xs" data-act="up" type="button" title="Lên thư mục cha (Backspace)"><svg class="ico"><use href="#i-up"/></svg></button>
-        <button class="btn btn-ghost btn-square btn-xs" data-act="home" type="button" title="Thư mục home"><svg class="ico"><use href="#i-home"/></svg></button>
-        <button class="btn btn-ghost btn-square btn-xs" data-act="refresh" type="button" title="Làm mới (F5)"><svg class="ico"><use href="#i-refresh"/></svg></button>
-        <span class="files-sep"></span>
-        <button class="btn btn-ghost btn-square btn-xs" data-act="mkdir" type="button" title="Tạo thư mục"><svg class="ico"><use href="#i-folder-plus"/></svg></button>
-        <button class="btn btn-ghost btn-square btn-xs" data-act="touch" type="button" title="Tạo file trống"><svg class="ico"><use href="#i-file-plus"/></svg></button>
-        <span class="files-sep"></span>
-        <button class="btn btn-ghost btn-square btn-xs" data-act="upload" type="button" title="Tải file lên thư mục này (hoặc kéo thả file vào đây)"><svg class="ico"><use href="#i-upload"/></svg></button>
-        <button class="btn btn-ghost btn-square btn-xs" data-act="download" type="button" title="Tải về máy các mục đã chọn"><svg class="ico"><use href="#i-download"/></svg></button>
-        <span class="files-sep"></span>
-        <button class="btn btn-ghost btn-square btn-xs" data-act="rename" type="button" title="Đổi tên (F2)"><svg class="ico"><use href="#i-edit"/></svg></button>
-        <button class="btn btn-ghost btn-square btn-xs files-danger" data-act="delete" type="button" title="Xoá (Delete)"><svg class="ico"><use href="#i-trash"/></svg></button>
-      </div>
-      <form class="files-path" id="files-path-form" autocomplete="off">
-        <input class="input mono" id="files-path" spellcheck="false" aria-label="Đường dẫn trên server">
-      </form>
-      <div class="files-cols"><span>Tên</span><span>Cỡ</span><span>Sửa lúc</span></div>
-      <div class="files-list" id="files-list" tabindex="0" role="listbox" aria-multiselectable="true"></div>
-      <p class="files-msg" id="files-msg" hidden></p>
-      <div class="xfers" id="xfers"></div>
-    </aside>
     <section class="stage" id="stage">
       <div class="welcome" id="welcome">
         <div class="welcome-inner">

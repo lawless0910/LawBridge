@@ -377,6 +377,8 @@
     ok($('files').hidden, 'panel starts closed');
     key(activeTerm().textarea, { key: 'E', code: 'KeyE', ctrlKey: true, shiftKey: true, keyCode: 69 });
     ok(!$('files').hidden, 'Ctrl+Shift+E opens it');
+    ok($('side-servers').hidden && $('app').classList.contains('files-mode'), 'in place of the server list');
+    ok($('side-tab-files').classList.contains('active'), 'File tab active');
     const rows = () => [...$('files-list').children];
     await until(() => rows().length === 3, 'listing');
     eq(calls('ListDir').at(-1).args, [id, ''], 'home first');
@@ -444,6 +446,11 @@
 
     key($('files-list'), { key: 'E', code: 'KeyE', ctrlKey: true, shiftKey: true, keyCode: 69 });
     ok($('files').hidden, 'Ctrl+Shift+E closes it');
+    ok(!$('side-servers').hidden, 'server list back');
+    $('side-tab-files').click();
+    ok(!$('files').hidden, 'File tab opens it');
+    $('side-tab-servers').click();
+    ok($('files').hidden, 'Server tab closes it');
   });
 
   test('multi mode types into every ticked, connected tab', async () => {
@@ -464,6 +471,11 @@
     key(activeTerm().textarea, { key: 'M', code: 'KeyM', ctrlKey: true, shiftKey: true, keyCode: 77 });
     ok(!$('multi-bar').hidden, 'bar shown');
     ok($('app').classList.contains('multi-on'), 'warning outline');
+    ok($('stage').classList.contains('grid'), 'panes tiled');
+    eq($('stage').style.gridTemplateColumns, `repeat(${Math.ceil(Math.sqrt(ids.length))}, minmax(0px, 1fr))`, 'grid columns');
+    const heads = [...document.querySelectorAll('.pane-head .pane-title')].map((x) => x.textContent);
+    ok(ids.every((x) => heads.includes('m' + x.slice(3))), 'pane titles ' + heads);
+    ok([...document.querySelectorAll('.pane')].filter((p) => p.classList.contains('ticked')).length === ids.length - 1, 'ticked panes marked');
     ok(btns[0].querySelector('.tab-multi').checked && btns[1].querySelector('.tab-multi').checked, 'connected tabs ticked');
     ok(!btns[2].querySelector('.tab-multi').checked, 'closed tab not ticked');
     ok($('multi-text').textContent.includes(`${ids.length - 1} máy`), 'count: ' + $('multi-text').textContent);
@@ -487,6 +499,7 @@
 
     $('multi-off').click();
     ok($('multi-bar').hidden && !$('app').classList.contains('multi-on'), 'off');
+    ok(!$('stage').classList.contains('grid'), 'one terminal again');
     activeTerm().input('z');
     await until(() => typed(a) === 'uptime\rwz', 'a gets z');
     await sleep(30);
