@@ -1,0 +1,320 @@
+package netcfg
+
+import (
+	"bufio"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"net/netip"
+	"regexp"
+	"sort"
+	"strconv"
+	"strings"
+)
+
+// GatherScript prints, in sections, what Parse needs: the interfaces, the
+// saved configuration files and NetworkManager's connections. It changes
+// nothing, except removing what an apply cut off by a lost connection
+// left in /tmp. Run it as root with sh: netplan files are root-only.
+const GatherScript = `export LC_ALL=C
+find /tmp -maxdepth 1 -name 'netcfg.*' -mmin +10 -exec rm -rf {} + 2>/dev/null
+echo @@os
+( . /etc/os-release 2>/dev/null; echo "$PRETTY_NAME" )
+echo @@links
+ip -j -d link show 2>&1
+echo @@addrs
+ip -j addr show 2>&1
+echo @@sys
+for d in /sys/class/net/*; do
+  n=${d##*/}; s=$(cat "$d/speed" 2>/dev/null) || s=-1
+  w=0; [ -d "$d/wireless" ] && w=1
+  p=0; [ -e "$d/device" ] && p=1
+  echo "$n ${s:--1} $w $p"
+done
+echo @@tools
+for c in netplan nmcli ifup ifreload; do command -v $c >/dev/null 2>&1 && echo $c; done
+systemctl is-active NetworkManager >/dev/null 2>&1 && echo nm-active
+echo @@files
+for f in /etc/netplan/*.yaml /etc/netplan/*.yml /etc/network/interfaces /etc/network/interfaces.d/*; do
+  [ -f "$f" ] || continue
+  echo "@file $(stat -c %a "$f") $f"
+  base64 -w0 < "$f"; echo
+done
+echo @@nm
+if systemctl is-active NetworkManager >/dev/null 2>&1 && command -v nmcli >/dev/null 2>&1; then
+  for u in $(nmcli -t -f UUID connection show); do
+    echo "@conn $u"
+    nmcli -t connection show "$u"
+  done
+fi
+echo @@end
+`
+
+// File is a configuration file as read from the server.
+type File struct {
+	Data []byte
+	Mode string // octal, as stat prints it
+}
+
+// Snapshot is everything GatherScript found, parsed.
+type Snapshot struct {
+	Info      Info
+	Files     map[string]File
+	Tools     map[string]bool
+	conns     []nmConn
+	netplan   *netplanState
+	eni       *eniState
+	sysPhys   map[string]bool
+	sysWifi   map[string]bool
+	sshClient string
+}
+
+// Parse reads GatherScript's output. sshConn is $SSH_CONNECTION of the
+// session, used to find the interface holding it.
+func Parse(out, sshConn string) (*Snapshot, error) {
+	sec := map[string][]string{}
+	cur := ""
+	sc := bufio.NewScanner(strings.NewReader(out))
+	sc.Buffer(make([]byte, 1<<20), 64<<20)
+	for sc.Scan() {
+		line := strings.TrimRight(sc.Text(), "\r")
+		if strings.HasPrefix(line, "@@") {
+			cur = line[2:]
+			continue
+		}
+		sec[cur] = append(sec[cur], line)
+	}
+	if _, ok := sec["end"]; !ok && !strings.Contains(out, "@@end") {
+		return nil, fmt.Errorf("không đọc hết được thông tin mạng của server")
+	}
+	s := &Snapshot{Files: map[string]File{}, Tools: map[string]bool{}, sysPhys: map[string]bool{}, sysWifi: map[string]bool{}}
+	s.Info.OS = strings.TrimSpace(strings.Join(sec["os"], " "))
+	for _, t := range sec["tools"] {
+		s.Tools[strings.TrimSpace(t)] = true
+	}
+	speeds := map[string]int{}
+	for _, l := range sec["sys"] {
+		f := strings.Fields(l)
+		if len(f) != 4 {
+			continue
+		}
+		if n, err := strconv.Atoi(f[1]); err == nil && n > 0 {
+			speeds[f[0]] = n
+		}
+		s.sysWifi[f[0]] = f[2] == "1"
+		s.sysPhys[f[0]] = f[3] == "1"
+	}
+	links, err := parseLinks(strings.Join(sec["links"], "\n"), strings.Join(sec["addrs"], "\n"), s.sysPhys, s.sysWifi)
+	if err != nil {
+		return nil, err
+	}
+	for i := range links {
+		links[i].Speed = speeds[links[i].Name]
+	}
+	s.Info.Links = links
+
+	files := sec["files"]
+	for i := 0; i+1 < len(files); i++ {
+		if !strings.HasPrefix(files[i], "@file ") {
+			continue
+		}
+		mode, path, _ := strings.Cut(strings.TrimPrefix(files[i], "@file "), " ")
+		b, err := base64.StdEncoding.DecodeString(strings.TrimSpace(files[i+1]))
+		if err != nil {
+			return nil, fmt.Errorf("đọc %s: %v", path, err)
+		}
+		s.Files[path] = File{Data: b, Mode: mode}
+		i++
+	}
+	s.conns = parseNM(sec["nm"])
+
+	h := sha256.New()
+	paths := make([]string, 0, len(s.Files))
+	for p := range s.Files {
+		paths = append(paths, p)
+	}
+	sort.Strings(paths)
+	for _, p := range paths {
+		fmt.Fprintf(h, "%s\x00%s\x00%s\x00", p, s.Files[p].Mode, s.Files[p].Data)
+	}
+	for _, l := range sec["nm"] {
+		if !strings.HasPrefix(l, "GENERAL.") { // live state changes on its own
+			fmt.Fprintln(h, l)
+		}
+	}
+	s.Info.Version = hex.EncodeToString(h.Sum(nil))[:16]
+
+	if f := strings.Fields(sshConn); len(f) >= 3 {
+		s.sshClient = f[0]
+		if a, err := netip.ParseAddr(f[2]); err == nil {
+			s.Info.SSHAddr = a.Unmap().String()
+			for _, l := range links {
+				for _, p := range l.Addrs {
+					if pp, err := netip.ParsePrefix(p); err == nil && pp.Addr() == a.Unmap() {
+						s.Info.SSHIface = l.Name
+					}
+				}
+			}
+		}
+	}
+	if err := s.load(); err != nil {
+		return nil, err
+	}
+	return s, nil
+}
+
+// load picks the backend and reads its configuration.
+func (s *Snapshot) load() error {
+	netplanFiles := s.paths("/etc/netplan/")
+	np, err := readNetplan(s.Files, netplanFiles, s.Info.Links)
+	if err != nil {
+		return err
+	}
+	nmActive := s.Tools["nm-active"] && s.Tools["nmcli"]
+	_, hasENI := s.Files["/etc/network/interfaces"]
+	switch {
+	case s.Tools["netplan"] && np.defines() && !(np.renderer == "NetworkManager" && nmActive):
+		s.netplan = np
+		s.Info.Backend, s.Info.BackendName = Netplan, "netplan"
+		s.Info.Ifaces = np.ifaces()
+		s.Info.Notes = append(s.Info.Notes, np.notes...)
+	case nmActive:
+		s.Info.Backend, s.Info.BackendName = NM, "NetworkManager"
+		s.Info.Ifaces = nmIfaces(s.conns, s.Info.Links)
+	case hasENI && s.Tools["ifup"]:
+		e, err := readENI(s.Files)
+		if err != nil {
+			return err
+		}
+		s.eni = e
+		s.eni.v2 = s.Tools["ifreload"]
+		s.Info.Backend, s.Info.BackendName = IfUpDown, "ifupdown"
+		if s.eni.v2 {
+			s.Info.BackendName = "ifupdown2"
+		}
+		s.Info.Ifaces = e.ifaces()
+		s.Info.Notes = append(s.Info.Notes, e.notes...)
+	case s.Tools["netplan"]:
+		s.netplan = np
+		s.Info.Backend, s.Info.BackendName = Netplan, "netplan"
+	default:
+		s.Info.Notes = append(s.Info.Notes, "Không thấy netplan, NetworkManager hay ifupdown trên server: chỉ xem được, không sửa được.")
+	}
+	if s.Info.Ifaces == nil {
+		s.Info.Ifaces = []Iface{}
+	}
+	return nil
+}
+
+// paths lists the read files under dir, sorted.
+func (s *Snapshot) paths(dir string) []string {
+	var out []string
+	for p := range s.Files {
+		if strings.HasPrefix(p, dir) {
+			out = append(out, p)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+type ipLink struct {
+	Name      string   `json:"ifname"`
+	LinkType  string   `json:"link_type"`
+	Address   string   `json:"address"`
+	OperState string   `json:"operstate"`
+	MTU       int      `json:"mtu"`
+	Master    string   `json:"master"`
+	Flags     []string `json:"flags"`
+	Link      string   `json:"link"`
+	LinkInfo  *struct {
+		Kind string         `json:"info_kind"`
+		Data map[string]any `json:"info_data"`
+	} `json:"linkinfo"`
+}
+
+type ipAddr struct {
+	Name  string `json:"ifname"`
+	Addrs []struct {
+		Family string `json:"family"`
+		Local  string `json:"local"`
+		Prefix int    `json:"prefixlen"`
+		Scope  string `json:"scope"`
+	} `json:"addr_info"`
+}
+
+// Names of bridges that container and VM tools make for themselves.
+var toolBridgeRE = regexp.MustCompile(`^(docker\d*|br-[0-9a-f]{12}|virbr\d+|cni\d*|lxcbr\d+|lxdbr\d+|podman\d+|cali.*|flannel.*|kube-.*)$`)
+
+func parseLinks(linksJSON, addrsJSON string, phys, wifi map[string]bool) ([]Link, error) {
+	var ls []ipLink
+	if err := json.Unmarshal([]byte(linksJSON), &ls); err != nil {
+		return nil, fmt.Errorf("server không có \"ip -j\" (iproute2 quá cũ?): %s", firstLine(linksJSON))
+	}
+	var as []ipAddr
+	if err := json.Unmarshal([]byte(addrsJSON), &as); err != nil {
+		return nil, fmt.Errorf("đọc địa chỉ IP: %s", firstLine(addrsJSON))
+	}
+	addrs := map[string][]string{}
+	for _, a := range as {
+		for _, ai := range a.Addrs {
+			if ai.Scope != "global" {
+				continue
+			}
+			addrs[a.Name] = append(addrs[a.Name], fmt.Sprintf("%s/%d", ai.Local, ai.Prefix))
+		}
+	}
+	var out []Link
+	for _, l := range ls {
+		k := Link{Name: l.Name, MAC: l.Address, State: strings.ToLower(l.OperState), MTU: l.MTU, Master: l.Master, Addrs: addrs[l.Name]}
+		k.Carrier = containsStr(l.Flags, "LOWER_UP")
+		kind := ""
+		if l.LinkInfo != nil {
+			kind = l.LinkInfo.Kind
+		}
+		switch {
+		case l.LinkType == "loopback":
+			k.Kind = Loopback
+		case kind == "bond":
+			k.Kind = Bond
+			k.Detail, _ = l.LinkInfo.Data["mode"].(string)
+		case kind == "vlan":
+			k.Kind = VLAN
+			id, _ := l.LinkInfo.Data["id"].(float64)
+			k.Detail = fmt.Sprintf("VLAN %d trên %s", int(id), l.Link)
+		case kind == "bridge" && toolBridgeRE.MatchString(l.Name):
+			k.Kind, k.Detail = Other, "bridge của docker/VM"
+		case kind == "bridge":
+			k.Kind = Bridge
+		case wifi[l.Name]:
+			k.Kind = Wifi
+		case kind == "dummy":
+			k.Kind, k.Detail = Ethernet, "dummy (card ảo)"
+		case kind == "" && phys[l.Name]:
+			k.Kind = Ethernet
+		default:
+			k.Kind, k.Detail = Other, kind
+		}
+		out = append(out, k)
+	}
+	return out, nil
+}
+
+func firstLine(s string) string {
+	s, _, _ = strings.Cut(strings.TrimSpace(s), "\n")
+	if len(s) > 200 {
+		s = s[:200]
+	}
+	return s
+}
+
+func containsStr(list []string, s string) bool {
+	for _, x := range list {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}

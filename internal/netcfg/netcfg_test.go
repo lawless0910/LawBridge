@@ -1,0 +1,576 @@
+package netcfg
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"os"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+)
+
+// link is a compact interface description for fake gather output.
+type link struct {
+	name, kind, mac, master string
+	addrs                   []string
+}
+
+// gather builds what GatherScript would print.
+func gather(tools []string, links []link, files map[string]string, nm string) string {
+	var ls, as []map[string]any
+	var sys []string
+	for _, l := range links {
+		j := map[string]any{"ifname": l.name, "link_type": "ether", "address": l.mac, "operstate": "UP", "mtu": 1500, "flags": []string{"UP", "LOWER_UP"}}
+		if l.master != "" {
+			j["master"] = l.master
+		}
+		phys := "0"
+		switch l.kind {
+		case "":
+			phys = "1"
+		case "lo":
+			j["link_type"] = "loopback"
+		default:
+			j["linkinfo"] = map[string]any{"info_kind": l.kind, "info_data": map[string]any{"mode": "802.3ad", "id": 20}}
+		}
+		ls = append(ls, j)
+		var ai []map[string]any
+		for _, a := range l.addrs {
+			ip, n, _ := strings.Cut(a, "/")
+			fam := "inet"
+			if strings.Contains(ip, ":") {
+				fam = "inet6"
+			}
+			var bits int
+			fmt.Sscan(n, &bits)
+			ai = append(ai, map[string]any{"family": fam, "local": ip, "prefixlen": bits, "scope": "global"})
+		}
+		as = append(as, map[string]any{"ifname": l.name, "addr_info": ai})
+		sys = append(sys, fmt.Sprintf("%s 1000 0 %s", l.name, phys))
+	}
+	lj, _ := json.Marshal(ls)
+	aj, _ := json.Marshal(as)
+	var b strings.Builder
+	fmt.Fprintf(&b, "@@os\nTest Linux\n@@links\n%s\n@@addrs\n%s\n@@sys\n%s\n@@tools\n%s\n@@files\n", lj, aj, strings.Join(sys, "\n"), strings.Join(tools, "\n"))
+	paths := make([]string, 0, len(files))
+	for p := range files {
+		paths = append(paths, p)
+	}
+	slices.Sort(paths)
+	for _, p := range paths {
+		fmt.Fprintf(&b, "@file 600 %s\n%s\n", p, base64.StdEncoding.EncodeToString([]byte(files[p])))
+	}
+	fmt.Fprintf(&b, "@@nm\n%s@@end\n", nm)
+	return b.String()
+}
+
+func parse(t *testing.T, out string) *Snapshot {
+	t.Helper()
+	s, err := Parse(out, "10.0.0.9 50000 10.0.0.5 22")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// reparse applies a plan's writes to the snapshot's files and reads them
+// back, as the server would after the change.
+func reparse(t *testing.T, s *Snapshot, p *Plan, tools []string, links []link) *Snapshot {
+	t.Helper()
+	files := map[string]string{}
+	for k, v := range s.Files {
+		files[k] = string(v.Data)
+	}
+	for _, w := range p.Writes {
+		if w.Delete {
+			delete(files, w.Path)
+		} else {
+			files[w.Path] = string(w.Data)
+		}
+	}
+	return parse(t, gather(tools, links, files, ""))
+}
+
+func clean(l []Iface) []Iface {
+	out := slices.Clone(l)
+	for i := range out {
+		normalize(&out[i])
+	}
+	return out
+}
+
+func sameIfaces(t *testing.T, got, want []Iface) {
+	t.Helper()
+	g, w := clean(got), clean(want)
+	slices.SortFunc(g, func(a, b Iface) int { return strings.Compare(a.Name, b.Name) })
+	slices.SortFunc(w, func(a, b Iface) int { return strings.Compare(a.Name, b.Name) })
+	if !reflect.DeepEqual(g, w) {
+		gj, _ := json.MarshalIndent(g, "", " ")
+		wj, _ := json.MarshalIndent(w, "", " ")
+		t.Fatalf("got\n%s\nwant\n%s", gj, wj)
+	}
+}
+
+func TestParseLab(t *testing.T) {
+	b, err := os.ReadFile("testdata/ubuntu-lab.out")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := Parse(string(b), "192.168.220.1 54406 192.168.220.140 22")
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := s.Info
+	if in.OS != "Ubuntu 26.04.1 LTS" || in.Backend != Netplan || in.SSHIface != "ens37" || in.SSHAddr != "192.168.220.140" {
+		t.Fatalf("%+v", in)
+	}
+	if len(in.Links) != 2 || in.Links[1].Kind != Ethernet || in.Links[1].Speed != 1000 || !slices.Equal(in.Links[1].Addrs, []string{"192.168.220.140/24"}) || in.Links[0].Kind != Loopback {
+		t.Fatalf("links %+v", in.Links)
+	}
+	// The file configures ens33 by an old MAC address, set-name ens33.
+	sameIfaces(t, in.Ifaces, []Iface{{Name: "ens33", Kind: Ethernet, DHCP4: true, DHCP6: true}})
+	if len(in.Version) != 16 {
+		t.Fatalf("version %q", in.Version)
+	}
+}
+
+var npTools = []string{"netplan"}
+
+const npBase = `# servers
+network:
+    version: 2
+    ethernets:
+        eth0:
+            addresses: [10.0.0.5/24]
+            gateway4: 10.0.0.1
+            nameservers:
+                addresses: [1.1.1.1]
+            routes:
+                - to: 172.16.0.0/12
+                  via: 10.0.0.254
+                  table: 100
+            optional: true # do not wait at boot
+`
+
+var npLinks = []link{{name: "lo", kind: "lo"}, {name: "eth0", mac: "00:00:00:00:00:01", addrs: []string{"10.0.0.5/24"}},
+	{name: "eth1", mac: "00:00:00:00:00:02"}, {name: "eth2", mac: "00:00:00:00:00:03"}}
+
+func TestNetplanEditOneField(t *testing.T) {
+	s := parse(t, gather(npTools, npLinks, map[string]string{"/etc/netplan/50-cloud-init.yaml": npBase}, ""))
+	eth0 := s.Info.Ifaces[0]
+	if eth0.Gateway4 != "10.0.0.1" || !slices.Equal(eth0.Kept, []string{"1 route nâng cao"}) || s.Info.SSHIface != "eth0" {
+		t.Fatalf("%+v ssh %q", eth0, s.Info.SSHIface)
+	}
+	want := clean(s.Info.Ifaces)
+	want[0].Addrs = []string{"10.0.0.6/24"}
+	p, err := s.Plan(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := Diff(npBase, string(p.Writes[0].Data))
+	if !strings.Contains(d, "- ") || !strings.Contains(d, "+             addresses: [10.0.0.6/24]") || strings.Count(d, "\n+") != 1 {
+		t.Fatalf("diff:\n%s", d)
+	}
+	out := string(p.Writes[0].Data)
+	for _, keep := range []string{"# servers", "gateway4: 10.0.0.1", "table: 100", "optional: true # do not wait at boot"} {
+		if !strings.Contains(out, keep) {
+			t.Errorf("lost %q:\n%s", keep, out)
+		}
+	}
+	if p.Writes[0].Mode != "600" || !slices.Equal(p.Verify, []string{"netplan generate"}) || !slices.Equal(p.Post, []string{"netplan apply"}) {
+		t.Fatalf("%+v", p)
+	}
+	if len(p.Warnings) != 2 || !strings.Contains(p.Warnings[0], "SSH") || !strings.Contains(p.Warnings[1], "cloud-init") {
+		t.Fatalf("warnings %q", p.Warnings)
+	}
+	sameIfaces(t, reparse(t, s, p, npTools, npLinks).Info.Ifaces, want)
+
+	// The gateway moves to routes; the route it does not edit stays.
+	want[0].Gateway4 = "10.0.0.2"
+	p, err = s.Plan(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out = string(p.Writes[0].Data)
+	if strings.Contains(out, "gateway4") || !strings.Contains(out, "table: 100") || !strings.Contains(out, "to: default") {
+		t.Fatalf("%s", out)
+	}
+	sameIfaces(t, reparse(t, s, p, npTools, npLinks).Info.Ifaces, want)
+
+	if _, err := s.Plan(clean(s.Info.Ifaces)); err != ErrNoChange {
+		t.Fatalf("no change: %v", err)
+	}
+}
+
+func TestNetplanBondVLANBridge(t *testing.T) {
+	s := parse(t, gather(npTools, npLinks, map[string]string{"/etc/netplan/50-cloud-init.yaml": npBase}, ""))
+	want := append(clean(s.Info.Ifaces),
+		Iface{Name: "bond0", Kind: Bond, Members: []string{"eth1", "eth2"}, BondMode: "802.3ad", BondMiimon: 100, BondLACP: "fast", BondHash: "layer3+4", MTU: 9000},
+		Iface{Name: "bond0.20", Kind: VLAN, VLANLink: "bond0", VLANID: 20, Addrs: []string{"10.20.0.5/24", "fd00:20::5/64"}, Gateway6: "fd00:20::1", DHCP4: false},
+		Iface{Name: "br0", Kind: Bridge, Members: nil, DHCP4: true, STP: false, Routes: []Route{{To: "192.168.50.0/24", Via: "10.0.0.250", Metric: 50}}},
+	)
+	p, err := s.Plan(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Warnings) != 1 { // only cloud-init: eth0 is untouched
+		t.Fatalf("warnings %q", p.Warnings)
+	}
+	got := reparse(t, s, p, npTools, npLinks)
+	// netplan needs the members defined: they come back as bare ethernets.
+	sameIfaces(t, got.Info.Ifaces, append(want, Iface{Name: "eth1", Kind: Ethernet}, Iface{Name: "eth2", Kind: Ethernet}))
+
+	// Delete the bridge and the VLAN; netplan apply leaves the devices.
+	want2 := clean(got.Info.Ifaces)
+	want2 = slices.DeleteFunc(want2, func(f Iface) bool { return f.Name == "br0" || f.Name == "bond0.20" })
+	p, err = got.Plan(want2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(p.Post, []string{"ip link delete bond0.20 2>/dev/null || true", "ip link delete br0 2>/dev/null || true", "netplan apply"}) {
+		t.Fatalf("post %q", p.Post)
+	}
+	sameIfaces(t, reparse(t, got, p, npTools, npLinks).Info.Ifaces, want2)
+
+	// An ethernet is not deleted, only left without addresses.
+	if _, err := got.Plan(clean(got.Info.Ifaces)[1:]); err == nil || !strings.Contains(err.Error(), "chỉ xoá được") {
+		t.Fatalf("delete eth0: %v", err)
+	}
+}
+
+func TestNetplanVLANNeedsManagedLink(t *testing.T) {
+	s := parse(t, gather(npTools, npLinks, map[string]string{"/etc/netplan/50-cloud-init.yaml": npBase}, ""))
+	want := append(clean(s.Info.Ifaces), Iface{Name: "eth1.5", Kind: VLAN, VLANLink: "eth1", VLANID: 5})
+	if _, err := s.Plan(want); err == nil || !strings.Contains(err.Error(), "chưa được netplan quản lý") {
+		t.Fatal(err)
+	}
+}
+
+func TestNetplanMergedFiles(t *testing.T) {
+	files := map[string]string{
+		"/etc/netplan/01-a.yaml": "network:\n  version: 2\n  ethernets:\n    eth0:\n      dhcp4: true\n      mtu: 1400\n",
+		"/etc/netplan/90-b.yaml": "network:\n  ethernets:\n    eth0:\n      dhcp4: false\n      addresses: [10.0.0.5/24]\n",
+	}
+	s := parse(t, gather(npTools, npLinks, files, ""))
+	sameIfaces(t, s.Info.Ifaces, []Iface{{Name: "eth0", Kind: Ethernet, Addrs: []string{"10.0.0.5/24"}, MTU: 1400}})
+	want := clean(s.Info.Ifaces)
+	want[0].Addrs, want[0].DHCP4 = nil, true
+	p, err := s.Plan(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Writes) != 2 {
+		t.Fatalf("writes %d", len(p.Writes))
+	}
+	if b := string(p.Writes[1].Data); strings.Contains(b, "dhcp4") || strings.Contains(b, "addresses") {
+		t.Fatalf("90-b keeps overriding:\n%s", b)
+	}
+	sameIfaces(t, reparse(t, s, p, npTools, npLinks).Info.Ifaces, want)
+}
+
+func TestNetplanNewFile(t *testing.T) {
+	s := parse(t, gather(npTools, npLinks, nil, ""))
+	if s.Info.Backend != Netplan {
+		t.Fatal(s.Info.Backend)
+	}
+	want := []Iface{{Name: "eth1", Kind: Ethernet, DHCP4: true}}
+	p, err := s.Plan(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Writes[0].Path != npNewFile || p.Writes[0].Old != nil {
+		t.Fatalf("%+v", p.Writes[0])
+	}
+	sameIfaces(t, reparse(t, s, p, npTools, npLinks).Info.Ifaces, want)
+}
+
+var eniTools = []string{"ifup"}
+
+const eniDebian = `# This file describes the network interfaces available on your system
+source /etc/network/interfaces.d/*
+
+# The loopback network interface
+auto lo
+iface lo inet loopback
+
+# The primary network interface
+allow-hotplug ens18
+iface ens18 inet static
+	address 10.0.0.5
+	netmask 255.255.255.0
+	gateway 10.0.0.1
+	# dns-* options are implemented by the resolvconf package
+	dns-nameservers 1.1.1.1 8.8.8.8
+	hwaddress ether 00:11:22:33:44:55
+	up ip route add 192.168.9.0/24 via 10.0.0.254 metric 5
+	down ip route del 192.168.9.0/24 via 10.0.0.254 || true
+iface ens18 inet6 auto
+`
+
+var eniLinks = []link{{name: "lo", kind: "lo"}, {name: "ens18", addrs: []string{"10.0.0.5/24"}}, {name: "ens19"}, {name: "ens20"}}
+
+func TestENIClassic(t *testing.T) {
+	files := map[string]string{eniMain: eniDebian}
+	s := parse(t, gather(eniTools, eniLinks, files, ""))
+	if s.Info.Backend != IfUpDown || s.Info.BackendName != "ifupdown" {
+		t.Fatal(s.Info.Backend, s.Info.BackendName)
+	}
+	sameIfaces(t, s.Info.Ifaces, []Iface{{Name: "ens18", Kind: Ethernet, Addrs: []string{"10.0.0.5/24"}, Gateway4: "10.0.0.1", DHCP6: true,
+		DNS: []string{"1.1.1.1", "8.8.8.8"}, Routes: []Route{{To: "192.168.9.0/24", Via: "10.0.0.254", Metric: 5}}}})
+	if !slices.Equal(s.Info.Ifaces[0].Kept, []string{"hwaddress"}) {
+		t.Fatalf("kept %q", s.Info.Ifaces[0].Kept)
+	}
+
+	want := clean(s.Info.Ifaces)
+	want[0].Gateway4 = "10.0.0.2"
+	want = append(want, Iface{Name: "ens19.100", Kind: VLAN, VLANLink: "ens19", VLANID: 100, Addrs: []string{"10.100.0.5/24"}})
+	p, err := s.Plan(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := string(p.Writes[0].Data)
+	for _, keep := range []string{"source /etc/network/interfaces.d/*", "allow-hotplug ens18", "\thwaddress ether 00:11:22:33:44:55", "# dns-* options", "iface lo inet loopback",
+		"\tgateway 10.0.0.2", "\taddress 10.0.0.5/24", "auto ens19.100\niface ens19.100 inet static\n\taddress 10.100.0.5/24\n\tvlan-raw-device ens19\n"} {
+		if !strings.Contains(out, keep) {
+			t.Errorf("missing %q:\n%s", keep, out)
+		}
+	}
+	if strings.Contains(out, "auto ens18") || strings.Contains(out, "netmask") {
+		t.Errorf("allow-hotplug was enough; netmask folded into the address:\n%s", out)
+	}
+	if !slices.Equal(p.Pre, []string{"ifdown ens18 2>/dev/null || true"}) || !slices.Equal(p.Post, []string{"ifup ens18", "ifup ens19.100"}) ||
+		!slices.Equal(p.Verify, []string{"ifquery -a >/dev/null"}) || !slices.Equal(p.Undo, []string{"ifup ens18 2>/dev/null || true"}) {
+		t.Fatalf("pre %q post %q undo %q", p.Pre, p.Post, p.Undo)
+	}
+	sameIfaces(t, reparse(t, s, p, eniTools, eniLinks).Info.Ifaces, want)
+
+	bad := clean(s.Info.Ifaces)
+	bad[0].Addrs = append(bad[0].Addrs, "10.0.0.6/24")
+	if _, err := s.Plan(bad); err == nil || !strings.Contains(err.Error(), "một địa chỉ") {
+		t.Fatal(err)
+	}
+}
+
+const eniProxmox = `auto lo
+iface lo inet loopback
+
+iface eno1 inet manual
+
+iface eno2 inet manual
+
+auto bond0
+iface bond0 inet manual
+	bond-slaves eno1 eno2
+	bond-miimon 100
+	bond-mode 802.3ad
+	bond-xmit-hash-policy layer2+3
+
+auto vmbr0
+iface vmbr0 inet static
+	address 10.0.0.2/24
+	gateway 10.0.0.1
+	bridge-ports bond0
+	bridge-stp off
+	bridge-fd 0
+
+source /etc/network/interfaces.d/*
+`
+
+func TestENIProxmox(t *testing.T) {
+	links := []link{{name: "lo", kind: "lo"}, {name: "eno1", master: "bond0"}, {name: "eno2", master: "bond0"}, {name: "eno3"},
+		{name: "bond0", kind: "bond", master: "vmbr0"}, {name: "vmbr0", kind: "bridge", addrs: []string{"10.0.0.2/24"}}}
+	tools := []string{"ifup", "ifreload"}
+	s := parse(t, gather(tools, links, map[string]string{eniMain: eniProxmox, "/etc/network/interfaces.d/sdn": "#version:1\n"}, ""))
+	if s.Info.BackendName != "ifupdown2" {
+		t.Fatal(s.Info.BackendName)
+	}
+	sameIfaces(t, s.Info.Ifaces, []Iface{
+		{Name: "eno1", Kind: Ethernet}, {Name: "eno2", Kind: Ethernet},
+		{Name: "bond0", Kind: Bond, Members: []string{"eno1", "eno2"}, BondMode: "802.3ad", BondMiimon: 100, BondHash: "layer2+3"},
+		{Name: "vmbr0", Kind: Bridge, Members: []string{"bond0"}, Addrs: []string{"10.0.0.2/24"}, Gateway4: "10.0.0.1"},
+	})
+	want := clean(s.Info.Ifaces)
+	want[2].Members = []string{"eno1", "eno2", "eno3"}
+	want[3].Addrs = []string{"10.0.0.3/24", "10.0.0.4/24"} // ifupdown2 takes several
+	want = append(want, Iface{Name: "vmbr0.50", Kind: VLAN, VLANLink: "vmbr0", VLANID: 50})
+	p, err := s.Plan(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(p.Post, []string{"ifreload -a"}) || len(p.Pre) != 0 {
+		t.Fatalf("%+v", p)
+	}
+	out := string(p.Writes[0].Data)
+	for _, keep := range []string{"\tbridge-fd 0", "iface eno3 inet manual", "\tbond-slaves eno1 eno2 eno3", "\tvlan-id 50", "source /etc/network/interfaces.d/*"} {
+		if !strings.Contains(out, keep) {
+			t.Errorf("missing %q:\n%s", keep, out)
+		}
+	}
+	sameIfaces(t, reparse(t, s, p, tools, links).Info.Ifaces, append(want, Iface{Name: "eno3", Kind: Ethernet}))
+}
+
+const nmOut = `@conn 11111111-1111-1111-1111-111111111111
+connection.id:Wired connection 1
+connection.uuid:11111111-1111-1111-1111-111111111111
+connection.type:802-3-ethernet
+connection.interface-name:ens192
+connection.master:
+connection.slave-type:
+802-3-ethernet.mtu:auto
+ipv4.method:manual
+ipv4.dns:8.8.8.8
+ipv4.dns-search:corp.local
+ipv4.addresses:192.168.10.5/24
+ipv4.gateway:192.168.10.1
+ipv4.routes:10.50.0.0/16 192.168.10.254 20
+ipv6.method:auto
+ipv6.addresses:
+ipv6.gateway:--
+GENERAL.DEVICES:ens192
+@conn 22222222-2222-2222-2222-222222222222
+connection.id:bond0
+connection.uuid:22222222-2222-2222-2222-222222222222
+connection.type:bond
+connection.interface-name:bond0
+ipv4.method:manual
+ipv4.addresses:10.1.0.5/24
+ipv6.method:disabled
+ipv6.addresses:fd00\:1\:\:5/64
+bond.options:mode=802.3ad,miimon=100,updelay=200
+GENERAL.DEVICES:bond0
+@conn 33333333-3333-3333-3333-333333333333
+connection.id:bond0-port1
+connection.type:802-3-ethernet
+connection.interface-name:ens224
+connection.master:bond0
+connection.slave-type:bond
+@conn 44444444-4444-4444-4444-444444444444
+connection.id:bond0-port2
+connection.type:802-3-ethernet
+connection.interface-name:ens256
+connection.master:22222222-2222-2222-2222-222222222222
+connection.slave-type:bond
+@conn 55555555-5555-5555-5555-555555555555
+connection.id:ens161
+connection.type:802-3-ethernet
+connection.interface-name:ens161
+ipv4.method:auto
+ipv6.method:ignore
+`
+
+func TestNM(t *testing.T) {
+	links := []link{{name: "ens192", addrs: []string{"10.0.0.5/24"}}, {name: "ens224", master: "bond0"}, {name: "ens256", master: "bond0"},
+		{name: "ens161"}, {name: "bond0", kind: "bond"}}
+	tools := []string{"nmcli", "nm-active"}
+	s := parse(t, gather(tools, links, nil, nmOut))
+	if s.Info.Backend != NM {
+		t.Fatal(s.Info.Backend)
+	}
+	sameIfaces(t, s.Info.Ifaces, []Iface{
+		{Name: "ens192", Kind: Ethernet, Addrs: []string{"192.168.10.5/24"}, Gateway4: "192.168.10.1", DHCP6: true, DNS: []string{"8.8.8.8"},
+			Search: []string{"corp.local"}, Routes: []Route{{To: "10.50.0.0/16", Via: "192.168.10.254", Metric: 20}}},
+		{Name: "bond0", Kind: Bond, Addrs: []string{"10.1.0.5/24"}, Members: []string{"ens224", "ens256"}, BondMode: "802.3ad", BondMiimon: 100},
+		{Name: "ens161", Kind: Ethernet, DHCP4: true},
+	})
+
+	want := clean(s.Info.Ifaces)
+	want[0].Addrs = []string{"192.168.10.6/24"}
+	want[1].BondMiimon = 200
+	want[1].Members = []string{"ens224", "ens161"} // ens161 drops its own DHCP to join
+	want = slices.DeleteFunc(want, func(f Iface) bool { return f.Name == "ens161" })
+	want = append(want, Iface{Name: "bond0.30", Kind: VLAN, VLANLink: "bond0", VLANID: 30, DHCP4: true})
+	p, err := s.Plan(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantCmds := []string{
+		"nmcli connection delete 44444444-4444-4444-4444-444444444444",
+		"nmcli connection delete 55555555-5555-5555-5555-555555555555",
+		"nmcli connection modify 11111111-1111-1111-1111-111111111111 ipv4.addresses 192.168.10.6/24",
+		"nmcli connection modify 22222222-2222-2222-2222-222222222222 bond.options mode=802.3ad,miimon=200,updelay=200",
+		"nmcli connection add type ethernet con-name bond0-port-ens161 ifname ens161 master bond0 slave-type bond",
+		"nmcli connection add type vlan con-name bond0.30 ifname bond0.30 ipv4.method auto ipv6.method disabled vlan.id 30 vlan.parent bond0",
+		"nmcli connection up 11111111-1111-1111-1111-111111111111",
+		"nmcli connection up 22222222-2222-2222-2222-222222222222",
+		"nmcli connection up bond0.30",
+		"nmcli connection up bond0-port-ens161",
+	}
+	if !slices.Equal(p.Post, wantCmds) {
+		t.Fatalf("got\n%s\nwant\n%s", strings.Join(p.Post, "\n"), strings.Join(wantCmds, "\n"))
+	}
+}
+
+func TestCheck(t *testing.T) {
+	links := []Link{{Name: "eth0", Kind: Ethernet}, {Name: "eth1", Kind: Ethernet}, {Name: "wlan0", Kind: Wifi}}
+	for _, c := range []struct {
+		want []Iface
+		err  string
+	}{
+		{[]Iface{{Name: "eth0", Kind: Ethernet, Addrs: []string{"10.0.0.5"}}}, "IP/prefix"},
+		{[]Iface{{Name: "eth0", Kind: Ethernet, DHCP4: true, Addrs: []string{"10.0.0.5/24"}}}, "DHCP"},
+		{[]Iface{{Name: "eth0", Kind: Ethernet, Gateway4: "10.0.0.1"}}, "IPv4 tĩnh"},
+		{[]Iface{{Name: "v", Kind: VLAN, VLANLink: "eth0", VLANID: 4095}}, "4094"},
+		{[]Iface{{Name: "v", Kind: VLAN, VLANLink: "eth9", VLANID: 5}}, "không có"},
+		{[]Iface{{Name: "b", Kind: Bond, BondMode: "802.3ad", Members: []string{"eth0"}}, {Name: "eth0", Kind: Ethernet, DHCP4: true}}, "IP riêng"},
+		{[]Iface{{Name: "b", Kind: Bond, BondMode: "802.3ad", Members: []string{"wlan0"}}}, "vật lý"},
+		{[]Iface{{Name: "b", Kind: Bond, BondMode: "x"}}, "chế độ"},
+		{[]Iface{{Name: "b", Kind: Bond, BondMode: "active-backup", BondLACP: "fast"}}, "802.3ad"},
+		{[]Iface{{Name: "b1", Kind: Bond, BondMode: "active-backup", Members: []string{"eth0"}}, {Name: "b2", Kind: Bond, BondMode: "active-backup", Members: []string{"eth0"}}}, "đang là thành viên"},
+		{[]Iface{{Name: "a-very-long-name0", Kind: Ethernet}}, "15"},
+		{[]Iface{{Name: "eth0", Kind: Ethernet, DNS: []string{"dns.google"}}}, "DNS"},
+		{[]Iface{{Name: "eth0", Kind: Ethernet, Addrs: []string{"10.0.0.5/24"}, Routes: []Route{{To: "0.0.0.0/0", Via: "10.0.0.1"}}}}, "gateway"},
+		{[]Iface{{Name: "eth0", Kind: Ethernet, MTU: 20}}, "MTU"},
+	} {
+		err := Check(c.want, links, nil)
+		if err == nil || !strings.Contains(err.Error(), c.err) {
+			t.Errorf("%+v: %v, want %q", c.want, err, c.err)
+		}
+	}
+	ok := []Iface{{Name: "br0", Kind: Bridge, Members: []string{"b"}, DHCP4: true}, {Name: "b", Kind: Bond, BondMode: "802.3ad", BondLACP: "fast", Members: []string{"eth0", "eth1"}}}
+	if err := Check(ok, links, nil); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestScript(t *testing.T) {
+	p := &Plan{
+		Writes: []Write{{Path: "/etc/a b", Data: []byte("new\n"), Old: []byte("old\n")}, {Path: "/etc/c", Data: []byte("c\n"), Mode: "600"}},
+		Pre:    []string{"ifdown x || true"}, Verify: []string{"check"}, Undo: []string{"ifup x"}, Post: []string{"apply"},
+	}
+	s := p.Script()
+	for _, want := range []string{"mktemp -d /tmp/netcfg.XXXXXXXX", base64.StdEncoding.EncodeToString([]byte("new\n")), "setsid sh", `rm -rf "$d"`} {
+		if !strings.Contains(s, want) {
+			t.Errorf("script lacks %q", want)
+		}
+	}
+	run := p.runScript()
+	for _, want := range []string{"cat \"$d/o0\" > '/etc/a b'", "rm -f /etc/c", "ifup x", "chmod 600 /etc/c", "check || { restore; fail", "apply || fail", "echo " + MarkOK} {
+		if !strings.Contains(run, want) {
+			t.Errorf("run.sh lacks %q:\n%s", want, run)
+		}
+	}
+	if Outcome("x\nNETCFG-OK\n") != nil || Outcome("boom\nNETCFG-ERR lệnh lỗi: apply\n") == nil || Outcome("") == nil {
+		t.Fatal("outcome")
+	}
+	if pv := p.Preview(); !strings.Contains(pv, "Sửa file /etc/a b\n- old\n+ new") || !strings.Contains(pv, "Tạo file /etc/c") {
+		t.Fatalf("preview:\n%s", pv)
+	}
+}
+
+func TestDiff(t *testing.T) {
+	a := "1\n2\n3\n4\n5\n6\n7\n8\n"
+	b := "1\n2\n3\n4\nX\n6\n7\n8\n"
+	if d := Diff(a, b); d != "  ...\n  3\n  4\n- 5\n+ X\n  6\n  7\n  ...\n" && d != "  3\n  4\n- 5\n+ X\n  6\n  7\n" {
+		t.Fatalf("%q", d)
+	}
+}
+
+func TestQuote(t *testing.T) {
+	for in, want := range map[string]string{"eth0": "eth0", "a b": "'a b'", "it's": `'it'\''s'`, "": "''", "mode=802.3ad,miimon=100": "mode=802.3ad,miimon=100"} {
+		if got := Quote(in); got != want {
+			t.Errorf("Quote(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
