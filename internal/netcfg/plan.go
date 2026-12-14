@@ -84,11 +84,10 @@ func (s *Snapshot) Plan(want []Iface) (*Plan, error) {
 	return p, nil
 }
 
-// normalize drops what does not apply to the interface's kind.
+// normalize drops what does not apply to the interface's kind, or to its
+// bond mode.
 func normalize(f *Iface) {
-	if f.Kind != Bond {
-		f.BondMode, f.BondMiimon, f.BondLACP, f.BondHash, f.BondPrimary = "", 0, "", "", ""
-	}
+	trimBond(f)
 	if f.Kind != VLAN {
 		f.VLANLink, f.VLANID = "", 0
 	}
@@ -114,10 +113,34 @@ func normalize(f *Iface) {
 			f.Addrs[i] = p.String()
 		}
 	}
-	if f.BondMode != "" && f.BondMode != "802.3ad" {
+	f.Kept = nil
+}
+
+// trimBond clears the bond settings f's kind or bond mode does not use.
+func trimBond(f *Iface) {
+	if f.Kind != Bond {
+		f.BondMode, f.BondMiimon, f.BondLACP, f.BondHash, f.BondPrimary = "", 0, "", "", ""
+		f.BondUpDelay, f.BondDownDelay, f.BondMinLinks, f.BondFailMAC = 0, 0, 0, ""
+		return
+	}
+	if f.BondMode == "" {
+		return // Check says what is wrong
+	}
+	if !bondFits("lacp_rate", f.BondMode) {
 		f.BondLACP = ""
 	}
-	f.Kept = nil
+	if !bondFits("min_links", f.BondMode) {
+		f.BondMinLinks = 0
+	}
+	if !bondFits("xmit_hash_policy", f.BondMode) {
+		f.BondHash = ""
+	}
+	if !bondFits("primary", f.BondMode) {
+		f.BondPrimary = ""
+	}
+	if !bondFits("fail_over_mac", f.BondMode) {
+		f.BondFailMAC = ""
+	}
 }
 
 // sshWarning says when the change touches the interface this SSH
@@ -128,6 +151,15 @@ func (s *Snapshot) sshWarning(want []Iface) string {
 		return ""
 	}
 	old, now := find(s.Info.Ifaces, n), find(want, n)
+	off := now != nil && now.Down
+	if now != nil && now.Kind == VLAN {
+		if p := find(want, now.VLANLink); p != nil && p.Down {
+			off = true
+		}
+	}
+	if off {
+		return fmt.Sprintf("Thay đổi này tắt %s, đường của kết nối SSH (%s): kết nối sẽ mất ngay khi áp dụng và chỉ bật lại được từ console của máy.", n, s.Info.SSHAddr)
+	}
 	touched := false
 	switch {
 	case old == nil && now == nil:
@@ -149,12 +181,24 @@ func (s *Snapshot) sshWarning(want []Iface) string {
 	return fmt.Sprintf("Thay đổi này đụng tới %s, card đang giữ kết nối SSH (%s). Nếu cấu hình sai, kết nối sẽ mất và phải vào console của máy để sửa.", n, s.Info.SSHAddr)
 }
 
-// sameConfig compares everything the tool edits.
+// sameConfig compares everything the tool edits. Bond settings the mode
+// does not use do not count: a saved bond that still has some is left
+// alone until it is edited, and then they go.
 func sameConfig(a, b *Iface) bool {
 	return a.Kind == b.Kind && sameIP(a, b) && a.MTU == b.MTU && sameStrings(a.Members, b.Members) &&
-		a.BondMode == b.BondMode && a.BondMiimon == b.BondMiimon && a.BondLACP == b.BondLACP &&
-		a.BondHash == b.BondHash && a.BondPrimary == b.BondPrimary &&
-		a.VLANLink == b.VLANLink && a.VLANID == b.VLANID && a.STP == b.STP
+		sameDevice(a, b) && a.Down == b.Down
+}
+
+// sameDevice compares what defines the device itself: what a bond, VLAN
+// or bridge is created with.
+func sameDevice(a, b *Iface) bool {
+	x, y := *a, *b
+	trimBond(&x)
+	trimBond(&y)
+	return x.BondMode == y.BondMode && x.BondMiimon == y.BondMiimon && x.BondLACP == y.BondLACP &&
+		x.BondHash == y.BondHash && x.BondPrimary == y.BondPrimary && x.BondUpDelay == y.BondUpDelay &&
+		x.BondDownDelay == y.BondDownDelay && x.BondMinLinks == y.BondMinLinks && x.BondFailMAC == y.BondFailMAC &&
+		x.VLANLink == y.VLANLink && x.VLANID == y.VLANID && x.STP == y.STP
 }
 
 func sameIP(a, b *Iface) bool {

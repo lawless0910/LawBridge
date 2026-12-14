@@ -23,6 +23,7 @@ var eniKeywords = []string{"iface", "mapping", "auto", "source", "source-directo
 // Options the tool edits; others in a stanza stay as they are.
 var eniManaged = []string{"address", "netmask", "gateway", "dns-nameservers", "dns-search", "mtu",
 	"bond-slaves", "bond-mode", "bond-miimon", "bond-lacp-rate", "bond-xmit-hash-policy", "bond-primary",
+	"bond-updelay", "bond-downdelay", "bond-min-links", "bond-fail-over-mac",
 	"vlan-raw-device", "vlan-id", "bridge-ports", "bridge-stp"}
 
 var eniRouteRE = regexp.MustCompile(`^(?:post-)?up\s+ip\s+(?:-6\s+)?route\s+add\s+(\S+)\s+via\s+(\S+)(?:\s+metric\s+(\d+))?\s*$`)
@@ -91,6 +92,20 @@ func readENI(files map[string]File) (*eniState, error) {
 	}
 	for _, n := range e.order {
 		e.have[n] = e.parse(n)
+	}
+	// Without "auto" or "allow-", nothing brings an interface up at boot;
+	// bond and bridge members come up with what they belong to.
+	members := map[string]bool{}
+	for _, f := range e.have {
+		for _, m := range f.Members {
+			members[m] = true
+		}
+	}
+	for _, n := range e.order {
+		if f := e.have[n]; !members[n] && !e.hasAuto(n) {
+			f.Down = true
+			e.have[n] = f
+		}
 	}
 	return e, nil
 }
@@ -307,6 +322,10 @@ func (e *eniState) parse(name string) Iface {
 		}
 		f.BondHash = get("bond-xmit-hash-policy")
 		f.BondPrimary = get("bond-primary")
+		f.BondUpDelay, _ = strconv.Atoi(get("bond-updelay"))
+		f.BondDownDelay, _ = strconv.Atoi(get("bond-downdelay"))
+		f.BondMinLinks, _ = strconv.Atoi(get("bond-min-links"))
+		f.BondFailMAC = failMAC(get("bond-fail-over-mac"))
 	case get("bridge-ports") != "":
 		f.Kind = Bridge
 		f.Members = members(get("bridge-ports"))
@@ -436,11 +455,28 @@ func (e *eniState) plan(have, want []Iface) (*Plan, error) {
 		return p, nil
 	}
 	p.Verify = []string{"ifquery -a >/dev/null"}
+	// shut is what goes down and stays down: ifreload and ifup leave alone
+	// what is not "auto", but do not take it down either.
+	var shut []string
+	for _, f := range want {
+		if old := find(have, f.Name); f.Down && (old == nil || !old.Down || !sameConfig(old, &f)) {
+			shut = append(shut, "ifdown "+Quote(f.Name)+" 2>/dev/null || true", "ip link set dev "+Quote(f.Name)+" down 2>/dev/null || true")
+		}
+	}
 	if e.v2 {
+		// A bond or VLAN whose own settings change is made anew: not every
+		// one of them can change on a device that exists. Bridges change
+		// in place, so the VMs' ports on them stay.
+		for _, f := range want {
+			if old := find(have, f.Name); old != nil && (f.Kind == Bond || f.Kind == VLAN) && !sameDevice(old, &f) {
+				p.Post = append(p.Post, "ip link delete "+Quote(f.Name)+" 2>/dev/null || true")
+			}
+		}
 		p.Post = append(p.Post, "ifreload -a")
 		for _, g := range gone {
 			p.Post = append(p.Post, "ip link delete "+Quote(g)+" 2>/dev/null || true")
 		}
+		p.Post = append(p.Post, shut...)
 		return p, nil
 	}
 	rank := func(n string) int {
@@ -468,10 +504,11 @@ func (e *eniState) plan(have, want []Iface) (*Plan, error) {
 		p.Post = append(p.Post, "ip link delete "+Quote(g)+" 2>/dev/null || true")
 	}
 	for _, n := range up {
-		if !members[n] {
+		if f := find(want, n); !members[n] && !f.Down {
 			p.Post = append(p.Post, "ifup "+Quote(n))
 		}
 	}
+	p.Post = append(p.Post, shut...)
 	return p, nil
 }
 
@@ -496,6 +533,10 @@ func (e *eniState) write(f Iface, member bool) {
 			line := o.key + " " + o.val
 			if slices.Contains(eniManaged, o.key) || eniRouteRE.MatchString(line) || o.key == "bond-master" ||
 				(eniRouteDelRE.MatchString(line) && e.managedDel(s, o.val)) {
+				continue
+			}
+			// What the bond mode does not use goes, the tool's or not.
+			if opt, ok := strings.CutPrefix(o.key, "bond-"); ok && f.Kind == Bond && !bondFits(strings.ReplaceAll(opt, "-", "_"), f.BondMode) {
 				continue
 			}
 			out = append(out, o)
@@ -550,6 +591,18 @@ func (e *eniState) write(f Iface, member bool) {
 		if f.BondPrimary != "" {
 			add(n4, "bond-primary", f.BondPrimary)
 		}
+		if f.BondUpDelay > 0 {
+			add(n4, "bond-updelay", strconv.Itoa(f.BondUpDelay))
+		}
+		if f.BondDownDelay > 0 {
+			add(n4, "bond-downdelay", strconv.Itoa(f.BondDownDelay))
+		}
+		if f.BondMinLinks > 0 {
+			add(n4, "bond-min-links", strconv.Itoa(f.BondMinLinks))
+		}
+		if f.BondFailMAC != "" {
+			add(n4, "bond-fail-over-mac", f.BondFailMAC)
+		}
 	case Bridge:
 		add(n4, "bridge-ports", ports())
 		add(n4, "bridge-stp", map[bool]string{true: "on", false: "off"}[f.STP])
@@ -592,7 +645,11 @@ func (e *eniState) write(f Iface, member bool) {
 			}
 		}
 	}
-	e.replace(f.Name, []*eniStanza{n4, n6}, !member)
+	// Shut down: nothing brings it up at boot.
+	e.replace(f.Name, []*eniStanza{n4, n6}, !member && !f.Down)
+	if f.Down {
+		e.unauto(f.Name)
+	}
 }
 
 func eniRouteCmd(op string, r Route) string {
@@ -693,6 +750,11 @@ func (e *eniState) hasAuto(name string) bool {
 // remove drops every stanza of name and its auto/allow mentions.
 func (e *eniState) remove(name string) {
 	e.replace(name, nil, false)
+	e.unauto(name)
+}
+
+// unauto drops name from the auto and allow- lines.
+func (e *eniState) unauto(name string) {
 	for _, f := range e.files {
 		for _, b := range f.blocks {
 			if b.autoKW == "" || !slices.Contains(b.names, name) {
@@ -735,4 +797,17 @@ func (f *eniFile) render() string {
 		}
 	}
 	return b.String()
+}
+
+// failMAC reads a fail_over_mac setting, a name or its number.
+func failMAC(v string) string {
+	switch v {
+	case "0", "none":
+		return "none"
+	case "1", "active":
+		return "active"
+	case "2", "follow":
+		return "follow"
+	}
+	return ""
 }

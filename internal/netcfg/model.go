@@ -81,12 +81,19 @@ type Iface struct {
 	BondMiimon  int    `json:"bond_miimon"`
 	BondLACP    string `json:"bond_lacp"` // slow, fast; 802.3ad only
 	BondHash    string `json:"bond_hash"` // transmit hash policy
-	BondPrimary string `json:"bond_primary"`
+	BondPrimary string `json:"bond_primary"` // active-backup, balance-tlb, balance-alb
+	BondUpDelay   int    `json:"bond_updelay"`       // ms, a multiple of miimon
+	BondDownDelay int    `json:"bond_downdelay"`     // ms, a multiple of miimon
+	BondMinLinks  int    `json:"bond_min_links"`     // 802.3ad only
+	BondFailMAC   string `json:"bond_fail_over_mac"` // none, active, follow; active-backup only
 
 	VLANLink string `json:"vlan_link"`
 	VLANID   int    `json:"vlan_id"`
 
 	STP bool `json:"stp"`
+
+	// Down keeps the interface shut down, now and after a reboot.
+	Down bool `json:"down"`
 
 	// Kept is what the tool does not edit but leaves in place, shown so
 	// nobody wonders where it went: "2 route nâng cao", "match".
@@ -111,6 +118,35 @@ var BondModes = []string{"balance-rr", "active-backup", "balance-xor", "broadcas
 
 // BondHashes are the transmit hash policies.
 var BondHashes = []string{"layer2", "layer2+3", "layer3+4", "encap2+3", "encap3+4"}
+
+// BondFailMACs are the fail_over_mac policies.
+var BondFailMACs = []string{"none", "active", "follow"}
+
+// bondOnly lists the bonding options that only some modes use, by their
+// kernel names, with those modes. A bond changing mode drops the ones the
+// new mode does not use: some of them the kernel refuses outright, the
+// others would sit in the file doing nothing.
+var bondOnly = map[string][]string{
+	"lacp_rate": {"802.3ad"}, "ad_select": {"802.3ad"}, "min_links": {"802.3ad"},
+	"ad_actor_sys_prio": {"802.3ad"}, "ad_actor_system": {"802.3ad"}, "ad_user_port_key": {"802.3ad"},
+	"xmit_hash_policy": {"balance-xor", "802.3ad", "balance-tlb"},
+	"primary":          {"active-backup", "balance-tlb", "balance-alb"},
+	"primary_reselect": {"active-backup", "balance-tlb", "balance-alb"},
+	"fail_over_mac":    {"active-backup"},
+	"packets_per_slave": {"balance-rr"},
+	"lp_interval":       {"balance-tlb", "balance-alb"},
+	"tlb_dynamic_lb":    {"balance-tlb"},
+	"arp_interval": arpModes, "arp_ip_target": arpModes, "arp_validate": arpModes, "arp_all_targets": arpModes, "arp_missed_max": arpModes,
+}
+
+// arpModes are the modes ARP monitoring works with.
+var arpModes = []string{"balance-rr", "active-backup", "balance-xor", "broadcast"}
+
+// bondFits reports whether a bond in mode uses the option (kernel name).
+func bondFits(opt, mode string) bool {
+	modes, ok := bondOnly[opt]
+	return !ok || slices.Contains(modes, mode)
+}
 
 var (
 	nameRE   = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,14}$`)
@@ -186,6 +222,28 @@ func Check(want []Iface, links []Link, have []Iface) error {
 			if f.BondPrimary != "" && !slices.Contains(f.Members, f.BondPrimary) {
 				return fmt.Errorf("%s: card chính %s không nằm trong bond", f.Name, f.BondPrimary)
 			}
+			for _, d := range []struct {
+				name string
+				ms   int
+			}{{"up delay", f.BondUpDelay}, {"down delay", f.BondDownDelay}} {
+				switch {
+				case d.ms < 0 || d.ms > 1000000:
+					return fmt.Errorf("%s: %s không hợp lệ", f.Name, d.name)
+				case d.ms > 0 && f.BondMiimon == 0:
+					return fmt.Errorf("%s: đặt %s thì phải đặt MII monitor", f.Name, d.name)
+				case d.ms%max(f.BondMiimon, 1) != 0:
+					return fmt.Errorf("%s: %s phải là bội số của MII monitor (%d ms)", f.Name, d.name, f.BondMiimon)
+				}
+			}
+			if f.BondMinLinks < 0 || f.BondMinLinks > len(f.Members) {
+				return fmt.Errorf("%s: min links phải từ 0 đến số card thành viên (%d)", f.Name, len(f.Members))
+			}
+			if f.BondFailMAC != "" && !slices.Contains(BondFailMACs, f.BondFailMAC) {
+				return fmt.Errorf("%s: fail_over_mac %q không hợp lệ", f.Name, f.BondFailMAC)
+			}
+			if len(f.Members) == 0 {
+				return fmt.Errorf("%s: chọn ít nhất một card thành viên cho bond", f.Name)
+			}
 		case VLAN:
 			if f.VLANID < 1 || f.VLANID > 4094 {
 				return fmt.Errorf("%s: VLAN ID phải từ 1 đến 4094", f.Name)
@@ -226,6 +284,9 @@ func Check(want []Iface, links []Link, have []Iface) error {
 	for m, o := range owner {
 		if f := names[m]; f != nil && f.hasIP() {
 			return fmt.Errorf("%s là thành viên của %s nên không được có IP riêng; đặt IP trên %s", m, o, o)
+		}
+		if f := names[m]; f != nil && f.Down {
+			return fmt.Errorf("%s là thành viên của %s nên không tắt riêng được; bỏ nó khỏi %s hoặc tắt %s", m, o, o, o)
 		}
 	}
 	for _, h := range have {

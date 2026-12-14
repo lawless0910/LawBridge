@@ -31,7 +31,18 @@ func npSection(k Kind) string {
 }
 
 // Keys the tool edits; anything else is left alone.
-var npManaged = []string{"dhcp4", "dhcp6", "addresses", "gateway4", "gateway6", "routes", "nameservers", "mtu", "interfaces", "parameters", "id", "link"}
+var npManaged = []string{"activation-mode", "dhcp4", "dhcp6", "addresses", "gateway4", "gateway6", "routes", "nameservers", "mtu", "interfaces", "parameters", "id", "link"}
+
+// Bond parameters the tool edits, and the kernel names of those that only
+// some modes use (see bondOnly).
+var npBondKnown = []string{"mode", "mii-monitor-interval", "lacp-rate", "transmit-hash-policy", "primary", "up-delay", "down-delay", "min-links", "fail-over-mac-policy"}
+
+var npBondKernel = map[string]string{
+	"lacp-rate": "lacp_rate", "ad-select": "ad_select", "min-links": "min_links", "transmit-hash-policy": "xmit_hash_policy",
+	"primary": "primary", "primary-reselect-policy": "primary_reselect", "fail-over-mac-policy": "fail_over_mac",
+	"packets-per-slave": "packets_per_slave", "packets-per-member": "packets_per_slave", "learn-packet-interval": "lp_interval",
+	"arp-interval": "arp_interval", "arp-ip-targets": "arp_ip_target", "arp-validate": "arp_validate", "arp-all-targets": "arp_all_targets",
+}
 
 // Keys that are fine to leave and not worth mentioning.
 var npQuiet = []string{"renderer", "optional", "dhcp-identifier", "match", "set-name"}
@@ -233,23 +244,43 @@ func (n *netplanState) parse(i *npIface) Iface {
 		}
 		return ""
 	}
+	if v := n.get(i, "activation-mode"); v != nil {
+		if v.Value == "off" {
+			f.Down = true
+		} else {
+			f.Kept = append(f.Kept, "activation-mode: "+v.Value)
+		}
+	}
+	keptParams := func(known ...string) {
+		for k := 0; params != nil && params.Kind == yaml.MappingNode && k+1 < len(params.Content); k += 2 {
+			if key := params.Content[k].Value; !slices.Contains(known, key) {
+				f.Kept = append(f.Kept, "parameters: "+key)
+			}
+		}
+	}
 	switch i.kind {
 	case Bond:
 		f.BondMode = pv("mode")
 		if f.BondMode == "" {
 			f.BondMode = "balance-rr"
 		}
-		f.BondMiimon, _ = strconv.Atoi(pv("mii-monitor-interval"))
+		f.BondMiimon = npMs(pv("mii-monitor-interval"))
 		f.BondLACP = pv("lacp-rate")
 		f.BondHash = pv("transmit-hash-policy")
 		if p := pv("primary"); p != "" {
 			f.BondPrimary = n.nameOf(p)
 		}
+		f.BondUpDelay = npMs(pv("up-delay"))
+		f.BondDownDelay = npMs(pv("down-delay"))
+		f.BondMinLinks, _ = strconv.Atoi(pv("min-links"))
+		f.BondFailMAC = pv("fail-over-mac-policy")
+		keptParams(npBondKnown...)
 	case Bridge:
 		f.STP = true // netplan's default
 		if v := mapGet(params, "stp"); v != nil {
 			f.STP = yamlBool(v)
 		}
+		keptParams("stp")
 	case VLAN:
 		if v := n.get(i, "id"); v != nil {
 			f.VLANID, _ = strconv.Atoi(v.Value)
@@ -309,6 +340,8 @@ func (n *netplanState) plan(have, want []Iface) (*Plan, error) {
 			return nil, fmt.Errorf("%s: card gốc %s chưa được netplan quản lý; cấu hình %s trước", f.Name, f.VLANLink, f.VLANLink)
 		}
 	}
+	// before runs ahead of netplan apply, after once it is done.
+	var before, after []string
 	for _, f := range want {
 		old := find(have, f.Name)
 		switch {
@@ -324,6 +357,31 @@ func (n *netplanState) plan(have, want []Iface) (*Plan, error) {
 				n.add(Iface{Name: m, Kind: Ethernet})
 			}
 		}
+		if old == nil {
+			if f.Down {
+				after = append(after, "ip link set dev "+Quote(f.Name)+" down 2>/dev/null || true")
+			}
+			continue
+		}
+		// networkd does not change a bond or VLAN that exists: it is made
+		// anew, its members joining again. A bridge is changed in place,
+		// so the VMs' ports on it stay.
+		remade := false
+		switch {
+		case f.Kind == Bridge && f.STP != old.STP:
+			after = append(after, fmt.Sprintf("ip link set dev %s type bridge stp_state %d", Quote(f.Name), boolInt(f.STP)))
+		case (f.Kind == Bond || f.Kind == VLAN) && !sameDevice(old, &f):
+			before = append(before, "ip link delete "+Quote(f.Name)+" 2>/dev/null || true")
+			remade = true
+		}
+		for _, m := range old.Members { // nor does it let go of a member
+			if !remade && !slices.Contains(f.Members, m) {
+				before = append(before, "ip link set dev "+Quote(m)+" nomaster 2>/dev/null || true")
+			}
+		}
+		if f.Down != old.Down {
+			after = append(after, "ip link set dev "+Quote(f.Name)+map[bool]string{true: " down", false: " up"}[f.Down]+" 2>/dev/null || true")
+		}
 	}
 	for _, h := range have {
 		if find(want, h.Name) != nil {
@@ -338,12 +396,14 @@ func (n *netplanState) plan(have, want []Iface) (*Plan, error) {
 			d.file.dirty = true
 		}
 		// netplan apply leaves deleted virtual devices in place.
-		p.Post = append(p.Post, "ip link delete "+Quote(h.Name)+" 2>/dev/null || true")
+		before = append(before, "ip link delete "+Quote(h.Name)+" 2>/dev/null || true")
 	}
+	p.Post = before
 	for _, f := range n.files {
 		if !f.dirty {
 			continue
 		}
+		npTidy(f.doc)
 		data, err := yamlEncode(f.doc, f.indent)
 		if err != nil {
 			return nil, err
@@ -357,6 +417,7 @@ func (n *netplanState) plan(have, want []Iface) (*Plan, error) {
 	if len(p.Writes) > 0 {
 		p.Verify = []string{"netplan generate"}
 		p.Post = append(p.Post, "netplan apply")
+		p.Post = append(p.Post, after...)
 	}
 	for _, f := range n.files {
 		if f.dirty && (strings.Contains(f.path, "cloud-init") || bytes.Contains(f.old, []byte("cloud-init"))) {
@@ -387,9 +448,13 @@ func (n *netplanState) add(f Iface) {
 	file, net := n.target()
 	key := npSection(f.Kind)
 	sec := mapGet(net, key)
-	if sec == nil {
+	if sec == nil || sec.Kind != yaml.MappingNode {
 		sec = &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
-		mapSet(net, key, sec)
+		if mapGet(net, key) != nil {
+			mapSet(net, key, sec) // "bonds:" with nothing after it
+		} else {
+			npInsertSection(net, key, sec)
+		}
 	}
 	node := &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map"}
 	mapSet(sec, f.Name, node)
@@ -405,15 +470,36 @@ func (n *netplanState) add(f Iface) {
 		empty.BondMode = "balance-rr"
 	}
 	n.update(i, &empty, f)
-	if len(node.Content) == 0 {
-		node.Style = yaml.FlowStyle // "eth1: {}"
+}
+
+// npInsertSection puts a new section after the ones the file has, so
+// "bonds" lands next to "ethernets" rather than after "version".
+func npInsertSection(net *yaml.Node, key string, sec *yaml.Node) {
+	at := -1
+	for k := 0; k+1 < len(net.Content); k += 2 {
+		if npSection(npKind(net.Content[k].Value)) != "" {
+			at = k + 2
+		}
 	}
+	if at < 0 {
+		mapSet(net, key, sec)
+		return
+	}
+	net.Content = slices.Insert(net.Content, at, strNode(key), sec)
+}
+
+func npKind(section string) Kind {
+	for _, s := range npSections {
+		if s.key == section {
+			return s.kind
+		}
+	}
+	return ""
 }
 
 // update writes the fields of f that differ from old.
 func (n *netplanState) update(i *npIface, old *Iface, f Iface) {
 	main := i.defs[0]
-	main.node.Style = 0
 	set := func(key string, v *yaml.Node) {
 		for k, d := range i.defs {
 			if k > 0 && mapGet(d.node, key) != nil {
@@ -524,6 +610,27 @@ func (n *netplanState) update(i *npIface, old *Iface, f Iface) {
 					put("primary", strNode(n.idOf(f.BondPrimary)))
 				}
 			}
+			if f.BondUpDelay != old.BondUpDelay {
+				put("up-delay", optInt(f.BondUpDelay))
+			}
+			if f.BondDownDelay != old.BondDownDelay {
+				put("down-delay", optInt(f.BondDownDelay))
+			}
+			if f.BondMinLinks != old.BondMinLinks {
+				put("min-links", optInt(f.BondMinLinks))
+			}
+			if f.BondFailMAC != old.BondFailMAC {
+				put("fail-over-mac-policy", optStr(f.BondFailMAC))
+			}
+			// What the mode does not use goes, the tool's or not.
+			for k := 0; k+1 < len(p.Content); {
+				if opt, ok := npBondKernel[p.Content[k].Value]; ok && !bondFits(opt, f.BondMode) {
+					p.Content = slices.Delete(p.Content, k, k+2)
+					changed = true
+					continue
+				}
+				k += 2
+			}
 		} else if f.STP != old.STP {
 			put("stp", boolNode(f.STP))
 		}
@@ -541,6 +648,80 @@ func (n *netplanState) update(i *npIface, old *Iface, f Iface) {
 			set("link", strNode(n.idOf(f.VLANLink)))
 		}
 	}
+	if f.Down != old.Down {
+		var v *yaml.Node
+		if f.Down {
+			// networkd keeps it down, also after a reboot. Quoted: YAML 1.1
+		// reads a bare off as false.
+		v = strNode("off")
+		v.Style = yaml.DoubleQuotedStyle
+		}
+		set("activation-mode", v)
+	}
+}
+
+// npTidy readies a changed file for writing: sections and interfaces
+// written on one line ("bonds: {bond0: {...}}", "eth0: {dhcp4: true}")
+// go to block style, as netplan's own files are, and sections left empty
+// ("vlans: {}") go. Interfaces already in block style keep the style of
+// what the tool did not touch, so the diff shows only the change.
+func npTidy(doc *yaml.Node) {
+	root := docRoot(doc)
+	net := mapGet(root, "network")
+	if net == nil || net.Kind != yaml.MappingNode {
+		return
+	}
+	root.Style &^= yaml.FlowStyle
+	net.Style &^= yaml.FlowStyle
+	for _, s := range npSections {
+		sec := mapGet(net, s.key)
+		switch {
+		case sec == nil:
+		case len(sec.Content) == 0:
+			mapDel(net, s.key)
+		case sec.Style&yaml.FlowStyle != 0:
+			blockStyle(sec)
+		default:
+			for k := 1; k < len(sec.Content); k += 2 {
+				if d := sec.Content[k]; d.Style&yaml.FlowStyle != 0 {
+					blockStyle(d)
+				}
+			}
+		}
+	}
+}
+
+// blockStyle has n written in block style; empty mappings and lists stay
+// {} and [].
+func blockStyle(n *yaml.Node) {
+	if n.Kind != yaml.MappingNode && n.Kind != yaml.SequenceNode {
+		return
+	}
+	if len(n.Content) == 0 {
+		n.Style |= yaml.FlowStyle
+		return
+	}
+	n.Style &^= yaml.FlowStyle
+	for _, c := range n.Content {
+		blockStyle(c)
+	}
+}
+
+// npMs reads a netplan time span in milliseconds: "100", "100ms", "1s".
+func npMs(s string) int {
+	s = strings.TrimSpace(s)
+	mult := 1.0
+	switch {
+	case strings.HasSuffix(s, "ms"):
+		s = strings.TrimSuffix(s, "ms")
+	case strings.HasSuffix(s, "s"):
+		s, mult = strings.TrimSuffix(s, "s"), 1000
+	}
+	v, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
+	if err != nil || v < 0 {
+		return 0
+	}
+	return int(v*mult + 0.5)
 }
 
 // addrSeq builds "addresses", keeping the options of addresses that stay.

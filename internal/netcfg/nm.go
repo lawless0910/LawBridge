@@ -147,6 +147,7 @@ func nmIface(name string, c *nmConn, conns []nmConn, links []Link) Iface {
 		f.Kept = append(f.Kept, fmt.Sprintf("%d route nâng cao", k4+k6))
 	}
 	f.MTU, _ = strconv.Atoi(p["802-3-ethernet.mtu"])
+	f.Down = p["connection.autoconnect"] == "no"
 	switch f.Kind {
 	case Bond:
 		o := nmBondOptions(p["bond.options"])
@@ -160,6 +161,18 @@ func nmIface(name string, c *nmConn, conns []nmConn, links []Link) Iface {
 		}
 		f.BondHash = o["xmit_hash_policy"]
 		f.BondPrimary = o["primary"]
+		f.BondUpDelay, _ = strconv.Atoi(o["updelay"])
+		f.BondDownDelay, _ = strconv.Atoi(o["downdelay"])
+		f.BondMinLinks, _ = strconv.Atoi(o["min_links"])
+		f.BondFailMAC = failMAC(o["fail_over_mac"])
+		var other []string
+		for k := range o {
+			if !slices.Contains(nmBondKnown, k) {
+				other = append(other, "bond: "+k)
+			}
+		}
+		slices.Sort(other)
+		f.Kept = append(f.Kept, other...)
 	case Bridge:
 		f.STP = p["bridge.stp"] != "no"
 	case VLAN:
@@ -246,6 +259,10 @@ func nmRoutes(s string) (rs []Route, kept int) {
 	return rs, kept
 }
 
+// Bond options the tool edits; others stay, unless the mode does not use
+// them.
+var nmBondKnown = []string{"mode", "miimon", "lacp_rate", "xmit_hash_policy", "primary", "updelay", "downdelay", "min_links", "fail_over_mac"}
+
 func nmBondOptions(s string) map[string]string {
 	o := map[string]string{}
 	for _, kv := range nmList(s) {
@@ -310,6 +327,7 @@ func nmProps(f *Iface, c *nmConn) map[string]string {
 	p["ipv6.dns"] = strings.Join(d6, ",")
 	p["ipv6.routes"] = strings.Join(r6, ",")
 	p["802-3-ethernet.mtu"] = strconv.Itoa(f.MTU)
+	p["connection.autoconnect"] = map[bool]string{true: "no", false: "yes"}[f.Down]
 	switch f.Kind {
 	case Bond:
 		o := nmBondOptions(cur["bond.options"])
@@ -325,6 +343,15 @@ func nmProps(f *Iface, c *nmConn) map[string]string {
 		set("lacp_rate", f.BondLACP)
 		set("xmit_hash_policy", f.BondHash)
 		set("primary", f.BondPrimary)
+		set("updelay", strconv.Itoa(f.BondUpDelay))
+		set("downdelay", strconv.Itoa(f.BondDownDelay))
+		set("min_links", strconv.Itoa(f.BondMinLinks))
+		set("fail_over_mac", f.BondFailMAC)
+		for k := range o {
+			if !bondFits(k, f.BondMode) {
+				delete(o, k) // nmcli refuses some, the rest do nothing
+			}
+		}
 		keys := make([]string, 0, len(o))
 		for k := range o {
 			keys = append(keys, k)
@@ -384,7 +411,7 @@ func nmPlan(conns []nmConn, have, want []Iface, links []Link) (*Plan, error) {
 		ids[n] = true
 		return n
 	}
-	var del, change, up, upPorts []string
+	var del, change, up, upPorts, shut []string
 	portsOf := func(master *nmConn, name string) []*nmConn {
 		var out []*nmConn
 		for i := range conns {
@@ -439,7 +466,7 @@ func nmPlan(conns []nmConn, have, want []Iface, links []Link) (*Plan, error) {
 			cmd := fmt.Sprintf("nmcli connection add type %s con-name %s ifname %s", nmTypes[f.Kind], Quote(name), Quote(f.Name))
 			cmd += nmArgs(props, func(k string) bool {
 				v := props[k]
-				return v != "" && !(k == "802-3-ethernet.mtu" && v == "0")
+				return v != "" && !(k == "802-3-ethernet.mtu" && v == "0") && !(k == "connection.autoconnect" && v == "yes")
 			})
 			change = append(change, cmd)
 			ref = Quote(name)
@@ -451,13 +478,30 @@ func nmPlan(conns []nmConn, have, want []Iface, links []Link) (*Plan, error) {
 			}
 			ref = c.uuid
 		}
-		up = append(up, "nmcli connection up "+ref)
+		// Shut down: not autoconnected (above), and taken down now.
+		if f.Down {
+			shut = append(shut, "nmcli device disconnect "+Quote(f.Name)+" 2>/dev/null || true")
+		} else {
+			up = append(up, "nmcli connection up "+ref)
+		}
 		if f.Kind != Bond && f.Kind != Bridge {
 			continue
 		}
 		var oldMembers []string
+		wasDown := false
 		if old != nil {
-			oldMembers = old.Members
+			oldMembers, wasDown = old.Members, old.Down
+		}
+		// A port coming up would bring its bond or bridge up with it.
+		portAuto := map[bool]string{true: "no", false: "yes"}[f.Down]
+		for _, pc := range portsOf(c, f.Name) {
+			if !slices.Contains(f.Members, nmDevice(pc, links)) || wasDown == f.Down {
+				continue
+			}
+			change = append(change, "nmcli connection modify "+pc.uuid+" connection.autoconnect "+portAuto)
+			if !f.Down {
+				upPorts = append(upPorts, "nmcli connection up "+pc.uuid)
+			}
 		}
 		for _, m := range oldMembers {
 			if slices.Contains(f.Members, m) {
@@ -480,14 +524,21 @@ func nmPlan(conns []nmConn, have, want []Iface, links []Link) (*Plan, error) {
 			}
 			if mc := byName[m]; mc != nil && mc.typ != "802-3-ethernet" {
 				change = append(change, fmt.Sprintf("nmcli connection modify %s connection.master %s connection.slave-type %s", mc.uuid, Quote(f.Name), f.Kind))
-				upPorts = append(upPorts, "nmcli connection up "+mc.uuid)
+				if !f.Down {
+					upPorts = append(upPorts, "nmcli connection up "+mc.uuid)
+				}
 				continue
 			}
 			for _, mc := range connsFor(m) { // its own IP settings, or a port of something else
 				delConn(mc)
 			}
 			name := newName(f.Name + "-port-" + m)
-			change = append(change, fmt.Sprintf("nmcli connection add type ethernet con-name %s ifname %s master %s slave-type %s", Quote(name), Quote(m), Quote(f.Name), f.Kind))
+			cmd := fmt.Sprintf("nmcli connection add type ethernet con-name %s ifname %s master %s slave-type %s", Quote(name), Quote(m), Quote(f.Name), f.Kind)
+			if f.Down {
+				change = append(change, cmd+" connection.autoconnect no")
+				continue
+			}
+			change = append(change, cmd)
 			upPorts = append(upPorts, "nmcli connection up "+Quote(name))
 		}
 	}
@@ -501,6 +552,6 @@ func nmPlan(conns []nmConn, have, want []Iface, links []Link) (*Plan, error) {
 		}
 		delConn(c)
 	}
-	p.Post = slices.Concat(del, change, up, upPorts)
+	p.Post = slices.Concat(del, change, up, upPorts, shut)
 	return p, nil
 }

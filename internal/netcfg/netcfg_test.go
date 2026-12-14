@@ -248,6 +248,167 @@ func TestNetplanVLANNeedsManagedLink(t *testing.T) {
 	}
 }
 
+// The installer's file, with the empty sections it may carry.
+const npSubiquity = `# This is the network config written by 'subiquity'
+network:
+  ethernets:
+    ens33:
+      dhcp4: false
+      addresses:
+        - 192.168.234.20/24
+      routes:
+        - to: default
+          via: 192.168.234.2
+    ens37:
+      dhcp4: false
+    ens38:
+      dhcp4: false
+  bonds: {}
+  version: 2
+  vlans: {}
+`
+
+var subLinks = []link{{name: "lo", kind: "lo"}, {name: "ens33", addrs: []string{"192.168.234.20/24"}}, {name: "ens37"}, {name: "ens38"}}
+
+const npBondBlock = `  bonds:
+    bond0:
+      addresses:
+        - 10.10.0.100/24
+      routes:
+        - to: default
+          via: 10.10.0.1
+      nameservers:
+        addresses:
+          - 1.1.1.1
+      interfaces:
+        - ens37
+        - ens38
+      parameters:
+`
+
+func TestNetplanBondWrittenInBlockStyle(t *testing.T) {
+	s := parse(t, gather(npTools, subLinks, map[string]string{"/etc/netplan/00-installer-config.yaml": npSubiquity}, ""))
+	bond := Iface{Name: "bond0", Kind: Bond, Members: []string{"ens37", "ens38"}, BondMode: "802.3ad", BondMiimon: 100, BondHash: "layer2+3",
+		Addrs: []string{"10.10.0.100/24"}, Gateway4: "10.10.0.1", DNS: []string{"1.1.1.1"}}
+	p, err := s.Plan(append(clean(s.Info.Ifaces), bond))
+	if err != nil {
+		t.Fatal(err)
+	}
+	head, _, _ := strings.Cut(npSubiquity, "  bonds: {}")
+	want := head + npBondBlock + "        mode: 802.3ad\n        mii-monitor-interval: 100\n        transmit-hash-policy: layer2+3\n  version: 2\n"
+	if got := string(p.Writes[0].Data); got != want {
+		t.Fatalf("got\n%s\nwant\n%s\ndiff\n%s", got, want, Diff(want, got))
+	}
+	sameIfaces(t, reparse(t, s, p, npTools, subLinks).Info.Ifaces, append(clean(s.Info.Ifaces), bond))
+}
+
+func TestNetplanBondModeChange(t *testing.T) {
+	// A bond written on one line, with options for 802.3ad only.
+	file := strings.Replace(npSubiquity, "  bonds: {}\n", "  bonds: {bond0: {addresses: [10.10.0.100/24], routes: [{to: default, via: 10.10.0.1}], nameservers: {addresses: [1.1.1.1]}, "+
+		"interfaces: [ens37, ens38], parameters: {mode: 802.3ad, mii-monitor-interval: 100, transmit-hash-policy: layer2+3, lacp-rate: fast, ad-select: stable, min-links: 1}}}\n", 1)
+	s := parse(t, gather(npTools, subLinks, map[string]string{"/etc/netplan/00-installer-config.yaml": file}, ""))
+	have := find(s.Info.Ifaces, "bond0")
+	if have == nil || have.BondLACP != "fast" || have.BondMinLinks != 1 || !slices.Equal(have.Kept, []string{"parameters: ad-select"}) {
+		t.Fatalf("bond0 %+v", have)
+	}
+	// Only the mode changes; what active-backup does not use goes with it,
+	// even though the request still carries it.
+	want := clean(s.Info.Ifaces)
+	b := find(want, "bond0")
+	b.BondMode, b.BondLACP, b.BondHash, b.BondMinLinks = "active-backup", "fast", "layer2+3", 1
+	b.BondPrimary, b.BondFailMAC, b.BondUpDelay = "ens37", "active", 200
+	p, err := s.Plan(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	head, _, _ := strings.Cut(npSubiquity, "  bonds: {}")
+	exp := head + npBondBlock + "        mode: active-backup\n        mii-monitor-interval: 100\n        primary: ens37\n        up-delay: 200\n        fail-over-mac-policy: active\n  version: 2\n"
+	if got := string(p.Writes[0].Data); got != exp {
+		t.Fatalf("got\n%s\nwant\n%s\ndiff\n%s", got, exp, Diff(exp, got))
+	}
+	// networkd would keep the bond it has: it is made anew.
+	if !slices.Equal(p.Post, []string{"ip link delete bond0 2>/dev/null || true", "netplan apply"}) {
+		t.Fatalf("post %q", p.Post)
+	}
+	got := find(reparse(t, s, p, npTools, subLinks).Info.Ifaces, "bond0")
+	if got.BondMode != "active-backup" || got.BondHash != "" || got.BondLACP != "" || got.BondMinLinks != 0 || got.BondPrimary != "ens37" ||
+		got.BondFailMAC != "active" || got.BondUpDelay != 200 || len(got.Kept) != 0 {
+		t.Fatalf("after %+v", got)
+	}
+
+	// Taking a member out lets go of it without making the bond anew.
+	want = clean(s.Info.Ifaces)
+	find(want, "bond0").Members = []string{"ens37"}
+	find(want, "bond0").BondMinLinks = 1
+	if p, err = s.Plan(want); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(p.Post, []string{"ip link set dev ens38 nomaster 2>/dev/null || true", "netplan apply"}) {
+		t.Fatalf("post %q", p.Post)
+	}
+
+	// A bond left as it was is not rewritten for options its mode ignores.
+	want = clean(s.Info.Ifaces)
+	find(want, "ens33").MTU = 1400
+	if p, err = s.Plan(want); err != nil {
+		t.Fatal(err)
+	}
+	if out := string(p.Writes[0].Data); !strings.Contains(out, "mtu: 1400") || !strings.Contains(out, "ad-select: stable") {
+		t.Fatalf("%s", out)
+	}
+}
+
+func TestNetplanShutdown(t *testing.T) {
+	s := parse(t, gather(npTools, subLinks, map[string]string{"/etc/netplan/00-installer-config.yaml": npSubiquity}, ""))
+	want := clean(s.Info.Ifaces)
+	find(want, "ens38").Down = true
+	p, err := s.Plan(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out := string(p.Writes[0].Data); !strings.Contains(out, "    ens38:\n      dhcp4: false\n      activation-mode: \"off\"\n") {
+		t.Fatalf("%s", out)
+	}
+	if !slices.Equal(p.Post, []string{"netplan apply", "ip link set dev ens38 down 2>/dev/null || true"}) {
+		t.Fatalf("post %q", p.Post)
+	}
+	down := reparse(t, s, p, npTools, subLinks)
+	if !find(down.Info.Ifaces, "ens38").Down {
+		t.Fatalf("not read back as down: %+v", down.Info.Ifaces)
+	}
+
+	// And up again.
+	want = clean(down.Info.Ifaces)
+	find(want, "ens38").Down = false
+	if p, err = down.Plan(want); err != nil {
+		t.Fatal(err)
+	}
+	if out := string(p.Writes[0].Data); strings.Contains(out, "activation-mode") {
+		t.Fatalf("%s", out)
+	}
+	if !slices.Equal(p.Post, []string{"netplan apply", "ip link set dev ens38 up 2>/dev/null || true"}) {
+		t.Fatalf("post %q", p.Post)
+	}
+
+	// A member is shut down with its bond, not on its own.
+	want = append(clean(s.Info.Ifaces), Iface{Name: "bond0", Kind: Bond, BondMode: "active-backup", Members: []string{"ens37", "ens38"}})
+	find(want, "ens37").Down = true
+	if _, err := s.Plan(want); err == nil || !strings.Contains(err.Error(), "không tắt riêng") {
+		t.Fatalf("member down: %v", err)
+	}
+
+	// Shutting the SSH card says the connection goes with it.
+	s = parse(t, gather(npTools, npLinks, map[string]string{"/etc/netplan/50-cloud-init.yaml": npBase}, ""))
+	want = clean(s.Info.Ifaces)
+	want[0].Down = true
+	if p, err = s.Plan(want); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(p.Warnings[0], "tắt eth0") {
+		t.Fatalf("warnings %q", p.Warnings)
+	}
+}
+
 func TestNetplanMergedFiles(t *testing.T) {
 	files := map[string]string{
 		"/etc/netplan/01-a.yaml": "network:\n  version: 2\n  ethernets:\n    eth0:\n      dhcp4: true\n      mtu: 1400\n",
@@ -471,7 +632,7 @@ func TestNM(t *testing.T) {
 	sameIfaces(t, s.Info.Ifaces, []Iface{
 		{Name: "ens192", Kind: Ethernet, Addrs: []string{"192.168.10.5/24"}, Gateway4: "192.168.10.1", DHCP6: true, DNS: []string{"8.8.8.8"},
 			Search: []string{"corp.local"}, Routes: []Route{{To: "10.50.0.0/16", Via: "192.168.10.254", Metric: 20}}},
-		{Name: "bond0", Kind: Bond, Addrs: []string{"10.1.0.5/24"}, Members: []string{"ens224", "ens256"}, BondMode: "802.3ad", BondMiimon: 100},
+		{Name: "bond0", Kind: Bond, Addrs: []string{"10.1.0.5/24"}, Members: []string{"ens224", "ens256"}, BondMode: "802.3ad", BondMiimon: 100, BondUpDelay: 200},
 		{Name: "ens161", Kind: Ethernet, DHCP4: true},
 	})
 
@@ -502,6 +663,159 @@ func TestNM(t *testing.T) {
 	}
 }
 
+func TestNMBondModeAndShutdown(t *testing.T) {
+	out := strings.Replace(nmOut, "bond.options:mode=802.3ad,miimon=100,updelay=200", "bond.options:mode=802.3ad,ad_select=bandwidth,lacp_rate=fast,miimon=100,xmit_hash_policy=layer3+4", 1)
+	links := []link{{name: "ens192", addrs: []string{"10.0.0.5/24"}}, {name: "ens224", master: "bond0"}, {name: "ens256", master: "bond0"},
+		{name: "ens161"}, {name: "bond0", kind: "bond"}}
+	tools := []string{"nmcli", "nm-active"}
+	s := parse(t, gather(tools, links, nil, out))
+	b := find(s.Info.Ifaces, "bond0")
+	if b.BondLACP != "fast" || b.BondHash != "layer3+4" || !slices.Equal(b.Kept, []string{"bond: ad_select"}) {
+		t.Fatalf("bond0 %+v", b)
+	}
+
+	// To active-backup: the 802.3ad options go, the new ones come.
+	want := clean(s.Info.Ifaces)
+	b = find(want, "bond0")
+	b.BondMode, b.BondPrimary, b.BondFailMAC = "active-backup", "ens224", "active"
+	p, err := s.Plan(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantCmds := []string{
+		"nmcli connection modify 22222222-2222-2222-2222-222222222222 bond.options mode=active-backup,fail_over_mac=active,miimon=100,primary=ens224",
+		"nmcli connection up 22222222-2222-2222-2222-222222222222",
+	}
+	if !slices.Equal(p.Post, wantCmds) {
+		t.Fatalf("got\n%s\nwant\n%s", strings.Join(p.Post, "\n"), strings.Join(wantCmds, "\n"))
+	}
+
+	// Shutting the bond down keeps its ports from bringing it back.
+	want = clean(s.Info.Ifaces)
+	find(want, "bond0").Down = true
+	find(want, "ens161").Down = true
+	if p, err = s.Plan(want); err != nil {
+		t.Fatal(err)
+	}
+	wantCmds = []string{
+		"nmcli connection modify 55555555-5555-5555-5555-555555555555 connection.autoconnect no",
+		"nmcli connection modify 22222222-2222-2222-2222-222222222222 connection.autoconnect no",
+		"nmcli connection modify 33333333-3333-3333-3333-333333333333 connection.autoconnect no",
+		"nmcli connection modify 44444444-4444-4444-4444-444444444444 connection.autoconnect no",
+		"nmcli device disconnect ens161 2>/dev/null || true",
+		"nmcli device disconnect bond0 2>/dev/null || true",
+	}
+	if !slices.Equal(p.Post, wantCmds) {
+		t.Fatalf("got\n%s\nwant\n%s", strings.Join(p.Post, "\n"), strings.Join(wantCmds, "\n"))
+	}
+
+	// Read back as down, and brought up again with its ports.
+	down := strings.NewReplacer("connection.id:bond0\n", "connection.id:bond0\nconnection.autoconnect:no\n",
+		"connection.id:bond0-port1\n", "connection.id:bond0-port1\nconnection.autoconnect:no\n").Replace(out)
+	s = parse(t, gather(tools, links, nil, down))
+	if !find(s.Info.Ifaces, "bond0").Down {
+		t.Fatalf("%+v", s.Info.Ifaces)
+	}
+	want = clean(s.Info.Ifaces)
+	find(want, "bond0").Down = false
+	if p, err = s.Plan(want); err != nil {
+		t.Fatal(err)
+	}
+	wantCmds = []string{
+		"nmcli connection modify 22222222-2222-2222-2222-222222222222 connection.autoconnect yes",
+		"nmcli connection modify 33333333-3333-3333-3333-333333333333 connection.autoconnect yes",
+		"nmcli connection modify 44444444-4444-4444-4444-444444444444 connection.autoconnect yes",
+		"nmcli connection up 22222222-2222-2222-2222-222222222222",
+		"nmcli connection up 33333333-3333-3333-3333-333333333333",
+		"nmcli connection up 44444444-4444-4444-4444-444444444444",
+	}
+	if !slices.Equal(p.Post, wantCmds) {
+		t.Fatalf("got\n%s\nwant\n%s", strings.Join(p.Post, "\n"), strings.Join(wantCmds, "\n"))
+	}
+}
+
+const eniBond = `auto lo
+iface lo inet loopback
+
+allow-hotplug ens18
+iface ens18 inet dhcp
+
+auto bond0
+iface bond0 inet static
+	address 10.1.0.5/24
+	bond-slaves ens19 ens20
+	bond-mode 802.3ad
+	bond-miimon 100
+	bond-lacp-rate fast
+	bond-xmit-hash-policy layer3+4
+	bond-ad-select bandwidth
+`
+
+func TestENIBondModeAndShutdown(t *testing.T) {
+	s := parse(t, gather(eniTools, eniLinks, map[string]string{eniMain: eniBond}, ""))
+	want := clean(s.Info.Ifaces)
+	b := find(want, "bond0")
+	b.BondMode, b.BondPrimary, b.BondUpDelay = "active-backup", "ens19", 200
+	p, err := s.Plan(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := string(p.Writes[0].Data)
+	if !strings.Contains(out, "\tbond-mode active-backup\n\tbond-miimon 100\n\tbond-primary ens19\n\tbond-updelay 200\n") ||
+		strings.Contains(out, "lacp") || strings.Contains(out, "xmit") || strings.Contains(out, "ad-select") {
+		t.Fatalf("%s", out)
+	}
+	if !slices.Equal(p.Pre, []string{"ifdown bond0 2>/dev/null || true"}) || !slices.Equal(p.Post, []string{"ifup bond0"}) {
+		t.Fatalf("pre %q post %q", p.Pre, p.Post)
+	}
+
+	// Shut down: no "allow-hotplug" any more, taken down, not up again.
+	want = clean(s.Info.Ifaces)
+	find(want, "ens18").Down = true
+	if p, err = s.Plan(want); err != nil {
+		t.Fatal(err)
+	}
+	if out := string(p.Writes[0].Data); strings.Contains(out, "allow-hotplug") || !strings.Contains(out, "iface ens18 inet dhcp") {
+		t.Fatalf("%s", out)
+	}
+	if !slices.Equal(p.Post, []string{"ifdown ens18 2>/dev/null || true", "ip link set dev ens18 down 2>/dev/null || true"}) {
+		t.Fatalf("post %q", p.Post)
+	}
+	down := reparse(t, s, p, eniTools, eniLinks)
+	if !find(down.Info.Ifaces, "ens18").Down || find(down.Info.Ifaces, "bond0").Down {
+		t.Fatalf("%+v", down.Info.Ifaces)
+	}
+	want = clean(down.Info.Ifaces)
+	find(want, "ens18").Down = false
+	if p, err = down.Plan(want); err != nil {
+		t.Fatal(err)
+	}
+	if out := string(p.Writes[0].Data); !strings.Contains(out, "auto ens18\niface ens18 inet dhcp") {
+		t.Fatalf("%s", out)
+	}
+	if !slices.Equal(p.Post, []string{"ifup ens18"}) {
+		t.Fatalf("post %q", p.Post)
+	}
+
+	// ifupdown2 makes a bond anew for its mode; a bridge changes in place.
+	tools := []string{"ifup", "ifreload"}
+	links := []link{{name: "lo", kind: "lo"}, {name: "eno1", master: "bond0"}, {name: "eno2", master: "bond0"},
+		{name: "bond0", kind: "bond", master: "vmbr0"}, {name: "vmbr0", kind: "bridge", addrs: []string{"10.0.0.2/24"}}}
+	s = parse(t, gather(tools, links, map[string]string{eniMain: eniProxmox}, ""))
+	want = clean(s.Info.Ifaces)
+	find(want, "bond0").BondMode = "balance-alb"
+	find(want, "vmbr0").STP = true
+	if p, err = s.Plan(want); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(p.Post, []string{"ip link delete bond0 2>/dev/null || true", "ifreload -a"}) {
+		t.Fatalf("post %q", p.Post)
+	}
+	if out := string(p.Writes[0].Data); strings.Contains(out, "xmit") || !strings.Contains(out, "bond-mode balance-alb") {
+		t.Fatalf("%s", out)
+	}
+}
+
 func TestCheck(t *testing.T) {
 	links := []Link{{Name: "eth0", Kind: Ethernet}, {Name: "eth1", Kind: Ethernet}, {Name: "wlan0", Kind: Wifi}}
 	for _, c := range []struct {
@@ -522,6 +836,12 @@ func TestCheck(t *testing.T) {
 		{[]Iface{{Name: "eth0", Kind: Ethernet, DNS: []string{"dns.google"}}}, "DNS"},
 		{[]Iface{{Name: "eth0", Kind: Ethernet, Addrs: []string{"10.0.0.5/24"}, Routes: []Route{{To: "0.0.0.0/0", Via: "10.0.0.1"}}}}, "gateway"},
 		{[]Iface{{Name: "eth0", Kind: Ethernet, MTU: 20}}, "MTU"},
+		{[]Iface{{Name: "b", Kind: Bond, BondMode: "active-backup"}}, "ít nhất một"},
+		{[]Iface{{Name: "b", Kind: Bond, BondMode: "802.3ad", Members: []string{"eth0"}, BondMinLinks: 2}}, "min links"},
+		{[]Iface{{Name: "b", Kind: Bond, BondMode: "active-backup", Members: []string{"eth0"}, BondUpDelay: 200}}, "MII monitor"},
+		{[]Iface{{Name: "b", Kind: Bond, BondMode: "active-backup", Members: []string{"eth0"}, BondMiimon: 100, BondDownDelay: 150}}, "bội số"},
+		{[]Iface{{Name: "b", Kind: Bond, BondMode: "active-backup", Members: []string{"eth0"}, BondFailMAC: "x"}}, "fail_over_mac"},
+		{[]Iface{{Name: "b", Kind: Bond, BondMode: "active-backup", Members: []string{"eth0"}}, {Name: "eth0", Kind: Ethernet, Down: true}}, "không tắt riêng"},
 	} {
 		err := Check(c.want, links, nil)
 		if err == nil || !strings.Contains(err.Error(), c.err) {
