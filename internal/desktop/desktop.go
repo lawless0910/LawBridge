@@ -22,6 +22,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/lawless0910/LawBridge/internal/netcfg"
 	"github.com/lawless0910/LawBridge/internal/sshhost"
 	"github.com/lawless0910/LawBridge/internal/sshx"
 	"github.com/lawless0910/LawBridge/internal/store"
@@ -165,6 +166,12 @@ type tab struct {
 	sftpOf   *sshx.Client
 	sftpRoot bool   // sftp runs as root through sudo
 	sftpStop func() // closes sftp and what it runs on
+
+	// The tools' root shell (net.go) and the network configuration
+	// last read through it.
+	toolMu  sync.Mutex
+	root    *rootShell
+	netSnap *netcfg.Snapshot
 
 	flow flow
 }

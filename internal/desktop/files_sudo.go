@@ -78,20 +78,47 @@ func (m *Manager) FilesUser(id string) error {
 // rootSFTP starts sftp-server through sudo on c and returns a client
 // for it, and a function that closes both.
 func rootSFTP(ctx context.Context, c *ssh.Client, password uplink.PasswordFunc) (*sftp.Client, func(), error) {
-	sess, err := c.NewSession()
+	s, err := startSudo(ctx, c, sftpServerCmd, sftpReady, sftpNotFound, "không tìm thấy sftp-server trên server", password)
 	if err != nil {
 		return nil, nil, err
+	}
+	client, err := sftp.NewClientPipe(s.stdout, s.stdin, sftp.UseConcurrentWrites(true))
+	if err != nil {
+		s.sess.Close()
+		return nil, nil, fmt.Errorf("không mở được SFTP bằng quyền root: %v", err)
+	}
+	return client, func() {
+		client.Close()
+		s.sess.Close()
+	}, nil
+}
+
+// sudoSession is a command started through sudo, past its password.
+type sudoSession struct {
+	sess   *ssh.Session
+	stdin  io.WriteCloser
+	stdout io.Reader
+	early  string // stderr up to the ready mark
+}
+
+// startSudo runs cmd on c. cmd runs sudo -S with sudoFilesPrompt; each
+// new prompt on stderr asks the person for the password. It returns once
+// ready shows on stderr; notFound there fails with notFoundMsg.
+func startSudo(ctx context.Context, c *ssh.Client, cmd, ready, notFound, notFoundMsg string, password uplink.PasswordFunc) (*sudoSession, error) {
+	sess, err := c.NewSession()
+	if err != nil {
+		return nil, err
 	}
 	stdin, err1 := sess.StdinPipe()
 	stdout, err2 := sess.StdoutPipe()
 	stderr, err3 := sess.StderrPipe()
 	if err := errors.Join(err1, err2, err3); err != nil {
 		sess.Close()
-		return nil, nil, err
+		return nil, err
 	}
-	if err := sess.Start(sftpServerCmd); err != nil {
+	if err := sess.Start(cmd); err != nil {
 		sess.Close()
-		return nil, nil, err
+		return nil, err
 	}
 	chunks := make(chan []byte, 16)
 	go func() {
@@ -107,28 +134,28 @@ func rootSFTP(ctx context.Context, c *ssh.Client, password uplink.PasswordFunc) 
 			}
 		}
 	}()
-	fail := func(err error) (*sftp.Client, func(), error) {
+	fail := func(err error) (*sudoSession, error) {
 		sess.Close()
 		go func() {
 			for range chunks { // let the reader finish
 			}
 		}()
-		return nil, nil, err
+		return nil, err
 	}
 
 	var out strings.Builder
 	asked := 0
-	for !strings.Contains(out.String(), sftpReady) {
+	for !strings.Contains(out.String(), ready) {
 		select {
 		case b, ok := <-chunks:
 			if !ok {
 				sess.Wait()
-				return nil, nil, sudoFilesError(out.String())
+				return nil, sudoFilesError(out.String())
 			}
 			out.Write(b)
 			s := out.String()
-			if strings.Contains(s, sftpNotFound) {
-				return fail(errors.New("không tìm thấy sftp-server trên server"))
+			if notFound != "" && strings.Contains(s, notFound) {
+				return fail(errors.New(notFoundMsg))
 			}
 			if strings.Count(s, sudoFilesPrompt) > asked {
 				pw, ok := password(asked > 0)
@@ -145,18 +172,10 @@ func rootSFTP(ctx context.Context, c *ssh.Client, password uplink.PasswordFunc) 
 		}
 	}
 	go func() {
-		for range chunks { // sftp-server's own messages
+		for range chunks { // the command's own messages
 		}
 	}()
-	client, err := sftp.NewClientPipe(stdout, stdin, sftp.UseConcurrentWrites(true))
-	if err != nil {
-		sess.Close()
-		return nil, nil, fmt.Errorf("không mở được SFTP bằng quyền root: %v", err)
-	}
-	return client, func() {
-		client.Close()
-		sess.Close()
-	}, nil
+	return &sudoSession{sess: sess, stdin: stdin, stdout: stdout, early: out.String()}, nil
 }
 
 // sudoFilesError words why sudo did not start sftp-server.

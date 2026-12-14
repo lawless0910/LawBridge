@@ -13,6 +13,7 @@ import (
 	"github.com/lawless0910/LawBridge/internal/buildinfo"
 	"github.com/lawless0910/LawBridge/internal/config"
 	"github.com/lawless0910/LawBridge/internal/desktop"
+	"github.com/lawless0910/LawBridge/internal/netcfg"
 	"github.com/lawless0910/LawBridge/internal/sshx"
 	"github.com/lawless0910/LawBridge/internal/store"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
@@ -195,6 +196,22 @@ func (a *App) FilesSudo(id string) error { return a.mgr.FilesSudo(id) }
 
 // FilesUser goes back to browsing files as the login user.
 func (a *App) FilesUser(id string) error { return a.mgr.FilesUser(id) }
+
+// NetOpen opens the network tool on a tab (sudo password asked if needed).
+func (a *App) NetOpen(id string) (netcfg.Info, error) { return a.mgr.NetOpen(id) }
+
+// NetPreview shows what applying want would change.
+func (a *App) NetPreview(id string, want []netcfg.Iface) (desktop.NetPreview, error) {
+	return a.mgr.NetPreview(id, want)
+}
+
+// NetApply applies want, if the configuration is still at version.
+func (a *App) NetApply(id string, want []netcfg.Iface, version string) (desktop.NetResult, error) {
+	return a.mgr.NetApply(id, want, version)
+}
+
+// NetClose closes the network tool.
+func (a *App) NetClose(id string) { a.mgr.NetClose(id) }
 
 // MakeDir creates a remote folder.
 func (a *App) MakeDir(id, p string) error { return a.mgr.MakeDir(id, p) }

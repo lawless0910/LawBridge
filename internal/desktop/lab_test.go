@@ -11,13 +11,18 @@ package desktop
 
 import (
 	"bytes"
+	"context"
 	"crypto/rand"
+	"encoding/base64"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/lawless0910/LawBridge/internal/netcfg"
 	"github.com/lawless0910/LawBridge/internal/sshx"
 )
 
@@ -115,5 +120,136 @@ func TestLabFiles(t *testing.T) {
 	}
 	if _, err := m.ListDir(id, dir); err == nil {
 		t.Error("folder still there")
+	}
+}
+
+// TestLabNet builds a bond of two dummy interfaces, a VLAN on it and a
+// bridge through the network tool on the lab VM, changes an address,
+// deletes them, and puts the netplan files back as they were. The VM's
+// own interface is left alone. Needs LAWBRIDGE_LAB_SUDO_PASSWORD.
+func TestLabNet(t *testing.T) {
+	if os.Getenv("LAWBRIDGE_LAB") == "" {
+		t.Skip("LAWBRIDGE_LAB is not set")
+	}
+	pw := os.Getenv("LAWBRIDGE_LAB_SUDO_PASSWORD")
+	if pw == "" {
+		t.Skip("LAWBRIDGE_LAB_SUDO_PASSWORD is not set")
+	}
+	ui := &fakeUI{t: t, states: map[string][]TabState{}, output: map[string]*strings.Builder{}, autoAck: true}
+	ui.answer = func(p PromptRequest) (bool, []string) { return true, []string{pw} }
+	m := NewManager(Options{
+		Emitter:       ui,
+		HostKeys:      sshx.NewHostKeys(filepath.Join("..", "..", "testenv", "known_hosts")),
+		SSHConfig:     filepath.Join("..", "..", "testenv", "ssh_config"),
+		ClientVersion: "SSH-2.0-Go",
+	})
+	ui.m = m
+	t.Cleanup(m.CloseAll)
+	st, err := m.Connect(ConnectRequest{Target: "lab", Cols: 80, Rows: 24})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ui.waitState(st.ID, StateConnected)
+	id := st.ID
+	tb, _ := m.get(id)
+	ctx := context.Background()
+	root := func(script string) string {
+		r, err := tb.toolShell(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := r.Run(ctx, script)
+		if err != nil {
+			t.Fatalf("%s: %v\n%s", script, err, out)
+		}
+		return out
+	}
+
+	info, err := m.NetOpen(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("%s, %s, ssh on %s", info.OS, info.BackendName, info.SSHIface)
+	if info.Backend != netcfg.Netplan {
+		t.Skipf("lab VM uses %s", info.Backend)
+	}
+	tb.toolMu.Lock()
+	orig := tb.netSnap.Files
+	tb.toolMu.Unlock()
+	t.Cleanup(func() {
+		var b strings.Builder
+		b.WriteString("rm -f /etc/netplan/*.yaml\n")
+		for p, f := range orig {
+			if strings.HasPrefix(p, "/etc/netplan/") {
+				fmt.Fprintf(&b, "printf %%s %s | base64 -d > %s && chmod %s %s\n", base64.StdEncoding.EncodeToString(f.Data), p, f.Mode, p)
+			}
+		}
+		b.WriteString("netplan apply\nfor l in labvl.99 labbr0 labbond0 labdum0 labdum1; do ip link delete $l 2>/dev/null; done\nip -br link\n")
+		t.Logf("cleanup:\n%s", root(b.String()))
+	})
+	root("ip link add labdum0 type dummy && ip link add labdum1 type dummy")
+	if info, err = m.NetOpen(id); err != nil {
+		t.Fatal(err)
+	}
+	want := append(slices.Clone(info.Ifaces),
+		netcfg.Iface{Name: "labbond0", Kind: netcfg.Bond, Members: []string{"labdum0", "labdum1"}, BondMode: "active-backup", BondMiimon: 100, Addrs: []string{"10.99.0.1/24"}},
+		netcfg.Iface{Name: "labvl.99", Kind: netcfg.VLAN, VLANLink: "labbond0", VLANID: 99, Addrs: []string{"10.99.99.1/24"}},
+		netcfg.Iface{Name: "labbr0", Kind: netcfg.Bridge, Addrs: []string{"10.98.0.1/24"}, Routes: []netcfg.Route{{To: "10.97.0.0/16", Via: "10.98.0.254", Metric: 7}}},
+	)
+	pv, err := m.NetPreview(id, want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("preview:\n%s\nwarnings %q", pv.Text, pv.Warnings)
+	res, err := m.NetApply(id, want, info.Version)
+	if err != nil {
+		t.Fatalf("%v\n%s", err, res.Output)
+	}
+	links := map[string]netcfg.Link{}
+	for _, l := range res.Info.Links {
+		links[l.Name] = l
+	}
+	if b := links["labbond0"]; b.Kind != netcfg.Bond || b.Detail != "active-backup" || !slices.Equal(b.Addrs, []string{"10.99.0.1/24"}) {
+		t.Errorf("bond %+v", b)
+	}
+	if links["labdum0"].Master != "labbond0" || links["labdum1"].Master != "labbond0" {
+		t.Errorf("members %+v %+v", links["labdum0"], links["labdum1"])
+	}
+	if v := links["labvl.99"]; v.Kind != netcfg.VLAN || !slices.Equal(v.Addrs, []string{"10.99.99.1/24"}) {
+		t.Errorf("vlan %+v", v)
+	}
+	if b := links["labbr0"]; b.Kind != netcfg.Bridge || !slices.Equal(b.Addrs, []string{"10.98.0.1/24"}) {
+		t.Errorf("bridge %+v", b)
+	}
+	t.Logf("routes:\n%s", root("ip route show 10.97.0.0/16"))
+
+	// Change an address, then delete what was made.
+	want = slices.Clone(res.Info.Ifaces)
+	for i := range want {
+		if want[i].Name == "labbond0" {
+			want[i].Addrs = []string{"10.99.0.2/24"}
+		}
+	}
+	if res, err = m.NetApply(id, want, res.Info.Version); err != nil {
+		t.Fatalf("%v\n%s", err, res.Output)
+	}
+	for _, l := range res.Info.Links {
+		if l.Name == "labbond0" && !slices.Equal(l.Addrs, []string{"10.99.0.2/24"}) {
+			t.Errorf("bond after edit %+v", l)
+		}
+	}
+	want = slices.DeleteFunc(slices.Clone(res.Info.Ifaces), func(f netcfg.Iface) bool {
+		return strings.HasPrefix(f.Name, "labvl") || f.Name == "labbr0" || f.Name == "labbond0"
+	})
+	if res, err = m.NetApply(id, want, res.Info.Version); err != nil {
+		t.Fatalf("%v\n%s", err, res.Output)
+	}
+	for _, l := range res.Info.Links {
+		if l.Name == "labbond0" || l.Name == "labbr0" || l.Name == "labvl.99" {
+			t.Errorf("%s still there", l.Name)
+		}
+	}
+	if out := root("ls /tmp | grep -c netcfg || true"); strings.TrimSpace(out) != "0" {
+		t.Errorf("left in /tmp: %s", out)
 	}
 }
