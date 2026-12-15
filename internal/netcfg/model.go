@@ -77,11 +77,11 @@ type Iface struct {
 
 	Members []string `json:"members"` // bond and bridge ports
 
-	BondMode    string `json:"bond_mode"`
-	BondMiimon  int    `json:"bond_miimon"`
-	BondLACP    string `json:"bond_lacp"` // slow, fast; 802.3ad only
-	BondHash    string `json:"bond_hash"` // transmit hash policy
-	BondPrimary string `json:"bond_primary"` // active-backup, balance-tlb, balance-alb
+	BondMode      string `json:"bond_mode"`
+	BondMiimon    int    `json:"bond_miimon"`
+	BondLACP      string `json:"bond_lacp"`          // slow, fast; 802.3ad only
+	BondHash      string `json:"bond_hash"`          // transmit hash policy
+	BondPrimary   string `json:"bond_primary"`       // active-backup, balance-tlb, balance-alb
 	BondUpDelay   int    `json:"bond_updelay"`       // ms, a multiple of miimon
 	BondDownDelay int    `json:"bond_downdelay"`     // ms, a multiple of miimon
 	BondMinLinks  int    `json:"bond_min_links"`     // 802.3ad only
@@ -129,14 +129,14 @@ var BondFailMACs = []string{"none", "active", "follow"}
 var bondOnly = map[string][]string{
 	"lacp_rate": {"802.3ad"}, "ad_select": {"802.3ad"}, "min_links": {"802.3ad"},
 	"ad_actor_sys_prio": {"802.3ad"}, "ad_actor_system": {"802.3ad"}, "ad_user_port_key": {"802.3ad"},
-	"xmit_hash_policy": {"balance-xor", "802.3ad", "balance-tlb"},
-	"primary":          {"active-backup", "balance-tlb", "balance-alb"},
-	"primary_reselect": {"active-backup", "balance-tlb", "balance-alb"},
-	"fail_over_mac":    {"active-backup"},
+	"xmit_hash_policy":  {"balance-xor", "802.3ad", "balance-tlb"},
+	"primary":           {"active-backup", "balance-tlb", "balance-alb"},
+	"primary_reselect":  {"active-backup", "balance-tlb", "balance-alb"},
+	"fail_over_mac":     {"active-backup"},
 	"packets_per_slave": {"balance-rr"},
 	"lp_interval":       {"balance-tlb", "balance-alb"},
 	"tlb_dynamic_lb":    {"balance-tlb"},
-	"arp_interval": arpModes, "arp_ip_target": arpModes, "arp_validate": arpModes, "arp_all_targets": arpModes, "arp_missed_max": arpModes,
+	"arp_interval":      arpModes, "arp_ip_target": arpModes, "arp_validate": arpModes, "arp_all_targets": arpModes, "arp_missed_max": arpModes,
 }
 
 // arpModes are the modes ARP monitoring works with.

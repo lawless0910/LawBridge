@@ -652,9 +652,9 @@ func (n *netplanState) update(i *npIface, old *Iface, f Iface) {
 		var v *yaml.Node
 		if f.Down {
 			// networkd keeps it down, also after a reboot. Quoted: YAML 1.1
-		// reads a bare off as false.
-		v = strNode("off")
-		v.Style = yaml.DoubleQuotedStyle
+			// reads a bare off as false.
+			v = strNode("off")
+			v.Style = yaml.DoubleQuotedStyle
 		}
 		set("activation-mode", v)
 	}
