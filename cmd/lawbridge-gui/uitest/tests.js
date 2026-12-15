@@ -719,6 +719,25 @@
     $('side-tab-servers').click();
   });
 
+  test('services tool on a server without systemd: init named, no time filter, log file shown', async () => {
+    T.svcInit = 'openrc';
+    $('side-tab-tools').click();
+    $('tool-svc').click();
+    const item = (n) => $('svc-list').querySelector(`[data-name="${n}"]`);
+    await until(() => calls('SvcOpen').length === 3 && item('cron.service'), 'listing');
+    ok($('svc-sub').textContent.endsWith('· OpenRC'), 'init in the title: ' + $('svc-sub').textContent);
+    item('cron.service').click();
+    const main = $('svc-main');
+    await until(() => main.querySelector('.svc-status') && $('svc-log') && $('svc-log').childElementCount === 3, 'detail and log');
+    ok(!main.querySelector('select[aria-label="Khoảng thời gian"]') && main.querySelector('select[aria-label="Mức log"]'), 'no time filter without a journal');
+    ok($('svc-source').textContent.includes('/var/log/messages'), 'log source: ' + $('svc-source').textContent);
+    ok(main.querySelector('.svc-status').textContent.includes('status: active'), 'init status shown');
+    $('svc-dialog').close();
+    T.svcInit = 'systemd';
+    await until(() => calls('SvcClose').length === 3, 'SvcClose');
+    $('side-tab-servers').click();
+  });
+
   test('a folder refused for lack of permission opens as root after sudo', async () => {
     const id = T.lastTab;
     $('side-tab-files').click();

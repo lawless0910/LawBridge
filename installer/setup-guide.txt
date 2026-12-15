@@ -197,11 +197,15 @@ này (hoặc riêng file .exe) sang máy cần dùng rồi làm theo các bướ
     RAM nhiều nhất; danh sách service lỗi, bấm "Xem service & log" để mở
     thẳng service đó trong công cụ Service & log.
   - Nút làm mới đọc lại; tick "Tự làm mới" để đọc lại mỗi 10 giây.
+  - Chạy trên mọi bản Linux: có hay không có systemd, GNU hay BusyBox
+    (Alpine). Thông tin đồng bộ giờ lấy từ timedatectl, chrony hoặc ntpstat;
+    "cần khởi động lại" nhận ra trên Debian/Ubuntu, RHEL/Rocky/Alma
+    (needs-restarting), SUSE và Arch.
 
 
 10. SERVICE & LOG (tab "Công cụ")
 
-  - Chọn "Service & log": danh sách service systemd của server (cả service
+  - Chọn "Service & log": danh sách service  của server (cả service
     đã cài mà chưa chạy). Cần sudo: sudo cần mật khẩu thì LawBridge hỏi một
     lần khi mở (không lưu lại). Ô tìm kiếm tìm theo tên và mô tả; ô lọc chọn
     đang chạy, lỗi, đã dừng hoặc tự bật khi khởi động.
@@ -217,7 +221,17 @@ này (hoặc riêng file .exe) sang máy cần dùng rồi làm theo các bướ
     để dòng mới tự hiện thêm (đọc lại mỗi 2 giây). Nút chép đưa các dòng
     đang hiện vào clipboard; nút tải về lưu chúng ra file trên máy này.
   - Tab "Unit file" hiện nội dung unit (systemctl cat), kể cả các file
-    drop-in.
+    drop-in; không có systemd thì hiện script khởi động của service (và file
+    cấu hình trong /etc/conf.d, /etc/default, /etc/sysconfig nếu có).
+  - Dùng được với mọi hệ init: systemd; OpenRC (Alpine, Gentoo); runit
+    (Void); SysV init (Devuan, CentOS 6, Debian không systemd, bật/tắt khi
+    khởi động bằng update-rc.d hoặc chkconfig); Slackware (/etc/rc.d/rc.*,
+    bật = có quyền chạy). Tên hệ init hiện ở dòng dưới tiêu đề.
+  - Không có systemd thì không có journal: log lấy từ file log riêng của
+    service trong /var/log nếu có, không thì lấy các dòng nhắc tên service
+    trong /var/log/messages hoặc /var/log/syslog. Nguồn log hiện ngay trên
+    khung log; ô chọn khoảng thời gian ẩn đi. Service không rõ trạng thái
+    (script không có lệnh status) có đủ nút Start, Stop, Restart.
 
 
 11. CHO SERVER DÙNG INTERNET QUA MÁY NÀY

@@ -2394,14 +2394,16 @@
   const SV = {
     tab: null, list: [], sel: '', detail: null, detailErr: '', busy: false, acting: '', view: 'log',
     log: [], cursor: '', logErr: '', logBusy: false, logGen: 0, follow: 0, followGen: 0, timer: 0,
-    q: { lines: 200, priority: '', since: '' }, find: '', filter: '', logFind: '',
+    init: '', journal: true, source: '', q: { lines: 200, priority: '', since: '' }, find: '', filter: '', logFind: '',
   };
   const LOG_KEEP = 20000;
+  const INIT_NAME = { systemd: 'systemd', openrc: 'OpenRC', runit: 'runit', sysv: 'SysV init', rcd: 'Slackware rc.d' };
   const SVC_ACTIONS = { start: 'Start', stop: 'Stop', restart: 'Restart', reload: 'Reload', enable: 'Enable', disable: 'Disable' };
   const SVC_DOING = { start: 'start', stop: 'stop', restart: 'restart', reload: 'reload', enable: 'enable', disable: 'disable' };
 
   const svcState = (s) => (s.active === 'failed' ? 'failed' : s.active === 'active' ? (s.sub === 'running' ? 'running' : 'active')
     : /ing$/.test(s.active || '') ? 'busy' : 'stopped');
+  const svcWord = (s) => (s.active === 'unknown' ? 'không rõ' : s.active === 'active' ? s.sub || 'active' : s.active);
   const svcShort = (n) => n.replace(/\.service$/, '');
 
   // What an action risks beyond the service itself, said before it runs.
@@ -2426,7 +2428,7 @@
     if (!isConnected(tab)) return;
     stopFollow();
     Object.assign(SV, { tab, list: [], sel: unit || '', detail: null, detailErr: '', busy: false, acting: '', view: 'log',
-      log: [], cursor: '', logErr: '', logBusy: false, find: '', filter: '', logFind: '' });
+      log: [], cursor: '', logErr: '', logBusy: false, find: '', filter: '', logFind: '', init: '', journal: true, source: '' });
     $('svc-search').value = '';
     $('svc-filter').value = '';
     $('svc-sub').textContent = tab.state.target;
@@ -2460,9 +2462,13 @@
     svcStatus('Đang đọc danh sách service…');
     renderSvcList();
     try {
-      const list = await api().SvcOpen(tab.id);
+      const r = await api().SvcOpen(tab.id);
       if (SV.tab !== tab) return;
-      SV.list = list || [];
+      SV.list = r.services || [];
+      SV.init = r.init;
+      SV.journal = !!r.journal;
+      $('svc-sub').textContent = `${tab.state.target} · ${INIT_NAME[r.init] || r.init}`;
+      if (SV.sel) renderSvcMain();
       svcStatus('');
     } catch (e) {
       if (SV.tab !== tab) return;
@@ -2496,7 +2502,7 @@
     },
     h('span', { class: 'dot ' + svcState(s) }),
     h('span', { class: 'net-name', text: svcShort(s.name), title: s.name }),
-    h('span', { class: 'net-kind', text: s.active === 'active' ? s.sub : s.active }),
+    h('span', { class: 'net-kind', text: svcWord(s) }),
     s.description ? h('span', { class: 'net-ips', text: s.description, title: s.description }) : null));
     if (!items.length) items.push(h('div', { class: 'net-empty', text: SV.busy ? 'Đang đọc…' : SV.list.length ? 'Không có service nào khớp.' : '' }));
     $('svc-list').replaceChildren(...items);
@@ -2565,12 +2571,13 @@
       h('div', { class: 'svc-logbar' },
         sel([[200, '200 dòng cuối'], [1000, '1000 dòng cuối'], [5000, '5000 dòng cuối']], SV.q.lines, (v) => { SV.q.lines = +v; loadLog(); }, 'Số dòng'),
         sel([['', 'Mọi mức'], ['warning', 'Cảnh báo trở lên'], ['err', 'Chỉ lỗi']], SV.q.priority, (v) => { SV.q.priority = v; loadLog(); }, 'Mức log'),
-        sel([['', 'Mọi lúc'], ['1h', '1 giờ qua'], ['24h', '24 giờ qua'], ['today', 'Hôm nay'], ['boot', 'Từ lần khởi động này']], SV.q.since, (v) => { SV.q.since = v; loadLog(); }, 'Khoảng thời gian'),
+        SV.journal ?         sel([['', 'Mọi lúc'], ['1h', '1 giờ qua'], ['24h', '24 giờ qua'], ['today', 'Hôm nay'], ['boot', 'Từ lần khởi động này']], SV.q.since, (v) => { SV.q.since = v; loadLog(); }, 'Khoảng thời gian') : null,
         h('input', { class: 'input svc-logfind', type: 'search', placeholder: 'Lọc dòng…', spellcheck: 'false', value: SV.logFind,
           oninput: (e) => { SV.logFind = e.target.value; renderSvcView(); } }),
         follow,
         h('button', { class: 'btn btn-ghost btn-square', type: 'button', title: 'Chép các dòng đang hiện', 'aria-label': 'Chép', id: 'svc-copy', onclick: copyLog }, icon('i-copy')),
         h('button', { class: 'btn btn-ghost btn-square', type: 'button', title: 'Lưu log ra file', 'aria-label': 'Lưu', id: 'svc-save', onclick: saveLog }, icon('i-download'))),
+      h('div', { class: 'svc-source', id: 'svc-source' }),
       h('div', { class: 'svc-view', id: 'svc-view' }));
     renderSvcHead();
     renderSvcView();
@@ -2588,7 +2595,8 @@
       disabled: !!SV.acting || !d, onclick: () => svcAction(a) }, SV.acting === a ? SVC_ACTIONS[a] + '…' : SVC_ACTIONS[a]);
     const buttons = [];
     if (d && d.load !== 'masked') {
-      if (d.active === 'active' || d.active === 'reloading') buttons.push(btn('restart'), btn('reload'), btn('stop', true));
+      if (d.active === 'unknown') buttons.push(btn('start'), btn('restart'), btn('stop', true));
+      else if (d.active === 'active' || d.active === 'reloading') buttons.push(btn('restart'), btn('reload'), btn('stop', true));
       else buttons.push(btn('start'), ...(d.active === 'failed' ? [btn('restart')] : []));
       if (d.enabled === 'enabled') buttons.push(btn('disable', true));
       else if (d.enabled === 'disabled') buttons.push(btn('enable'));
@@ -2604,11 +2612,12 @@
     }
     head.replaceChildren(...[
       h('h3', null, h('span', { class: 'dot ' + st }), h('span', { class: 'mono', text: s.name }),
-        s.active ? tag(s.active === 'active' ? s.sub : s.active, st === 'failed' ? 'bad' : st === 'running' ? 'good' : '') : null,
+        s.active ? tag(svcWord(s), st === 'failed' ? 'bad' : st === 'running' ? 'good' : '') : null,
         s.enabled ? tag(s.enabled === 'enabled' ? 'tự bật khi khởi động' : s.enabled) : null),
       s.description ? h('p', { class: 'net-info', text: s.description }) : null,
       facts.length ? h('p', { class: 'net-info' }, facts.map((f) => h('span', { text: f }))) : null,
       d && d.path ? h('p', { class: 'net-info mono', text: d.path }) : null,
+      d && d.status ? h('pre', { class: 'svc-status', text: d.status }) : null,
       d && d.load === 'masked' ? h('p', { class: 'net-msg', text: 'Service bị mask: không start được cho tới khi unmask.' }) : null,
       SV.detailErr ? h('p', { class: 'net-warn', text: SV.detailErr }) : null,
       buttons.length ? h('div', { class: 'svc-actions' }, buttons) : null].filter(Boolean));
@@ -2625,6 +2634,9 @@
   function renderSvcView() {
     const v = $('svc-view');
     if (!v) return;
+    const src = $('svc-source');
+    if (src) src.textContent = SV.view !== 'log' || !SV.source ? ''
+      : 'Nguồn: ' + (SV.source === 'journal' ? 'journal (systemd)' : SV.source === 'none' ? 'không tìm thấy file log nào của service này' : SV.source);
     if (SV.view === 'unit') {
       const d = SV.detail;
       v.replaceChildren(h('pre', { class: 'svc-pre svc-unit', text: d ? d.unit || '(không có)' : SV.detailErr || 'Đang đọc…' }));
@@ -2655,6 +2667,7 @@
       if (SV.logGen !== gen || SV.tab !== tab) return;
       SV.log = l.lines || [];
       SV.cursor = l.cursor || '';
+      SV.source = l.source || '';
     } catch (e) {
       if (SV.logGen !== gen || SV.tab !== tab) return;
       SV.logErr = errText(e);

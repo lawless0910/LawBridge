@@ -575,3 +575,6 @@ input[type=number]::-webkit-inner-spin-button { opacity: .4; }
 .svc-log div.e { color: var(--err); }
 .svc-log div.w { color: var(--warn); }
 .svc-log div.dim { color: var(--text-3); }
+.svc-status { margin: 6px 0 0; max-height: 96px; overflow: auto; padding: 6px 8px; border-radius: var(--radius); background: var(--surface-2); font: 11.5px/1.45 var(--font-mono); color: var(--text-2); white-space: pre-wrap; user-select: text; }
+.svc-source { padding: 0 20px 6px; color: var(--text-3); font: 11.5px var(--font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.svc-source:empty { display: none; }

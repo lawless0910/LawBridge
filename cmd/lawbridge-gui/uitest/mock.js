@@ -49,6 +49,7 @@
       { name: 'redis.service', description: '', load: 'loaded', active: 'inactive', sub: 'dead', enabled: 'disabled' },
       { name: 'ssh.service', description: 'OpenBSD Secure Shell server', load: 'loaded', active: 'active', sub: 'running', enabled: 'enabled' },
     ],
+    svcInit: 'systemd',
     logMore: [], // what the next SvcLog with a cursor returns
     fs: {
       '/home/me': [
@@ -234,19 +235,19 @@
     },
     SvcOpen: async (id) => {
       record('SvcOpen', id);
-      return JSON.parse(JSON.stringify(T.services));
+      return { init: T.svcInit, journal: T.svcInit === 'systemd', services: JSON.parse(JSON.stringify(T.services)) };
     },
     SvcDetail: async (id, unit) => {
       record('SvcDetail', id, unit);
       const s = T.services.find((x) => x.name === unit);
       if (!s) throw new Error('không đọc được service');
       return { ...s, path: '/usr/lib/systemd/system/' + unit, pid: s.active === 'active' ? 812 : 0, since: 'Mon 2026-12-14 08:00:01 +07',
-        memory: 50 << 20, tasks: 3, restarts: 0, result: s.active === 'failed' ? 'exit-code' : 'success', unit: '[Service]\nExecStart=/usr/sbin/' + unit };
+        memory: 50 << 20, tasks: 3, restarts: 0, result: s.active === 'failed' ? 'exit-code' : 'success', unit: '[Service]\nExecStart=/usr/sbin/' + unit, init: T.svcInit, status: T.svcInit === 'systemd' ? '' : ' * status: ' + s.active };
     },
     SvcLog: async (id, q) => {
       record('SvcLog', id, q);
       if (q.cursor) return { lines: T.logMore.splice(0), cursor: q.cursor + '+' };
-      return { lines: [`${q.unit}: started`, `${q.unit}: error: bind failed`, `${q.unit}: warning: slow`], cursor: 'c1' };
+      return { source: T.svcInit === 'systemd' ? 'journal' : '/var/log/messages (lines naming ' + q.unit + ')', lines: [`${q.unit}: started`, `${q.unit}: error: bind failed`, `${q.unit}: warning: slow`], cursor: 'c1' };
     },
     SvcAction: async (id, action, unit) => {
       record('SvcAction', id, action, unit);
