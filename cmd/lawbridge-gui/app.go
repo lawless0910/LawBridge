@@ -223,7 +223,7 @@ func (a *App) NetClose(id string) { a.mgr.NetClose(id) }
 func (a *App) Health(id string) (sysinfo.Health, error) { return a.mgr.Health(id) }
 
 // SvcOpen opens the services tool (sudo password asked if needed).
-func (a *App) SvcOpen(id string) ([]sysinfo.Service, error) { return a.mgr.SvcOpen(id) }
+func (a *App) SvcOpen(id string) (sysinfo.ServiceList, error) { return a.mgr.SvcOpen(id) }
 
 // SvcDetail shows one service.
 func (a *App) SvcDetail(id, unit string) (sysinfo.Detail, error) { return a.mgr.SvcDetail(id, unit) }

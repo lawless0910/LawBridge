@@ -41,13 +41,13 @@ func TestServicesTool(t *testing.T) {
 	f.reply = func(s string) string {
 		switch {
 		case s == sysinfo.ServicesScript:
-			return "@@units\nnginx.service loaded failed failed Web server\n@@files\nnginx.service enabled enabled\n@@end\n"
-		case strings.Contains(s, "systemctl show 'nginx.service'"):
-			return "@@show\nId=nginx.service\nActiveState=active\n@@end\n[Service]\n"
-		case strings.Contains(s, "journalctl"):
-			return "2026-12-15T08:00:00+0700 web01 nginx[1]: up\n-- cursor: s=1;i=2\n"
-		case strings.Contains(s, "systemctl restart --no-ask-password 'nginx.service'"):
+			return "@@init\nsystemd\n@@units\nnginx.service loaded failed failed Web server\n@@files\nnginx.service enabled enabled\n@@end\n"
+		case strings.HasSuffix(s, "svc_detail 'nginx.service'\n"):
+			return "@@init\nsystemd\n@@show\nId=nginx.service\nActiveState=active\n@@end\n[Service]\n"
+		case strings.Contains(s, "svc_act restart 'nginx.service'"):
 			return "Job for nginx.service failed.\n\n@@rc 1\n"
+		case strings.Contains(s, "svc_textlog 'nginx.service'"):
+			return "2026-12-15T08:00:00+0700 web01 nginx[1]: up\n-- cursor: s=1;i=2\n"
 		}
 		return "?\n"
 	}
@@ -69,7 +69,7 @@ func TestServicesTool(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(list) != 1 || list[0].Name != "nginx.service" || list[0].Active != "failed" || list[0].Enabled != "enabled" {
+	if len(list.Services) != 1 || list.Services[0].Name != "nginx.service" || list.Services[0].Active != "failed" || list.Services[0].Enabled != "enabled" {
 		t.Fatalf("%+v", list)
 	}
 	d, err := m.SvcDetail(id, "nginx.service")

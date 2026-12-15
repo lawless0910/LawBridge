@@ -5,7 +5,9 @@ import (
 	"testing"
 )
 
-const servicesOut = `@@units
+const servicesOut = `@@init
+systemd
+@@units
 cron.service                 loaded    active   running Regular background program processing daemon
 ● nginx.service              loaded    failed   failed  A high performance web server
 × php-fpm.service            loaded    failed   failed  PHP FastCGI
@@ -28,7 +30,7 @@ func TestParseServices(t *testing.T) {
 		t.Fatal(err)
 	}
 	var got []string
-	for _, s := range list {
+	for _, s := range list.Services {
 		got = append(got, strings.Join([]string{s.Name, s.Load, s.Active, s.Sub, s.Enabled, s.Description}, "|"))
 	}
 	want := []string{
@@ -43,6 +45,9 @@ func TestParseServices(t *testing.T) {
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("got:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
+	if !list.Journal || list.Init != InitSystemd {
+		t.Errorf("init %q journal %v", list.Init, list.Journal)
+	}
 	if _, err := ParseServices("sh: systemctl: not found\n"); err == nil {
 		t.Error("a cut-off answer parsed")
 	}
@@ -54,7 +59,7 @@ func TestCheckUnit(t *testing.T) {
 			t.Errorf("%s: %v", ok, err)
 		}
 	}
-	for _, bad := range []string{"", "nginx", "getty@.service", "-x.service", "a b.service", "a'b.service", "a;reboot.service", "$(x).service", "nginx.socket"} {
+	for _, bad := range []string{"", "getty@.service", "-x.service", "a b.service", "a'b.service", "a;reboot.service", "$(x).service", ".hidden", "a/b"} {
 		if CheckUnit(bad) == nil {
 			t.Errorf("%q passed", bad)
 		}
@@ -66,10 +71,12 @@ func TestDetail(t *testing.T) {
 		t.Error("bad name took")
 	}
 	s, _ := DetailScript(`a\x2db.service`)
-	if !strings.Contains(s, `systemctl show 'a\x2db.service' -p`) || !strings.Contains(s, `systemctl cat --no-pager 'a\x2db.service'`) {
+	if !strings.HasSuffix(s, "svc_detail 'a\\x2db.service'\n") {
 		t.Errorf("script:\n%s", s)
 	}
-	out := `@@show
+	out := `@@init
+systemd
+@@show
 Id=nginx.service
 Description=A high performance web server
 LoadState=loaded
@@ -121,7 +128,7 @@ func TestLogScript(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := s[strings.LastIndexByte(s, '\n')+1:]; got != c.want {
+		if got := journalCmd(s); got != c.want {
 			t.Errorf("%+v:\n%s\nwant\n%s", c.q, got, c.want)
 		}
 	}
@@ -147,13 +154,67 @@ func TestParseLog(t *testing.T) {
 
 func TestActionScript(t *testing.T) {
 	s, err := ActionScript("restart", "nginx.service")
-	if err != nil || !strings.HasSuffix(s, "systemctl restart --no-ask-password 'nginx.service'") {
+	if err != nil || !strings.HasSuffix(s, "svc_act restart 'nginx.service'") {
 		t.Errorf("%q %v", s, err)
 	}
 	if _, err := ActionScript("mask", "nginx.service"); err == nil {
 		t.Error("mask took")
 	}
-	if _, err := ActionScript("stop", "nginx"); err == nil {
+	if _, err := ActionScript("stop", "a b"); err == nil {
 		t.Error("bad unit took")
+	}
+}
+
+// journalCmd is the journalctl command line of a LogScript.
+func journalCmd(s string) string {
+	i := strings.Index(s, "journalctl ")
+	j := strings.Index(s[i:], "; else")
+	return s[i : i+j]
+}
+
+func TestLogScriptText(t *testing.T) {
+	s, err := LogScript(LogQuery{Unit: "nginx", Lines: 500, Priority: "err", Cursor: "o1234"})
+	if err != nil || !strings.HasSuffix(s, "else svc_textlog 'nginx' 500 'err' '1234'; fi\n") {
+		t.Errorf("%q %v", s[strings.LastIndex(s, "if [ $I"):], err)
+	}
+	s, _ = LogScript(LogQuery{Unit: "nginx"})
+	if !strings.HasSuffix(s, "else svc_textlog 'nginx' 200 '' ''; fi\n") {
+		t.Errorf("%q", s[strings.LastIndex(s, "if [ $I"):])
+	}
+	l := ParseLog("-- source: journal\na\n-- cursor: o99\n")
+	if l.Source != "journal" || l.Cursor != "o99" || len(l.Lines) != 1 {
+		t.Errorf("%+v", l)
+	}
+}
+
+// Without systemd the library prints "name state enabled description".
+func TestParseServicesNative(t *testing.T) {
+	out := "@@init\nopenrc\n@@svc\nnginx\tstarted\tenabled\tNginx http\nsshd\tcrashed\tenabled\t\nbad name\tstarted\tenabled\t\nntpd\tstopped\tdisabled\t\n@@end\n"
+	l, err := ParseServices(out)
+	if err != nil || l.Init != InitOpenRC || l.Journal || len(l.Services) != 3 {
+		t.Fatalf("%+v %v", l, err)
+	}
+	got := []string{}
+	for _, s := range l.Services {
+		got = append(got, strings.Join([]string{s.Name, s.Active, s.Sub, s.Enabled, s.Description}, "|"))
+	}
+	if strings.Join(got, ";") != "nginx|active|running|enabled|Nginx http;ntpd|inactive|dead|disabled|;sshd|failed|crashed|enabled|" {
+		t.Errorf("%v", got)
+	}
+	for _, c := range [][3]string{{"sysv", "lsb0", "active"}, {"sysv", "lsb3", "inactive"}, {"sysv", "lsb1", "failed"}, {"sysv", "unknown", "unknown"},
+		{"runit", "run", "active"}, {"runit", "down", "inactive"}, {"runit", "warning", "unknown"}, {"rcd", "running", "active"}, {"rcd", "unknown", "unknown"}} {
+		if a, _ := nativeState(c[0], c[1]); a != c[2] {
+			t.Errorf("%s %s: %s", c[0], c[1], a)
+		}
+	}
+	if _, err := ParseServices("@@init\nnone\n@@end\n"); err == nil || !strings.Contains(err.Error(), "init") {
+		t.Errorf("none: %v", err)
+	}
+	d, err := ParseDetail("@@init\nsysv\n@@svc\ncron\tlsb0\tenabled\tcron daemon\n@@path\n/etc/init.d/cron\n@@status\ncron is running.\n@@end\n#!/bin/sh\n")
+	if err != nil || d.Init != "sysv" || d.Active != "active" || d.Path != "/etc/init.d/cron" || d.Status != "cron is running." || d.Unit != "#!/bin/sh" || d.Memory != -1 {
+		t.Errorf("%+v %v", d, err)
+	}
+	if _, err := ParseDetail("@@init\nsysv\n@@missing\n@@end\n"); err == nil {
+		t.Error("missing service parsed")
 	}
 }

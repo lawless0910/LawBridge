@@ -80,14 +80,14 @@ func (t *tab) svcRun(timeout time.Duration, script string) (string, error) {
 
 // SvcOpen opens the services tool: sudo (asking for the password if it
 // wants one), then the list.
-func (m *Manager) SvcOpen(id string) ([]sysinfo.Service, error) {
+func (m *Manager) SvcOpen(id string) (sysinfo.ServiceList, error) {
 	t, err := m.get(id)
 	if err != nil {
-		return nil, err
+		return sysinfo.ServiceList{}, err
 	}
 	out, err := t.svcRun(3*time.Minute, sysinfo.ServicesScript)
 	if err != nil {
-		return nil, err
+		return sysinfo.ServiceList{}, err
 	}
 	return sysinfo.ParseServices(out)
 }
