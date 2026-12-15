@@ -28,19 +28,27 @@ MemAvailable:     400000 kB
 SwapTotal:       1000000 kB
 SwapFree:         400000 kB
 @@df
-Filesystem     Type     1-blocks        Used   Available Capacity Mounted on
-/dev/sda2      ext4  100000000000 92000000000 8000000000      92% /
-/dev/sdb1      xfs   500000000000 10000000000 490000000000     3% /data dir
-/dev/loop0     ext4            0           0           0       -  /snap/x
+Filesystem     1024-blocks       Used   Available Capacity Mounted on
+/dev/sda2        97656250   89843750     7812500      92% /
+/dev/sdb1       488281250    9765625   478515625       3% /data dir
+/dev/sdb1       488281250    9765625   478515625       3% /srv/bind
+tmpfs              1000000          0     1000000       0% /run
+/dev/loop0              0          0           0       -  /snap/x
 @@dfi
 Filesystem      Inodes  IUsed   IFree IUse% Mounted on
 /dev/sda2      6000000 300000 5700000    5% /
 /dev/sdb1      1000000 850000  150000   85% /data dir
+@@mounts
+/dev/sda2 / ext4 rw 0 0
+/dev/sdb1 /data\040dir xfs rw 0 0
+/dev/sdb1 /srv/bind xfs rw 0 0
+tmpfs /run tmpfs rw 0 0
+/dev/loop0 /snap/x squashfs ro 0 0
 @@pscpu
-  812 mysql     55.5 20.1 820000 /usr/sbin/mysqld --defaults-file=/etc/my.cnf
-    1 root       0.0  0.3  12000 /sbin/init splash
+812 mysql 111 820000 /usr/sbin/mysqld --defaults-file=/etc/my.cnf
+1 root 0 12000 /sbin/init splash
 @@psmem
-  812 mysql     55.5 20.1 820000 /usr/sbin/mysqld --defaults-file=/etc/my.cnf
+812 mysql 111 820000 /usr/sbin/mysqld --defaults-file=/etc/my.cnf
 @@failed
 ● nginx.service loaded failed failed A high performance web server
 cron.service    loaded failed failed Regular background program processing daemon
@@ -93,6 +101,9 @@ func TestParseHealth(t *testing.T) {
 		h.TopCPU[0].Cmd != "/usr/sbin/mysqld --defaults-file=/etc/my.cnf" || h.TopCPU[1].Cmd != "/sbin/init splash" {
 		t.Errorf("procs %+v", h.TopCPU)
 	}
+	if p := h.TopCPU[0]; p.CPU < 110.9 || p.CPU > 111.1 || p.Mem != 20.5 {
+		t.Errorf("mysqld cpu %v mem %v", p.CPU, p.Mem)
+	}
 	if len(h.Failed) != 2 || h.Failed[0] != (Unit{"nginx.service", "A high performance web server"}) || h.Failed[1].Name != "cron.service" {
 		t.Errorf("failed %+v", h.Failed)
 	}
@@ -140,6 +151,29 @@ func TestBytes(t *testing.T) {
 	for n, want := range map[int64]string{0: "0 B", 1023: "1023 B", 1536: "1.5 KB", 50 << 20: "50 MB", 3 << 40: "3.0 TB"} {
 		if got := Bytes(n); got != want {
 			t.Errorf("Bytes(%d) = %q, want %q", n, got, want)
+		}
+	}
+}
+
+// Older systemd prints "timedatectl status"; without systemd the script
+// prints k=v from chrony or ntpstat, or nothing about sync at all.
+func TestHealthTimeStyles(t *testing.T) {
+	for _, c := range []struct {
+		time            string
+		tz              string
+		known, sync, on bool
+	}{
+		{"      Local time: Mon 2026-12-15 08:00:00 +07\n       Time zone: Asia/Ho_Chi_Minh (+07, +0700)\n     NTP enabled: yes\nNTP synchronized: no\n", "Asia/Ho_Chi_Minh", true, false, true},
+		{"System clock synchronized: yes\n              NTP service: active\n                Time zone: Etc/UTC (UTC, +0000)\n", "Etc/UTC", true, true, true},
+		{"Timezone=Europe/Berlin\nNTP=yes\nNTPSynchronized=yes\n", "Europe/Berlin", true, true, true},
+		{"Timezone=UTC\nNTP=yes\n", "UTC", false, false, true},
+	} {
+		h, err := ParseHealth("@@time\n" + c.time + "1765790000\n@@end\n")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if h.Timezone != c.tz || h.TimeKnown != c.known || h.TimeSynced != c.sync || h.NTP != c.on || h.Now != 1765790000 {
+			t.Errorf("%q: %+v", c.time, h)
 		}
 	}
 }
