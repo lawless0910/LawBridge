@@ -1,0 +1,383 @@
+// Package sysinfo reads a Linux server's state for the desktop app's
+// tools: the health overview and the systemd services with their logs.
+// The server side is plain shell, sent over SSH; parsing and judging
+// happen here, so they are tested without a server.
+package sysinfo
+
+import (
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+)
+
+// HealthScript gathers the overview. It runs as the logged-in user: all
+// of it is readable without root. Sections start with "@@name".
+const HealthScript = `export LC_ALL=C
+echo @@host; hostname 2>/dev/null || cat /proc/sys/kernel/hostname
+echo @@os; ( . /etc/os-release 2>/dev/null; echo "${PRETTY_NAME:-Linux}" )
+echo @@kernel; uname -r
+echo @@uptime; cat /proc/uptime
+echo @@load; cat /proc/loadavg
+echo @@cpu; nproc 2>/dev/null; grep -m1 -i '^model name' /proc/cpuinfo
+echo @@stat; head -1 /proc/stat; sleep 1; head -1 /proc/stat
+echo @@mem; cat /proc/meminfo
+echo @@df; df -PT -B1 -x tmpfs -x devtmpfs -x squashfs -x overlay -x efivarfs -x nsfs 2>/dev/null
+echo @@dfi; df -Pi -x tmpfs -x devtmpfs -x squashfs -x overlay -x efivarfs -x nsfs 2>/dev/null
+echo @@pscpu; ps -eo pid=,user=,pcpu=,pmem=,rss=,args= --sort=-pcpu 2>/dev/null | head -8
+echo @@psmem; ps -eo pid=,user=,pcpu=,pmem=,rss=,args= --sort=-rss 2>/dev/null | head -8
+echo @@failed; systemctl list-units --state=failed --no-legend --plain --no-pager 2>/dev/null
+echo @@time; timedatectl show 2>/dev/null; date +%s
+echo @@reboot; [ -f /var/run/reboot-required ] && echo yes
+echo @@who; who 2>/dev/null | wc -l
+echo @@end
+`
+
+// Health is a server's state at a glance.
+type Health struct {
+	Host     string     `json:"host"`
+	OS       string     `json:"os"`
+	Kernel   string     `json:"kernel"`
+	Uptime   int64      `json:"uptime"` // seconds
+	Load     [3]float64 `json:"load"`
+	CPUs     int        `json:"cpus"`
+	CPUModel string     `json:"cpu_model"`
+	CPUUse   float64    `json:"cpu_use"` // percent, over one second
+
+	MemTotal     int64 `json:"mem_total"` // bytes
+	MemAvailable int64 `json:"mem_available"`
+	SwapTotal    int64 `json:"swap_total"`
+	SwapFree     int64 `json:"swap_free"`
+
+	Disks  []Disk `json:"disks"`
+	TopCPU []Proc `json:"top_cpu"`
+	TopMem []Proc `json:"top_mem"`
+	Failed []Unit `json:"failed"`
+
+	Timezone   string `json:"timezone"`
+	TimeSynced bool   `json:"time_synced"`
+	NTP        bool   `json:"ntp"`        // a time sync service is on
+	TimeKnown  bool   `json:"time_known"` // timedatectl answered
+	Now        int64  `json:"now"`        // server clock, unix seconds
+
+	RebootRequired bool `json:"reboot_required"`
+	Sessions       int  `json:"sessions"` // people logged in
+
+	// Warnings are what deserves a look, worst first.
+	Warnings []Warning `json:"warnings"`
+}
+
+// Disk is a mounted filesystem.
+type Disk struct {
+	Mount     string `json:"mount"`
+	Device    string `json:"device"`
+	Type      string `json:"type"`
+	Size      int64  `json:"size"`
+	Used      int64  `json:"used"`
+	Avail     int64  `json:"avail"`
+	InodesPct int    `json:"inodes_pct"` // -1: not known
+}
+
+// UsedPct is how full the disk is, as df counts it.
+func (d Disk) UsedPct() int {
+	if d.Used+d.Avail == 0 {
+		return 0
+	}
+	return int((d.Used*100 + d.Used + d.Avail - 1) / (d.Used + d.Avail))
+}
+
+// Proc is a running process.
+type Proc struct {
+	PID  int     `json:"pid"`
+	User string  `json:"user"`
+	CPU  float64 `json:"cpu"` // percent of one CPU
+	Mem  float64 `json:"mem"` // percent of RAM
+	RSS  int64   `json:"rss"` // bytes
+	Cmd  string  `json:"cmd"`
+}
+
+// Unit is a systemd unit in a list.
+type Unit struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+}
+
+// Warning is something in the overview worth acting on.
+type Warning struct {
+	Level string `json:"level"` // "err" or "warn"
+	Text  string `json:"text"`
+}
+
+func sections(out string) map[string][]string {
+	sec := map[string][]string{}
+	cur := ""
+	for _, l := range strings.Split(strings.ReplaceAll(out, "\r", ""), "\n") {
+		if name, ok := strings.CutPrefix(l, "@@"); ok && !strings.ContainsAny(name, " \t") {
+			cur = name
+			if _, seen := sec[cur]; !seen {
+				sec[cur] = nil
+			}
+			continue
+		}
+		if cur != "" {
+			sec[cur] = append(sec[cur], l)
+		}
+	}
+	return sec
+}
+
+func first(l []string) string {
+	for _, s := range l {
+		if s = strings.TrimSpace(s); s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
+// ParseHealth reads what HealthScript printed.
+func ParseHealth(out string) (Health, error) {
+	sec := sections(out)
+	if _, ok := sec["end"]; !ok {
+		return Health{}, fmt.Errorf("server không trả lời đủ (%s)", lastLine(out))
+	}
+	h := Health{Host: first(sec["host"]), OS: first(sec["os"]), Kernel: first(sec["kernel"])}
+	if f := strings.Fields(first(sec["uptime"])); len(f) > 0 {
+		v, _ := strconv.ParseFloat(f[0], 64)
+		h.Uptime = int64(v)
+	}
+	if f := strings.Fields(first(sec["load"])); len(f) >= 3 {
+		for i := range 3 {
+			h.Load[i], _ = strconv.ParseFloat(f[i], 64)
+		}
+	}
+	for _, l := range sec["cpu"] {
+		l = strings.TrimSpace(l)
+		if n, err := strconv.Atoi(l); err == nil {
+			h.CPUs = n
+		} else if _, v, ok := strings.Cut(l, ":"); ok {
+			h.CPUModel = strings.Join(strings.Fields(v), " ")
+		}
+	}
+	h.CPUUse = cpuUse(sec["stat"])
+	mem := map[string]int64{}
+	for _, l := range sec["mem"] {
+		k, v, ok := strings.Cut(l, ":")
+		if f := strings.Fields(v); ok && len(f) > 0 {
+			n, _ := strconv.ParseInt(f[0], 10, 64)
+			mem[k] = n * 1024
+		}
+	}
+	h.MemTotal, h.SwapTotal, h.SwapFree = mem["MemTotal"], mem["SwapTotal"], mem["SwapFree"]
+	h.MemAvailable = mem["MemAvailable"]
+	if _, ok := mem["MemAvailable"]; !ok { // kernels before 3.14
+		h.MemAvailable = mem["MemFree"] + mem["Buffers"] + mem["Cached"]
+	}
+	h.Disks = parseDisks(sec["df"], sec["dfi"])
+	h.TopCPU = parseProcs(sec["pscpu"])
+	h.TopMem = parseProcs(sec["psmem"])
+	for _, l := range sec["failed"] {
+		f := strings.Fields(strings.TrimLeft(strings.TrimSpace(l), "●* "))
+		if len(f) == 0 {
+			continue
+		}
+		u := Unit{Name: f[0]}
+		if len(f) > 4 {
+			u.Description = strings.Join(f[4:], " ")
+		}
+		h.Failed = append(h.Failed, u)
+	}
+	for _, l := range sec["time"] {
+		k, v, ok := strings.Cut(strings.TrimSpace(l), "=")
+		switch {
+		case !ok:
+			if n, err := strconv.ParseInt(strings.TrimSpace(l), 10, 64); err == nil {
+				h.Now = n
+			}
+		case k == "Timezone":
+			h.Timezone, h.TimeKnown = v, true
+		case k == "NTPSynchronized":
+			h.TimeSynced, h.TimeKnown = v == "yes", true
+		case k == "NTP":
+			h.NTP = v == "yes"
+		}
+	}
+	h.RebootRequired = first(sec["reboot"]) == "yes"
+	h.Sessions, _ = strconv.Atoi(first(sec["who"]))
+	h.Warnings = judge(&h)
+	return h, nil
+}
+
+// cpuUse compares two "cpu" lines of /proc/stat taken a second apart.
+func cpuUse(l []string) float64 {
+	var s [][]int64
+	for _, line := range l {
+		f := strings.Fields(line)
+		if len(f) < 5 || f[0] != "cpu" {
+			continue
+		}
+		var v []int64
+		for _, x := range f[1:] {
+			n, _ := strconv.ParseInt(x, 10, 64)
+			v = append(v, n)
+		}
+		s = append(s, v)
+	}
+	if len(s) < 2 {
+		return 0
+	}
+	total := func(v []int64) (all, idle int64) {
+		for i, n := range v {
+			if i >= 8 { // guest time is counted in user already
+				break
+			}
+			all += n
+		}
+		idle = v[3]
+		if len(v) > 4 {
+			idle += v[4] // iowait
+		}
+		return
+	}
+	a1, i1 := total(s[0])
+	a2, i2 := total(s[1])
+	if a2 <= a1 {
+		return 0
+	}
+	return float64((a2-a1)-(i2-i1)) * 100 / float64(a2-a1)
+}
+
+func parseDisks(df, dfi []string) []Disk {
+	inodes := map[string]int{}
+	for _, l := range dfi {
+		f := strings.Fields(l)
+		if len(f) >= 6 && f[0] != "Filesystem" {
+			if p, err := strconv.Atoi(strings.TrimSuffix(f[4], "%")); err == nil {
+				inodes[strings.Join(f[5:], " ")] = p
+			}
+		}
+	}
+	var out []Disk
+	for _, l := range df {
+		f := strings.Fields(l)
+		if len(f) < 7 || f[0] == "Filesystem" {
+			continue
+		}
+		d := Disk{Device: f[0], Type: f[1], Mount: strings.Join(f[6:], " "), InodesPct: -1}
+		d.Size, _ = strconv.ParseInt(f[2], 10, 64)
+		d.Used, _ = strconv.ParseInt(f[3], 10, 64)
+		d.Avail, _ = strconv.ParseInt(f[4], 10, 64)
+		if d.Size == 0 {
+			continue
+		}
+		if p, ok := inodes[d.Mount]; ok {
+			d.InodesPct = p
+		}
+		out = append(out, d)
+	}
+	return out
+}
+
+func parseProcs(l []string) []Proc {
+	var out []Proc
+	for _, line := range l {
+		f := strings.Fields(line)
+		if len(f) < 6 {
+			continue
+		}
+		p := Proc{User: f[1]}
+		p.PID, _ = strconv.Atoi(f[0])
+		p.CPU, _ = strconv.ParseFloat(f[2], 64)
+		p.Mem, _ = strconv.ParseFloat(f[3], 64)
+		rss, _ := strconv.ParseInt(f[4], 10, 64)
+		p.RSS = rss * 1024
+		p.Cmd = strings.Join(f[5:], " ")
+		if len(p.Cmd) > 160 {
+			p.Cmd = p.Cmd[:160] + "…"
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+// judge lists what deserves a look.
+func judge(h *Health) []Warning {
+	var errs, warns []Warning
+	add := func(err bool, format string, a ...any) {
+		w := Warning{Level: "warn", Text: fmt.Sprintf(format, a...)}
+		if err {
+			w.Level = "err"
+			errs = append(errs, w)
+		} else {
+			warns = append(warns, w)
+		}
+	}
+	for _, d := range h.Disks {
+		if p := d.UsedPct(); p >= 80 {
+			add(p >= 90, "Ổ %s đã dùng %d%% (còn %s)", d.Mount, p, Bytes(d.Avail))
+		}
+		if d.InodesPct >= 80 {
+			add(d.InodesPct >= 90, "Ổ %s đã dùng %d%% inode: tạo thêm file sẽ lỗi dù còn dung lượng", d.Mount, d.InodesPct)
+		}
+	}
+	if h.MemTotal > 0 {
+		if p := h.MemAvailable * 100 / h.MemTotal; p < 15 {
+			add(p < 5, "RAM chỉ còn %d%% (%s)", p, Bytes(h.MemAvailable))
+		}
+	}
+	if h.SwapTotal > 0 {
+		if p := (h.SwapTotal - h.SwapFree) * 100 / h.SwapTotal; p >= 50 {
+			add(p >= 80, "Swap đã dùng %d%%", p)
+		}
+	}
+	if h.CPUs > 0 && h.Load[1] > float64(h.CPUs) {
+		add(h.Load[1] > 2*float64(h.CPUs), "Load trung bình 5 phút %.2f, cao hơn số CPU (%d)", h.Load[1], h.CPUs)
+	}
+	if n := len(h.Failed); n > 0 {
+		names := make([]string, 0, n)
+		for _, u := range h.Failed {
+			names = append(names, u.Name)
+		}
+		add(true, "%d service lỗi: %s", n, strings.Join(names, ", "))
+	}
+	if h.TimeKnown && !h.TimeSynced {
+		if h.NTP {
+			add(false, "Đồng hồ chưa đồng bộ NTP")
+		} else {
+			add(false, "Đồng bộ giờ (NTP) đang tắt")
+		}
+	}
+	if h.RebootRequired {
+		add(false, "Server cần khởi động lại để dùng bản cập nhật đã cài")
+	}
+	return slices.Concat(errs, warns)
+}
+
+// Bytes formats a size for people: 1.5 GB.
+func Bytes(n int64) string {
+	if n < 1024 {
+		return fmt.Sprintf("%d B", n)
+	}
+	v := float64(n)
+	for _, u := range []string{"KB", "MB", "GB", "TB", "PB"} {
+		v /= 1024
+		if v < 1024 || u == "PB" {
+			if v < 10 {
+				return fmt.Sprintf("%.1f %s", v, u)
+			}
+			return fmt.Sprintf("%.0f %s", v, u)
+		}
+	}
+	return ""
+}
+
+func lastLine(s string) string {
+	s = strings.TrimSpace(s)
+	if i := strings.LastIndexByte(s, '\n'); i >= 0 {
+		s = s[i+1:]
+	}
+	if len(s) > 200 {
+		s = s[:200]
+	}
+	return s
+}
