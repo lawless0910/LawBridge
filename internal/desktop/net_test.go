@@ -24,6 +24,7 @@ type fakeRootShell struct {
 	mu      sync.Mutex
 	scripts []string
 	starts  int
+	reply   func(script string) string // other scripts; nil: "?"
 }
 
 func (f *fakeRootShell) exec(e *sshtest.Exec) uint32 {
@@ -71,6 +72,8 @@ func (f *fakeRootShell) exec(e *sshtest.Exec) uint32 {
 			io.WriteString(e.Stdout, f.gather)
 		case strings.Contains(s, "setsid sh"):
 			io.WriteString(e.Stdout, "Applying\n"+netcfg.MarkOK+"\n")
+		case f.reply != nil:
+			io.WriteString(e.Stdout, f.reply(s))
 		default:
 			io.WriteString(e.Stdout, "?\n")
 		}

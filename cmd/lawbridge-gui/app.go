@@ -16,6 +16,7 @@ import (
 	"github.com/lawless0910/LawBridge/internal/netcfg"
 	"github.com/lawless0910/LawBridge/internal/sshx"
 	"github.com/lawless0910/LawBridge/internal/store"
+	"github.com/lawless0910/LawBridge/internal/sysinfo"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
@@ -217,6 +218,40 @@ func (a *App) NetApply(id string, want []netcfg.Iface, version string) (desktop.
 
 // NetClose closes the network tool.
 func (a *App) NetClose(id string) { a.mgr.NetClose(id) }
+
+// Health reads the server's state at a glance (no sudo).
+func (a *App) Health(id string) (sysinfo.Health, error) { return a.mgr.Health(id) }
+
+// SvcOpen opens the services tool (sudo password asked if needed).
+func (a *App) SvcOpen(id string) ([]sysinfo.Service, error) { return a.mgr.SvcOpen(id) }
+
+// SvcDetail shows one service.
+func (a *App) SvcDetail(id, unit string) (sysinfo.Detail, error) { return a.mgr.SvcDetail(id, unit) }
+
+// SvcLog reads a service's journal.
+func (a *App) SvcLog(id string, q sysinfo.LogQuery) (sysinfo.Log, error) { return a.mgr.SvcLog(id, q) }
+
+// SvcAction starts, stops, restarts, reloads, enables or disables a service.
+func (a *App) SvcAction(id, action, unit string) (desktop.SvcResult, error) {
+	return a.mgr.SvcAction(id, action, unit)
+}
+
+// SvcClose closes the services tool.
+func (a *App) SvcClose(id string) { a.mgr.SvcClose(id) }
+
+// SaveText asks where to save text, such as a log, and writes it there.
+// It returns the path, or "" when the person cancelled.
+func (a *App) SaveText(name, text string) (string, error) {
+	opts := runtime.SaveDialogOptions{Title: "Lưu file…", DefaultFilename: filepath.Base(name), CanCreateDirectories: true}
+	if home, err := os.UserHomeDir(); err == nil {
+		opts.DefaultDirectory = filepath.Join(home, "Downloads")
+	}
+	p, err := runtime.SaveFileDialog(a.ctx, opts)
+	if err != nil || p == "" {
+		return "", err
+	}
+	return p, os.WriteFile(p, []byte(text), 0o600)
+}
 
 // MakeDir creates a remote folder.
 func (a *App) MakeDir(id, p string) error { return a.mgr.MakeDir(id, p) }
