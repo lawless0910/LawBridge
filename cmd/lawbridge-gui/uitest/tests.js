@@ -605,6 +605,120 @@
     $('side-tab-servers').click();
   });
 
+  test('server overview shows warnings, usage and failed services', async () => {
+    const id = T.lastTab;
+    T.health.now = Math.round(Date.now() / 1000) - 120; // server clock 2 minutes slow
+    $('side-tab-tools').click();
+    ok(!$('tool-health').disabled && !$('tool-svc').disabled, 'usable on a connected tab');
+    $('tool-health').click();
+    await until(() => $('health-dialog').open && $('health-body').querySelector('.hl-cards'), 'overview');
+    eq(calls('Health')[0].args, [id], 'Health args');
+    const body = $('health-body');
+    const warns = [...body.querySelectorAll('.hl-warn')].map((w) => w.className + ' ' + w.textContent);
+    eq(warns.length, 3, 'two from Go, the clock from here');
+    ok(warns[0].startsWith('hl-warn err Ổ /') && /lệch 1[12]\d giây .*chậm/.test(warns[2]), 'warnings: ' + warns.join(' | '));
+    ok(body.textContent.includes('1 ngày 2 giờ') && body.textContent.includes('Không có swap') && body.textContent.includes('/usr/sbin/mysqld'), 'figures');
+    ok(body.querySelector('.hl-cards .hl-big.warn') && body.querySelector('td.num.err').textContent.startsWith('92%'), 'load above the CPUs in yellow, full disk in red');
+    ok($('health-sub').textContent.includes('web01 · Ubuntu'), 'host in the title');
+
+    // A failed service leads to the services tool, at that service.
+    body.querySelector('[data-unit="nginx.service"]').click();
+    await until(() => !$('health-dialog').open && $('svc-dialog').open && calls('SvcDetail').length === 1, 'services at nginx');
+    eq(calls('SvcDetail')[0].args, [id, 'nginx.service'], 'detail of the failed one');
+    $('svc-dialog').close();
+    await until(() => calls('SvcClose').length === 1, 'SvcClose');
+    $('side-tab-servers').click();
+  });
+
+  test('services tool lists, filters, shows the log, follows it and runs actions after asking', async () => {
+    const id = T.lastTab;
+    $('side-tab-tools').click();
+    $('tool-svc').click();
+    const item = (n) => $('svc-list').querySelector(`[data-name="${n}"]`);
+    await until(() => calls('SvcOpen').length === 2 && item('ssh.service'), 'listing');
+    ok($('svc-count').textContent === '4 service · 1 lỗi', 'count: ' + $('svc-count').textContent);
+    $('svc-filter').value = 'failed';
+    $('svc-filter').dispatchEvent(new Event('change'));
+    ok(item('nginx.service') && !item('cron.service'), 'failed only');
+    $('svc-filter').value = '';
+    $('svc-filter').dispatchEvent(new Event('change'));
+    $('svc-search').value = 'secure shell';
+    $('svc-search').dispatchEvent(new Event('input'));
+    ok(item('ssh.service') && !item('cron.service'), 'search reads descriptions');
+    $('svc-search').value = '';
+    $('svc-search').dispatchEvent(new Event('input'));
+
+    item('redis.service').click();
+    const main = $('svc-main');
+    const act = (a) => main.querySelector(`[data-action="${a}"]`);
+    await until(() => act('start') && $('svc-log') && $('svc-log').childElementCount === 3, 'detail and log');
+    ok(act('enable') && !act('stop') && !act('disable'), 'stopped, disabled: start and enable');
+    const log = $('svc-log');
+    eq([...log.children].map((d) => d.className), ['', 'e', 'w'], 'error and warning lines marked');
+    eq(calls('SvcLog').at(-1).args[1], { unit: 'redis.service', lines: 200, priority: '', since: '', cursor: '' }, 'log query');
+
+    // Filters go to journalctl; the text filter stays here.
+    const pick = (label, v) => {
+      const s = main.querySelector(`select[aria-label="${label}"]`);
+      s.value = v;
+      s.dispatchEvent(new Event('change'));
+    };
+    pick('Mức log', 'err');
+    pick('Khoảng thời gian', 'boot');
+    await until(() => calls('SvcLog').at(-1).args[1].since === 'boot', 'since sent');
+    eq(calls('SvcLog').at(-1).args[1].priority, 'err', 'priority sent');
+    await until(() => $('svc-log').childElementCount === 3, 'reloaded');
+    const find = main.querySelector('.svc-logfind');
+    find.value = 'BIND';
+    find.dispatchEvent(new Event('input'));
+    eq($('svc-log').textContent, 'redis.service: error: bind failed', 'text filter');
+    main.querySelector('#svc-copy').click();
+    await until(() => T.clipboard === 'redis.service: error: bind failed', 'copied');
+    main.querySelector('#svc-save').click();
+    await until(() => calls('SaveText').length === 1, 'saved');
+    ok(/^redis-\d{8}-\d{4}\.log$/.test(calls('SaveText')[0].args[0]) && calls('SaveText')[0].args[1] === 'redis.service: error: bind failed\n', 'save name and text');
+    find.value = '';
+    find.dispatchEvent(new Event('input'));
+
+    // Following adds lines after the cursor.
+    T.logMore.push('redis.service: ready');
+    const fol = $('svc-follow');
+    fol.checked = true;
+    fol.dispatchEvent(new Event('change'));
+    await until(() => $('svc-log').childElementCount === 4, 'followed line');
+    eq(calls('SvcLog').at(-1).args[1].cursor.startsWith('c1'), true, 'read after the cursor');
+    fol.checked = false;
+    fol.dispatchEvent(new Event('change'));
+
+    // An action asks first; cancelled, nothing runs.
+    act('start').click();
+    await until(() => $('confirm-dialog').open, 'confirm');
+    $('confirm-dialog').close('cancel');
+    await sleep(20);
+    eq(calls('SvcAction').length, 0, 'nothing on cancel');
+    act('start').click();
+    await until(() => $('confirm-dialog').open, 'confirm again');
+    $('confirm-dialog').close('ok');
+    await until(() => calls('SvcAction').length === 1 && act('stop'), 'started');
+    eq(calls('SvcAction')[0].args, [id, 'start', 'redis.service'], 'action args');
+    ok(item('redis.service').querySelector('.dot.running') && $('svc-status').textContent.includes('Đã start'), 'list and status follow');
+
+    // Stopping SSH warns of what it risks.
+    item('ssh.service').click();
+    await until(() => act('stop'), 'ssh detail');
+    act('stop').click();
+    await until(() => $('confirm-dialog').open, 'confirm ssh');
+    ok($('confirm-message').textContent.includes('service SSH') && $('confirm-ok').classList.contains('btn-danger'), 'SSH risk said');
+    $('confirm-dialog').close('cancel');
+    await sleep(20);
+    eq(calls('SvcAction').length, 1, 'ssh left alone');
+    main.querySelector('[data-view="unit"]').click();
+    ok(main.querySelector('.svc-unit').textContent.includes('ExecStart=/usr/sbin/ssh.service') && main.querySelector('.svc-logbar').hidden, 'unit file view');
+    $('svc-dialog').close();
+    await until(() => calls('SvcClose').length === 2, 'SvcClose');
+    $('side-tab-servers').click();
+  });
+
   test('a folder refused for lack of permission opens as root after sudo', async () => {
     const id = T.lastTab;
     $('side-tab-files').click();

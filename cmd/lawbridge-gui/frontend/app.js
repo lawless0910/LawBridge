@@ -1662,6 +1662,8 @@
     $('tools-host').textContent = t ? t.state.target : '';
     $('tools-dot').className = 'dot ' + (t ? t.state.state : '');
     $('tool-net').disabled = !ok;
+    $('tool-health').disabled = !ok;
+    $('tool-svc').disabled = !ok;
     $('tools-msg').hidden = ok;
     $('tools-msg').textContent = t ? 'Tab này chưa kết nối.' : 'Mở một tab SSH để dùng công cụ.';
   }
@@ -2248,9 +2250,545 @@
     if (await confirmDialog('Bỏ các thay đổi?', 'Các thay đổi chưa áp dụng sẽ mất.', 'Bỏ thay đổi', true)) $('net-dialog').close();
   }
 
+  // ---------------------------------------------------------------- health
+  // The overview runs as the login user (desktop/sysinfo.go): no sudo.
+  // Go judges what deserves a look; here it is laid out.
+  const HL = { tab: null, busy: false, timer: 0, data: null, at: 0 };
+
+  const pct = (a, b) => (b > 0 ? Math.round((a * 100) / b) : 0);
+  const lvl = (p, warn, err) => (p >= err ? 'err' : p >= warn ? 'warn' : 'ok');
+  const usedPct = (d) => (d.used + d.avail > 0 ? Math.ceil((d.used * 100) / (d.used + d.avail)) : 0);
+  const meter = (p, level) => h('div', { class: 'hl-bar ' + level }, h('span', { style: `width:${clamp(p, 0, 100)}%` }));
+
+  function fmtUptime(s) {
+    const d = Math.floor(s / 86400);
+    const hh = Math.floor((s % 86400) / 3600);
+    const mm = Math.floor((s % 3600) / 60);
+    return d ? `${d} ngày ${hh} giờ` : hh ? `${hh} giờ ${mm} phút` : `${mm} phút`;
+  }
+
+  function openHealth() {
+    const tab = S.tabs.get(S.active);
+    if (!isConnected(tab)) return;
+    clearTimeout(HL.timer);
+    Object.assign(HL, { tab, data: null, busy: false });
+    const d = $('health-dialog');
+    $('health-sub').textContent = tab.state.target;
+    $('health-body').replaceChildren(h('div', { class: 'net-empty', text: 'Đang đọc…' }));
+    d.returnValue = '';
+    d.showModal();
+    closed(d).then(() => {
+      if (HL.tab !== tab) return;
+      HL.tab = null;
+      clearTimeout(HL.timer);
+    });
+    loadHealth();
+  }
+
+  function healthStatus(text, err) {
+    $('health-status').textContent = text;
+    $('health-status').classList.toggle('err', !!err);
+  }
+
+  async function loadHealth() {
+    const tab = HL.tab;
+    if (!tab || HL.busy) return;
+    clearTimeout(HL.timer);
+    HL.busy = true;
+    $('health-reload').disabled = true;
+    healthStatus('Đang đọc…');
+    try {
+      const x = await api().Health(tab.id);
+      if (HL.tab !== tab) return;
+      HL.data = x;
+      HL.at = Date.now();
+      renderHealth();
+      const t = new Date(HL.at);
+      healthStatus('Đọc lúc ' + [t.getHours(), t.getMinutes(), t.getSeconds()].map((n) => String(n).padStart(2, '0')).join(':'));
+    } catch (e) {
+      if (HL.tab !== tab) return;
+      healthStatus(errText(e), true);
+      if (!HL.data) $('health-body').replaceChildren(h('div', { class: 'net-empty', text: errText(e) }));
+    } finally {
+      HL.busy = false;
+      if (HL.tab === tab) {
+        $('health-reload').disabled = false;
+        if ($('health-auto').checked) HL.timer = setTimeout(loadHealth, 10000);
+      }
+    }
+  }
+
+  function renderHealth() {
+    const x = HL.data;
+    const L = (v) => v || [];
+    $('health-sub').textContent = [x.host, x.os, x.kernel].filter(Boolean).join(' · ');
+    const warns = L(x.warnings).slice();
+    // The server's clock against this machine's, both read at about the
+    // same moment.
+    const drift = x.now ? Math.round(x.now - HL.at / 1000) : 0;
+    if (Math.abs(drift) >= 30) warns.push({ level: 'warn', text: `Giờ server lệch ${Math.abs(drift)} giây so với máy này (${drift > 0 ? 'nhanh' : 'chậm'} hơn)` });
+
+    const card = (title, big, sub, p, level) => h('div', { class: 'hl-card' },
+      h('div', { class: 'hl-card-t', text: title }),
+      h('div', { class: 'hl-big ' + (level || ''), text: big }),
+      p == null ? null : meter(p, level),
+      h('div', { class: 'hl-card-s', text: sub }));
+    const memUsed = x.mem_total - x.mem_available;
+    const memP = pct(memUsed, x.mem_total);
+    const swapUsed = x.swap_total - x.swap_free;
+    const swapP = pct(swapUsed, x.swap_total);
+    const load = x.load || [0, 0, 0];
+    const loadLvl = !x.cpus ? 'ok' : load[1] > 2 * x.cpus ? 'err' : load[1] > x.cpus ? 'warn' : 'ok';
+    const timeText = !x.time_known ? '—' : x.time_synced ? 'Đã đồng bộ' : x.ntp ? 'Chưa đồng bộ' : 'NTP tắt';
+    const cards = h('div', { class: 'hl-cards' },
+      card('CPU', `${Math.round(x.cpu_use)}%`, `${x.cpus} CPU${x.cpu_model ? ' · ' + x.cpu_model : ''}`, x.cpu_use, lvl(x.cpu_use, 80, 95)),
+      card('RAM', `${memP}%`, `${fmtSize(memUsed)} / ${fmtSize(x.mem_total)} · còn ${fmtSize(x.mem_available)}`, memP, lvl(memP, 85, 95)),
+      x.swap_total
+        ? card('Swap', `${swapP}%`, `${fmtSize(swapUsed)} / ${fmtSize(x.swap_total)}`, swapP, lvl(swapP, 50, 80))
+        : card('Swap', '—', 'Không có swap'),
+      card('Load', load[0].toFixed(2), `5 phút ${load[1].toFixed(2)} · 15 phút ${load[2].toFixed(2)} · ${x.cpus} CPU`, x.cpus ? pct(load[1], x.cpus) : null, loadLvl),
+      card('Đã chạy', fmtUptime(x.uptime), `${x.sessions} phiên đăng nhập`),
+      card('Giờ', timeText, (x.timezone || '') + (drift ? ` · lệch ${drift > 0 ? '+' : ''}${drift}s` : ''), null, x.time_known && !x.time_synced ? 'warn' : ''));
+
+    const table = (heads, rows, cls) => h('table', { class: 'hl-table ' + (cls || '') },
+      h('thead', null, h('tr', null, heads.map((t) => h('th', { text: t })))), h('tbody', null, rows));
+    const disks = table(['Mount', 'Thiết bị', 'Loại', 'Đã dùng', '', 'Còn trống', 'Inode'], L(x.disks).map((d) => {
+      const p = usedPct(d);
+      const ip = d.inodes_pct;
+      return h('tr', null,
+        h('td', { class: 'mono', text: d.mount }),
+        h('td', { class: 'mono dim', text: d.device }),
+        h('td', { class: 'dim', text: d.type }),
+        h('td', { class: 'hl-meter' }, meter(p, lvl(p, 80, 90))),
+        h('td', { class: 'num ' + lvl(p, 80, 90), text: `${p}% · ${fmtSize(d.used)} / ${fmtSize(d.size)}` }),
+        h('td', { class: 'num', text: fmtSize(d.avail) }),
+        h('td', { class: 'num ' + (ip < 0 ? '' : lvl(ip, 80, 90)), text: ip < 0 ? '—' : ip + '%' }));
+    }));
+    const procs = (list) => table(['PID', 'User', 'CPU', 'RAM', 'Lệnh'], L(list).map((p) => h('tr', null,
+      h('td', { class: 'num mono', text: p.pid }),
+      h('td', { class: 'mono dim', text: p.user }),
+      h('td', { class: 'num', text: p.cpu.toFixed(1) + '%' }),
+      h('td', { class: 'num', text: fmtSize(p.rss) }),
+      h('td', { class: 'mono hl-cmd', text: p.cmd, title: p.cmd }))), 'hl-procs');
+    const failed = L(x.failed).map((u) => h('div', { class: 'hl-failed' },
+      h('span', { class: 'mono', text: u.name }),
+      h('span', { class: 'dim', text: u.description }),
+      h('button', { class: 'btn btn-ghost', type: 'button', 'data-unit': u.name, onclick: () => { $('health-dialog').close(); openSvc(u.name); } }, 'Xem service & log')));
+
+    $('health-body').replaceChildren(h('div', { class: 'hl-inner' },
+      warns.length
+        ? h('div', { class: 'hl-warns' }, warns.map((w) => h('div', { class: 'hl-warn ' + w.level, text: w.text })))
+        : h('div', { class: 'hl-good', text: 'Không thấy vấn đề gì đáng chú ý.' }),
+      cards,
+      failed.length ? [h('h4', { text: 'Service lỗi' }), ...failed] : null,
+      h('h4', { text: 'Ổ đĩa' }), L(x.disks).length ? disks : h('p', { class: 'dim', text: 'Không đọc được.' }),
+      h('div', { class: 'hl-two' },
+        h('div', null, h('h4', { text: 'Dùng CPU nhiều nhất' }), procs(x.top_cpu)),
+        h('div', null, h('h4', { text: 'Dùng RAM nhiều nhất' }), procs(x.top_mem)))));
+  }
+
+  // ------------------------------------------------------- services & log
+  // systemd services on the root shell the network tool uses (one sudo
+  // password per opening). The journal is read in full once, then, when
+  // followed, from where the last read stopped.
+  const SV = {
+    tab: null, list: [], sel: '', detail: null, detailErr: '', busy: false, acting: '', view: 'log',
+    log: [], cursor: '', logErr: '', logBusy: false, logGen: 0, follow: 0, followGen: 0, timer: 0,
+    q: { lines: 200, priority: '', since: '' }, find: '', filter: '', logFind: '',
+  };
+  const LOG_KEEP = 20000;
+  const SVC_ACTIONS = { start: 'Start', stop: 'Stop', restart: 'Restart', reload: 'Reload', enable: 'Enable', disable: 'Disable' };
+  const SVC_DOING = { start: 'start', stop: 'stop', restart: 'restart', reload: 'reload', enable: 'enable', disable: 'disable' };
+
+  const svcState = (s) => (s.active === 'failed' ? 'failed' : s.active === 'active' ? (s.sub === 'running' ? 'running' : 'active')
+    : /ing$/.test(s.active || '') ? 'busy' : 'stopped');
+  const svcShort = (n) => n.replace(/\.service$/, '');
+
+  // What an action risks beyond the service itself, said before it runs.
+  function svcRisk(name, action) {
+    const n = svcShort(name);
+    const harms = action === 'stop' || action === 'restart' || action === 'disable' || action === 'reload';
+    if (!harms) return '';
+    if (/^(ssh|sshd|openssh-server|dropbear)$/.test(n)) return 'Đây là service SSH. Kết nối đang mở thường vẫn giữ, nhưng nếu nó không chạy lại được thì sẽ không SSH vào server được nữa.';
+    if (/^(networking|NetworkManager|systemd-networkd|systemd-resolved)$/.test(n)) return 'Đây là service mạng: server có thể mất mạng, kể cả kết nối SSH này.';
+    if (/^(docker|containerd|podman|crio|cri-o|kubelet)$/.test(n)) return 'Các container trên server sẽ bị dừng hoặc khởi động lại theo.';
+    if (/^(corosync|pve-cluster|pvedaemon|pveproxy|pvestatd|pve-ha-lrm|pve-ha-crm)$/.test(n) || /^ceph/.test(n)) return 'Service của cụm Proxmox/Ceph: có thể ảnh hưởng quorum và các node khác.';
+    return '';
+  }
+
+  function svcStatus(text, err) {
+    $('svc-status').textContent = text;
+    $('svc-status').classList.toggle('err', !!err);
+  }
+
+  async function openSvc(unit) {
+    const tab = S.tabs.get(S.active);
+    if (!isConnected(tab)) return;
+    stopFollow();
+    Object.assign(SV, { tab, list: [], sel: unit || '', detail: null, detailErr: '', busy: false, acting: '', view: 'log',
+      log: [], cursor: '', logErr: '', logBusy: false, find: '', filter: '', logFind: '' });
+    $('svc-search').value = '';
+    $('svc-filter').value = '';
+    $('svc-sub').textContent = tab.state.target;
+    svcStatus('');
+    const d = $('svc-dialog');
+    renderSvcList();
+    renderSvcMain();
+    d.returnValue = '';
+    d.showModal();
+    $('svc-search').focus();
+    closed(d).then(() => {
+      if (SV.tab === tab) {
+        SV.tab = null;
+        stopFollow();
+      }
+      api().SvcClose(tab.id);
+    });
+    await loadSvcList();
+    if (SV.tab === tab && SV.sel) {
+      const it = $('svc-list').querySelector(`[data-name="${CSS.escape(SV.sel)}"]`);
+      if (it) it.scrollIntoView({ block: 'center' });
+      selectSvc(SV.sel);
+    }
+  }
+
+  async function loadSvcList() {
+    const tab = SV.tab;
+    if (!tab || SV.busy) return;
+    SV.busy = true;
+    $('svc-reload').disabled = true;
+    svcStatus('Đang đọc danh sách service…');
+    renderSvcList();
+    try {
+      const list = await api().SvcOpen(tab.id);
+      if (SV.tab !== tab) return;
+      SV.list = list || [];
+      svcStatus('');
+    } catch (e) {
+      if (SV.tab !== tab) return;
+      if (/^đã huỷ$/i.test(errText(e))) {
+        $('svc-dialog').close();
+        return;
+      }
+      svcStatus(errText(e), true);
+    } finally {
+      SV.busy = false;
+      if (SV.tab === tab) {
+        $('svc-reload').disabled = false;
+        renderSvcList();
+      }
+    }
+  }
+
+  function svcShown() {
+    const q = SV.find.trim().toLowerCase();
+    const f = SV.filter;
+    return SV.list.filter((s) => (!q || s.name.toLowerCase().includes(q) || (s.description || '').toLowerCase().includes(q))
+      && (!f || (f === 'running' && s.active === 'active') || (f === 'failed' && s.active === 'failed')
+        || (f === 'stopped' && s.active === 'inactive') || (f === 'enabled' && s.enabled === 'enabled')));
+  }
+
+  function renderSvcList() {
+    const shown = svcShown();
+    const items = shown.map((s) => h('div', {
+      class: 'net-item svc-item' + (s.name === SV.sel ? ' sel' : ''), role: 'option', 'data-name': s.name,
+      'aria-selected': s.name === SV.sel ? 'true' : 'false', onclick: () => selectSvc(s.name),
+    },
+    h('span', { class: 'dot ' + svcState(s) }),
+    h('span', { class: 'net-name', text: svcShort(s.name), title: s.name }),
+    h('span', { class: 'net-kind', text: s.active === 'active' ? s.sub : s.active }),
+    s.description ? h('span', { class: 'net-ips', text: s.description, title: s.description }) : null));
+    if (!items.length) items.push(h('div', { class: 'net-empty', text: SV.busy ? 'Đang đọc…' : SV.list.length ? 'Không có service nào khớp.' : '' }));
+    $('svc-list').replaceChildren(...items);
+    const failed = SV.list.filter((s) => s.active === 'failed').length;
+    $('svc-count').textContent = SV.list.length
+      ? `${shown.length === SV.list.length ? '' : shown.length + ' / '}${SV.list.length} service` + (failed ? ` · ${failed} lỗi` : '') : '';
+  }
+
+  function selectSvc(name) {
+    if (!SV.tab) return;
+    stopFollow();
+    Object.assign(SV, { sel: name, detail: null, detailErr: '', log: [], cursor: '', logErr: '', view: 'log' });
+    renderSvcList();
+    renderSvcMain();
+    loadDetail();
+    loadLog();
+  }
+
+  async function loadDetail() {
+    const tab = SV.tab;
+    const name = SV.sel;
+    try {
+      const d = await api().SvcDetail(tab.id, name);
+      if (SV.tab !== tab || SV.sel !== name) return;
+      setDetail(d);
+    } catch (e) {
+      if (SV.tab !== tab || SV.sel !== name) return;
+      SV.detailErr = errText(e);
+      renderSvcHead();
+    }
+  }
+
+  // setDetail shows d, and keeps the list's row in step with it.
+  function setDetail(d) {
+    SV.detail = d;
+    SV.detailErr = '';
+    const row = SV.list.find((s) => s.name === d.name);
+    if (row) Object.assign(row, { active: d.active, sub: d.sub, enabled: d.enabled, load: d.load });
+    renderSvcList();
+    renderSvcHead();
+    if (SV.view === 'unit') renderSvcView();
+  }
+
+  function renderSvcMain() {
+    const main = $('svc-main');
+    if (!SV.sel) {
+      main.replaceChildren(h('div', { class: 'net-empty', text: SV.busy ? '' : 'Chọn một service để xem trạng thái và log.' }));
+      return;
+    }
+    const sel = (opts, value, onChange, label) => {
+      const s = h('select', { class: 'input', 'aria-label': label, onchange: (e) => onChange(e.target.value) },
+        opts.map(([v, t]) => h('option', { value: v, text: t })));
+      s.value = String(value);
+      return s;
+    };
+    const tabBtn = (v, text) => h('button', { class: 'svc-tab' + (SV.view === v ? ' on' : ''), type: 'button', 'data-view': v, onclick: () => {
+      SV.view = v;
+      for (const b of main.querySelectorAll('.svc-tab')) b.classList.toggle('on', b.dataset.view === v);
+      main.querySelector('.svc-logbar').hidden = v !== 'log';
+      renderSvcView();
+    } }, text);
+    const follow = h('label', { class: 'svc-follow' }, h('input', { type: 'checkbox', id: 'svc-follow', onchange: (e) => (e.target.checked ? startFollow() : stopFollow()) }), 'Theo dõi');
+    main.replaceChildren(
+      h('div', { class: 'svc-head', id: 'svc-head' }),
+      h('div', { class: 'svc-tabs' }, tabBtn('log', 'Log'), tabBtn('unit', 'Unit file')),
+      h('div', { class: 'svc-logbar' },
+        sel([[200, '200 dòng cuối'], [1000, '1000 dòng cuối'], [5000, '5000 dòng cuối']], SV.q.lines, (v) => { SV.q.lines = +v; loadLog(); }, 'Số dòng'),
+        sel([['', 'Mọi mức'], ['warning', 'Cảnh báo trở lên'], ['err', 'Chỉ lỗi']], SV.q.priority, (v) => { SV.q.priority = v; loadLog(); }, 'Mức log'),
+        sel([['', 'Mọi lúc'], ['1h', '1 giờ qua'], ['24h', '24 giờ qua'], ['today', 'Hôm nay'], ['boot', 'Từ lần khởi động này']], SV.q.since, (v) => { SV.q.since = v; loadLog(); }, 'Khoảng thời gian'),
+        h('input', { class: 'input svc-logfind', type: 'search', placeholder: 'Lọc dòng…', spellcheck: 'false', value: SV.logFind,
+          oninput: (e) => { SV.logFind = e.target.value; renderSvcView(); } }),
+        follow,
+        h('button', { class: 'btn btn-ghost btn-square', type: 'button', title: 'Chép các dòng đang hiện', 'aria-label': 'Chép', id: 'svc-copy', onclick: copyLog }, icon('i-copy')),
+        h('button', { class: 'btn btn-ghost btn-square', type: 'button', title: 'Lưu log ra file', 'aria-label': 'Lưu', id: 'svc-save', onclick: saveLog }, icon('i-download'))),
+      h('div', { class: 'svc-view', id: 'svc-view' }));
+    renderSvcHead();
+    renderSvcView();
+  }
+
+  function renderSvcHead() {
+    const head = $('svc-head');
+    if (!head) return;
+    const d = SV.detail;
+    const row = SV.list.find((s) => s.name === SV.sel) || { name: SV.sel };
+    const s = d || row;
+    const st = s.active ? svcState(s) : '';
+    const tag = (text, cls) => h('span', { class: 'net-tag ' + (cls || ''), text });
+    const btn = (a, danger) => h('button', { class: 'btn' + (danger ? ' svc-danger' : ''), type: 'button', 'data-action': a,
+      disabled: !!SV.acting || !d, onclick: () => svcAction(a) }, SV.acting === a ? SVC_ACTIONS[a] + '…' : SVC_ACTIONS[a]);
+    const buttons = [];
+    if (d && d.load !== 'masked') {
+      if (d.active === 'active' || d.active === 'reloading') buttons.push(btn('restart'), btn('reload'), btn('stop', true));
+      else buttons.push(btn('start'), ...(d.active === 'failed' ? [btn('restart')] : []));
+      if (d.enabled === 'enabled') buttons.push(btn('disable', true));
+      else if (d.enabled === 'disabled') buttons.push(btn('enable'));
+    }
+    const facts = [];
+    if (d) {
+      if (d.pid) facts.push(`PID ${d.pid}`);
+      if (d.memory >= 0) facts.push(`RAM ${fmtSize(d.memory)}`);
+      if (d.tasks >= 0) facts.push(`${d.tasks} task`);
+      if (d.since) facts.push(`từ ${d.since}`);
+      if (d.restarts) facts.push(`đã tự khởi động lại ${d.restarts} lần`);
+      if (d.result && d.result !== 'success') facts.push(`kết quả lần trước: ${d.result}`);
+    }
+    head.replaceChildren(...[
+      h('h3', null, h('span', { class: 'dot ' + st }), h('span', { class: 'mono', text: s.name }),
+        s.active ? tag(s.active === 'active' ? s.sub : s.active, st === 'failed' ? 'bad' : st === 'running' ? 'good' : '') : null,
+        s.enabled ? tag(s.enabled === 'enabled' ? 'tự bật khi khởi động' : s.enabled) : null),
+      s.description ? h('p', { class: 'net-info', text: s.description }) : null,
+      facts.length ? h('p', { class: 'net-info' }, facts.map((f) => h('span', { text: f }))) : null,
+      d && d.path ? h('p', { class: 'net-info mono', text: d.path }) : null,
+      d && d.load === 'masked' ? h('p', { class: 'net-msg', text: 'Service bị mask: không start được cho tới khi unmask.' }) : null,
+      SV.detailErr ? h('p', { class: 'net-warn', text: SV.detailErr }) : null,
+      buttons.length ? h('div', { class: 'svc-actions' }, buttons) : null].filter(Boolean));
+  }
+
+  const LOG_ERR = /\b(error|err|errors|fail|failed|failure|fatal|crit|critical|panic|denied|refused|segfault|oom|killed)\b/i;
+  const LOG_WARN = /\b(warn|warning|deprecated|timeout|timed out)\b/i;
+  const logLine = (l) => h('div', { class: LOG_ERR.test(l) ? 'e' : LOG_WARN.test(l) ? 'w' : null, text: l });
+  const logShown = (lines) => {
+    const q = SV.logFind.trim().toLowerCase();
+    return q ? lines.filter((l) => l.toLowerCase().includes(q)) : lines;
+  };
+
+  function renderSvcView() {
+    const v = $('svc-view');
+    if (!v) return;
+    if (SV.view === 'unit') {
+      const d = SV.detail;
+      v.replaceChildren(h('pre', { class: 'svc-pre svc-unit', text: d ? d.unit || '(không có)' : SV.detailErr || 'Đang đọc…' }));
+      return;
+    }
+    const lines = logShown(SV.log);
+    const pre = h('div', { class: 'svc-pre svc-log', id: 'svc-log', tabindex: '0' });
+    if (SV.logErr) pre.append(h('div', { class: 'e', text: SV.logErr }));
+    else if (!lines.length) pre.append(h('div', { class: 'dim', text: SV.logBusy ? 'Đang đọc log…' : SV.log.length ? 'Không có dòng nào khớp.' : 'Không có log nào.' }));
+    else pre.append(...lines.map(logLine));
+    v.replaceChildren(pre);
+    pre.scrollTop = pre.scrollHeight;
+  }
+
+  function logQuery(cursor) {
+    return { unit: SV.sel, lines: SV.q.lines, priority: SV.q.priority, since: SV.q.since, cursor: cursor || '' };
+  }
+
+  async function loadLog() {
+    const tab = SV.tab;
+    const gen = ++SV.logGen;
+    SV.logBusy = true;
+    SV.logErr = '';
+    SV.log = [];
+    if (SV.view === 'log') renderSvcView();
+    try {
+      const l = await api().SvcLog(tab.id, logQuery());
+      if (SV.logGen !== gen || SV.tab !== tab) return;
+      SV.log = l.lines || [];
+      SV.cursor = l.cursor || '';
+    } catch (e) {
+      if (SV.logGen !== gen || SV.tab !== tab) return;
+      SV.logErr = errText(e);
+    } finally {
+      if (SV.logGen === gen && SV.tab === tab) {
+        SV.logBusy = false;
+        if (SV.view === 'log') renderSvcView();
+      }
+    }
+  }
+
+  function startFollow() {
+    SV.follow = ++SV.followGen;
+    clearTimeout(SV.timer);
+    SV.timer = setTimeout(() => pollLog(SV.follow), 1000);
+  }
+
+  function stopFollow() {
+    SV.follow = 0;
+    clearTimeout(SV.timer);
+    const cb = $('svc-follow');
+    if (cb) cb.checked = false;
+  }
+
+  // pollLog adds what the journal got since the last read. fg is the
+  // following it belongs to: ticking the box again starts a new one.
+  async function pollLog(fg) {
+    const tab = SV.tab;
+    if (SV.follow !== fg || !tab) return;
+    const gen = SV.logGen;
+    const had = SV.cursor;
+    if (!SV.logBusy) {
+      try {
+        const l = await api().SvcLog(tab.id, logQuery(had));
+        if (SV.follow !== fg || SV.tab !== tab) return;
+        if (SV.logGen === gen) { // not read anew meanwhile
+          const add = l.lines || [];
+          if (l.cursor) SV.cursor = l.cursor;
+          if (!had) {
+            SV.log = add; // nothing to follow from: the latest lines
+            if (SV.view === 'log') renderSvcView();
+          } else if (add.length) {
+            SV.log.push(...add);
+            if (SV.log.length > LOG_KEEP) SV.log.splice(0, SV.log.length - LOG_KEEP);
+            appendLog(add);
+          }
+        }
+      } catch (e) {
+        if (SV.follow !== fg || SV.tab !== tab) return;
+        svcStatus('Theo dõi log dừng: ' + errText(e), true);
+        stopFollow();
+        return;
+      }
+    }
+    if (SV.follow === fg && SV.tab === tab) SV.timer = setTimeout(() => pollLog(fg), 2000);
+  }
+
+  function appendLog(add) {
+    const pre = $('svc-log');
+    if (!pre || SV.view !== 'log') return;
+    const atEnd = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 40;
+    const lines = logShown(add);
+    if (!lines.length) return;
+    if (pre.firstChild && pre.firstChild.classList.contains('dim')) pre.replaceChildren();
+    pre.append(...lines.map(logLine));
+    while (pre.childElementCount > LOG_KEEP) pre.firstChild.remove();
+    if (atEnd) pre.scrollTop = pre.scrollHeight;
+  }
+
+  async function copyLog() {
+    const text = logShown(SV.log).join('\n');
+    if (!text) return;
+    try {
+      if ((await rt().ClipboardSetText(text)) === false) throw new Error('clipboard');
+      toast(`Đã chép ${logShown(SV.log).length} dòng log.`);
+    } catch {
+      toast('Không chép được vào clipboard.', true);
+    }
+  }
+
+  async function saveLog() {
+    const text = logShown(SV.log).join('\n');
+    if (!text) return;
+    const t = new Date();
+    const p = (n) => String(n).padStart(2, '0');
+    const name = `${svcShort(SV.sel)}-${t.getFullYear()}${p(t.getMonth() + 1)}${p(t.getDate())}-${p(t.getHours())}${p(t.getMinutes())}.log`;
+    try {
+      const path = await api().SaveText(name, text + '\n');
+      if (path) toast('Đã lưu log vào ' + path);
+    } catch (e) {
+      toast(errText(e), true);
+    }
+  }
+
+  async function svcAction(action) {
+    const tab = SV.tab;
+    const name = SV.sel;
+    if (!tab || !name || SV.acting) return;
+    const risk = svcRisk(name, action);
+    const msg = `Chạy "systemctl ${action} ${name}" trên ${tab.state.target}.` + (risk ? '\n\n' + risk : '');
+    const danger = !!risk || action === 'stop' || action === 'disable';
+    if (!(await confirmDialog(`${SVC_ACTIONS[action]} ${svcShort(name)}?`, msg, SVC_ACTIONS[action], danger))) return;
+    if (SV.tab !== tab || SV.sel !== name) return;
+    SV.acting = action;
+    renderSvcHead();
+    svcStatus(`Đang ${SVC_DOING[action]} ${name}…`);
+    try {
+      const r = await api().SvcAction(tab.id, action, name);
+      if (SV.tab !== tab) return;
+      if (r.ok) svcStatus(`Đã ${SVC_DOING[action]} ${name}.`);
+      else svcStatus(`systemctl ${action} ${name} lỗi: ${r.output || 'không rõ lý do'}`, true);
+      if (r.detail && r.detail.name && SV.sel === name) setDetail(r.detail);
+      if (SV.sel === name && !SV.follow) loadLog(); // the journal tells what happened
+    } catch (e) {
+      if (SV.tab === tab) svcStatus(errText(e), true);
+    } finally {
+      SV.acting = '';
+      if (SV.tab === tab) renderSvcHead();
+    }
+  }
+
   function bindTools() {
     $('side-tab-tools').addEventListener('click', () => toggleTools(true));
     $('tool-net').addEventListener('click', openNet);
+    $('tool-health').addEventListener('click', openHealth);
+    $('health-reload').addEventListener('click', loadHealth);
+    $('health-auto').addEventListener('change', (e) => {
+      clearTimeout(HL.timer);
+      if (e.target.checked) loadHealth();
+    });
+    $('tool-svc').addEventListener('click', () => openSvc(''));
+    $('svc-reload').addEventListener('click', loadSvcList);
+    $('svc-search').addEventListener('input', (e) => { SV.find = e.target.value; renderSvcList(); });
+    $('svc-filter').addEventListener('change', (e) => { SV.filter = e.target.value; renderSvcList(); });
     $('net-reload').addEventListener('click', () => {
       if (!dirtyNames().length) return loadNet();
       confirmDialog('Đọc lại cấu hình?', 'Các thay đổi chưa áp dụng sẽ mất.', 'Đọc lại', true).then((ok) => ok && loadNet());

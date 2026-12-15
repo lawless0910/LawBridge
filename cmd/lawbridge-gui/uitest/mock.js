@@ -34,6 +34,22 @@
       ifaces: [{ name: 'eth0', kind: 'ethernet', dhcp4: false, dhcp6: false, addrs: ['10.0.0.5/24'], gateway4: '10.0.0.1', gateway6: '', dns: ['1.1.1.1'], search: null, mtu: 0, routes: null,
         members: null, bond_mode: '', bond_miimon: 0, bond_lacp: '', bond_hash: '', bond_primary: '', vlan_link: '', vlan_id: 0, stp: false, kept: ['optional'] }],
     },
+    health: {
+      host: 'web01', os: 'Ubuntu 24.04 LTS', kernel: '6.8.0', uptime: 93784, load: [3.5, 2.5, 1.0], cpus: 2, cpu_model: 'Xeon', cpu_use: 37.4,
+      mem_total: 8 * 2 ** 30, mem_available: 2 * 2 ** 30, swap_total: 0, swap_free: 0,
+      disks: [{ mount: '/', device: '/dev/sda2', type: 'ext4', size: 100e9, used: 92e9, avail: 8e9, inodes_pct: 5 }],
+      top_cpu: [{ pid: 812, user: 'mysql', cpu: 55.5, mem: 20.1, rss: 800 << 20, cmd: '/usr/sbin/mysqld' }], top_mem: null,
+      failed: [{ name: 'nginx.service', description: 'Web server' }],
+      timezone: 'Asia/Ho_Chi_Minh', time_synced: true, ntp: true, time_known: true, now: 0, reboot_required: false, sessions: 2,
+      warnings: [{ level: 'err', text: 'Ổ / đã dùng 92% (còn 7.5 GB)' }, { level: 'err', text: '1 service lỗi: nginx.service' }],
+    },
+    services: [
+      { name: 'cron.service', description: 'Regular background program processing daemon', load: 'loaded', active: 'active', sub: 'running', enabled: 'enabled' },
+      { name: 'nginx.service', description: 'Web server', load: 'loaded', active: 'failed', sub: 'failed', enabled: 'enabled' },
+      { name: 'redis.service', description: '', load: 'loaded', active: 'inactive', sub: 'dead', enabled: 'disabled' },
+      { name: 'ssh.service', description: 'OpenBSD Secure Shell server', load: 'loaded', active: 'active', sub: 'running', enabled: 'enabled' },
+    ],
+    logMore: [], // what the next SvcLog with a cursor returns
     fs: {
       '/home/me': [
         { name: 'logs', dir: true, link: false, size: 0, mode: 'drwxr-xr-x', mtime: 1765000000000 },
@@ -212,6 +228,38 @@
       return { info: { ...JSON.parse(JSON.stringify(T.net)), version: 'v2', ifaces: want }, output: 'NETCFG-OK', lost: false };
     },
     NetClose: async (...a) => record('NetClose', ...a),
+    Health: async (id) => {
+      record('Health', id);
+      return JSON.parse(JSON.stringify(T.health));
+    },
+    SvcOpen: async (id) => {
+      record('SvcOpen', id);
+      return JSON.parse(JSON.stringify(T.services));
+    },
+    SvcDetail: async (id, unit) => {
+      record('SvcDetail', id, unit);
+      const s = T.services.find((x) => x.name === unit);
+      if (!s) throw new Error('không đọc được service');
+      return { ...s, path: '/usr/lib/systemd/system/' + unit, pid: s.active === 'active' ? 812 : 0, since: 'Mon 2026-12-14 08:00:01 +07',
+        memory: 50 << 20, tasks: 3, restarts: 0, result: s.active === 'failed' ? 'exit-code' : 'success', unit: '[Service]\nExecStart=/usr/sbin/' + unit };
+    },
+    SvcLog: async (id, q) => {
+      record('SvcLog', id, q);
+      if (q.cursor) return { lines: T.logMore.splice(0), cursor: q.cursor + '+' };
+      return { lines: [`${q.unit}: started`, `${q.unit}: error: bind failed`, `${q.unit}: warning: slow`], cursor: 'c1' };
+    },
+    SvcAction: async (id, action, unit) => {
+      record('SvcAction', id, action, unit);
+      const s = T.services.find((x) => x.name === unit);
+      if (action === 'start' || action === 'restart') Object.assign(s, { active: 'active', sub: 'running' });
+      if (action === 'stop') Object.assign(s, { active: 'inactive', sub: 'dead' });
+      return { ok: true, output: '', detail: { ...s, path: '', pid: 812, since: '', memory: -1, tasks: -1, restarts: 0, result: 'success', unit: '' } };
+    },
+    SvcClose: async (...a) => record('SvcClose', ...a),
+    SaveText: async (name, text) => {
+      record('SaveText', name, text);
+      return 'C:\\Users\\me\\Downloads\\' + name;
+    },
     CancelTransfer: async (...a) => record('CancelTransfer', ...a),
     PickUploadFiles: async () => T.pickFiles,
     PickUploadFolder: async () => '',
