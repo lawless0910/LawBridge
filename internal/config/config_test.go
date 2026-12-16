@@ -111,7 +111,10 @@ func TestProfilesForDistro(t *testing.T) {
 		{"ID=\"rocky\"\nID_LIKE=\"rhel centos fedora\"\n", []string{"base", "rocky"}},
 		{"ID=\"almalinux\"\nID_LIKE=\"rhel centos fedora\"\n", []string{"almalinux", "base"}},
 		{"ID=ol\nID_LIKE=fedora\n", []string{"base", "ol"}},
-		{"ID=alpine\n", []string{"base"}},
+		{"ID=alpine\n", []string{"alpine", "base"}},
+		{"ID=\"opensuse-leap\"\nID_LIKE=\"suse opensuse\"\n", []string{"base", "opensuse"}},
+		{"ID=devuan\nID_LIKE=debian\n", []string{"base", "devuan"}},
+		{"ID=arch\n", []string{"base"}},
 		{"", []string{"base"}},
 	} {
 		if got := c.ProfilesFor("h", ParseOSRelease(tc.os)); !slices.Equal(got, tc.want) {
@@ -132,7 +135,10 @@ func TestDistroModules(t *testing.T) {
 		"ID=ol\nID_LIKE=fedora\nVERSION_ID=7.9\n":                    "shell,yum,podman",
 		"ID=ol\nVERSION_ID=8.9\n":                                    "shell,dnf,podman",
 		"ID=rhel\nVERSION_ID=70.1\n":                                 "shell,dnf,podman",
-		"ID=alpine\n":                                                "shell,podman",
+		"ID=alpine\n":                                                "shell,apk,podman",
+		"ID=\"opensuse-leap\"\nID_LIKE=\"suse opensuse\"\n":          "shell,zypper,podman",
+		"ID=\"sles\"\nID_LIKE=\"suse\"\n":                            "shell,zypper,podman",
+		"ID=arch\n":                                                  "shell,podman",
 		"":                                                           "shell,podman",
 	} {
 		if got := strings.Join(ParseOSRelease(os).Modules(), ","); got != want {

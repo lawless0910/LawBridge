@@ -298,10 +298,10 @@ func TestConnectNeedsInstall(t *testing.T) {
 }
 
 func TestConnectNoDomains(t *testing.T) {
-	s := newServer(t, &uplinktest.Host{Installed: true, OSRelease: "ID=alpine\nVERSION_ID=3.20\n"})
+	s := newServer(t, &uplinktest.Host{Installed: true, OSRelease: "ID=arch\nVERSION_ID=rolling\n"})
 	known(t, s)
 	code, _, errOut := s.run("pw\n", "connect", s.target)
-	if code != ExitError || !strings.Contains(errOut, "no domain is allowed for 127.0.0.1 (alpine 3.20, profiles: base)") {
+	if code != ExitError || !strings.Contains(errOut, "no domain is allowed for 127.0.0.1 (arch rolling, profiles: base)") {
 		t.Fatalf("exit %d\n%s", code, errOut)
 	}
 	// --profile picks one by hand.

@@ -83,8 +83,8 @@ type Config struct {
 	AllowCIDRs []string           `yaml:"allow_cidrs"`
 }
 
-// Default is the built-in configuration: apt repositories of Ubuntu and
-// Debian, picked by the server's distro.
+// Default is the built-in configuration: the package repositories of the
+// common distros, picked by the server's distro.
 func Default() *Config {
 	return &Config{
 		Defaults: Defaults{
@@ -105,6 +105,10 @@ func Default() *Config {
 			"centos":    {Domains: []string{"*.centos.org"}},
 			"rhel":      {Domains: []string{"cdn.redhat.com", "subscription.rhsm.redhat.com"}},
 			"fedora":    {Domains: []string{"mirrors.fedoraproject.org", "dl.fedoraproject.org", "download.fedoraproject.org"}},
+			"devuan":    {Domains: []string{"deb.devuan.org", "pkgmaster.devuan.org"}, HTTP: true},
+			"opensuse":  {Domains: []string{"download.opensuse.org", "cdn.opensuse.org", "*.opensuse.org"}, HTTP: true},
+			"sles":      {Domains: []string{"updates.suse.com", "scc.suse.com"}},
+			"alpine":    {Domains: []string{"dl-cdn.alpinelinux.org"}, HTTP: true},
 			// Added by hand (--profile, or hosts: in config.yaml).
 			"proxmox": {Domains: []string{"download.proxmox.com", "enterprise.proxmox.com"}, HTTP: true},
 			"ceph":    {Domains: []string{"download.ceph.com", "quay.io", "*.quay.io"}},
@@ -248,8 +252,10 @@ func (d Distro) Is(names ...string) bool {
 }
 
 // Modules picks the guard modules for a session on this distro (spec 7.2):
-// the shell, the package manager and podman. The guard reports the ones it
-// cannot apply on the server (podman: not-found when it is not there).
+// the shell, the package manager and podman. zypper and apk read the
+// proxy from the environment the shell module sets. The guard reports the
+// ones it cannot apply on the server (podman: not-found when it is not
+// there).
 func (d Distro) Modules() []string {
 	switch {
 	case d.Is("debian", "ubuntu"):
@@ -259,6 +265,10 @@ func (d Distro) Modules() []string {
 			return []string{"shell", "yum", "podman"}
 		}
 		return []string{"shell", "dnf", "podman"}
+	case d.Is("suse", "opensuse", "sles"):
+		return []string{"shell", "zypper", "podman"}
+	case d.Is("alpine"):
+		return []string{"shell", "apk", "podman"}
 	}
 	return []string{"shell", "podman"}
 }
