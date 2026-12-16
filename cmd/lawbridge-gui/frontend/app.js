@@ -1667,6 +1667,7 @@
     $('tool-svc').disabled = !ok;
     $('tool-run').disabled = !connectedTabs().length;
     $('tool-disk').disabled = !ok;
+    $('tool-fw').disabled = !ok;
     $('tools-msg').hidden = ok;
     $('tools-msg').textContent = t ? 'Tab này chưa kết nối.' : 'Mở một tab SSH để dùng công cụ.';
   }
@@ -3712,6 +3713,287 @@
     $('disk-dialog').addEventListener('cancel', (e) => { if (DK.grow && DK.grow.running) e.preventDefault(); });
   }
 
+  // --------------------------------------------------------------- firewall
+  // The firewall tool, on the root shell the other tools use
+  // (desktop/firewall.go). Go reads ufw, firewalld, nftables or iptables,
+  // plans every change (refusing what would cut the SSH connection) and
+  // runs it under a rollback: the server undoes it by itself unless
+  // "Giữ thay đổi" is pressed before the deadline.
+  const FW = { tab: null, data: null, busy: false, plan: null, timer: 0, form: { op: 'allow-port', proto: 'tcp', ports: '', source: '', comment: '', zone: '' } };
+  const FW_BACKEND = { ufw: 'ufw', firewalld: 'firewalld', nftables: 'nftables', iptables: 'iptables', none: 'chưa có' };
+  const FW_ACT = { allow: 'Cho phép', deny: 'Chặn', reject: 'Từ chối', limit: 'Giới hạn', other: 'Khác' };
+  const FW_DIR = { in: 'Vào', out: 'Ra', fwd: 'Chuyển tiếp' };
+  const FW_POLICY = { allow: 'cho phép', deny: 'chặn (drop)', reject: 'từ chối (reject)' };
+  const FW_OPS = [['allow-port', 'Mở cổng'], ['deny-port', 'Chặn cổng'], ['allow-source', 'Cho phép IP'], ['deny-source', 'Chặn IP']];
+  const fwL = (v) => v || [];
+
+  function fwStatus(text, err) {
+    $('fw-status').textContent = text;
+    $('fw-status').classList.toggle('err', !!err);
+  }
+
+  async function openFirewall() {
+    const tab = S.tabs.get(S.active);
+    if (!isConnected(tab)) return;
+    clearTimeout(FW.timer);
+    Object.assign(FW, { tab, data: null, busy: false, plan: null });
+    $('fw-sub').textContent = tab.state.target;
+    fwStatus('');
+    $('fw-main').replaceChildren(h('div', { class: 'net-empty', text: 'Đang đọc…' }));
+    const d = $('fw-dialog');
+    d.returnValue = '';
+    d.showModal();
+    closed(d).then(() => {
+      if (FW.tab === tab) FW.tab = null;
+      clearTimeout(FW.timer);
+      api().FwClose(tab.id);
+    });
+    await loadFirewall();
+  }
+
+  async function loadFirewall() {
+    const tab = FW.tab;
+    if (!tab || FW.busy) return;
+    FW.busy = true;
+    $('fw-reload').disabled = true;
+    fwStatus('Đang đọc…');
+    try {
+      const x = await api().FwOpen(tab.id);
+      if (FW.tab !== tab) return;
+      FW.data = x;
+      renderFirewall();
+      fwStatus('');
+    } catch (e) {
+      if (FW.tab !== tab) return;
+      if (!FW.data && /^đã huỷ$/i.test(errText(e))) {
+        $('fw-dialog').close();
+        return;
+      }
+      fwStatus(errText(e), true);
+      if (!FW.data) $('fw-main').replaceChildren(h('div', { class: 'net-empty', text: errText(e) }));
+    } finally {
+      FW.busy = false;
+      if (FW.tab === tab) $('fw-reload').disabled = false;
+    }
+  }
+
+  // The waiting change: a countdown to the server's own rollback.
+  function fwPendingBox(x) {
+    if (!x.pending_dir) return null;
+    const left = x.deadline ? Math.max(0, Math.ceil((x.deadline - Date.now()) / 1000)) : -1;
+    return h('div', { class: 'fw-pending', id: 'fw-pending' },
+      h('div', { class: 'fw-pending-t' },
+        h('b', { text: 'Thay đổi đang chờ xác nhận. ' }),
+        left >= 0 ? h('span', null, 'Server sẽ tự hoàn tác sau ', h('b', { id: 'fw-left', text: left + ' giây' }), ' nếu không giữ.')
+          : h('span', { text: 'Server sẽ tự hoàn tác khi hết hạn nếu không giữ.' })),
+      h('div', { class: 'fw-pending-b' },
+        h('button', { class: 'btn btn-primary', type: 'button', id: 'fw-keep', onclick: keepFirewall, disabled: FW.busy, text: 'Giữ thay đổi' }),
+        h('button', { class: 'btn', type: 'button', id: 'fw-revert', onclick: revertFirewall, disabled: FW.busy, text: 'Hoàn tác ngay' })));
+  }
+
+  function fwTick() {
+    clearTimeout(FW.timer);
+    const x = FW.data;
+    if (!x || !x.pending_dir || !x.deadline || !FW.tab) return;
+    const left = Math.ceil((x.deadline - Date.now()) / 1000);
+    const el = $('fw-left');
+    if (el) el.textContent = Math.max(0, left) + ' giây';
+    if (left <= 0) {
+      // The server rolled it back (or is about to): read it again.
+      FW.timer = setTimeout(() => { if (!FW.busy) loadFirewall(); }, 3000);
+      return;
+    }
+    FW.timer = setTimeout(fwTick, 1000);
+  }
+
+  function fwRuleCells(r) {
+    const ports = r.ports ? (r.proto ? `${r.ports}/${r.proto}` : r.ports) : (r.proto && r.proto !== 'all' ? r.proto : 'mọi cổng');
+    return [
+      h('td', { text: FW_DIR[r.dir] || r.dir }),
+      h('td', { class: 'fw-act ' + r.action, text: FW_ACT[r.action] || r.action }),
+      h('td', { class: 'mono', text: (r.service ? r.service + (r.ports ? ' ' : '') : '') + (r.service && !r.ports ? '' : ports) }),
+      h('td', { class: 'mono', text: r.source || (r.state ? 'kết nối đã có' : 'mọi nơi') }),
+      h('td', { class: 'mono', text: r.iface || '' }),
+      h('td', { text: [r.zone, r.family === 'ipv4' ? 'IPv4' : r.family === 'ipv6' ? 'IPv6' : '', r.runtime === 'runtime' ? 'chỉ runtime' : r.runtime === 'permanent' ? 'chỉ permanent' : ''].filter(Boolean).join(' · ') }),
+      h('td', { class: 'fw-cmt', text: r.comment || '', title: r.text }),
+    ];
+  }
+
+  function renderFirewall() {
+    const x = FW.data;
+    if (!x) return;
+    const locked = FW.busy || !!x.pending_dir;
+    const body = [];
+    if (x.rolled_back) body.push(h('div', { class: 'net-warn', text: `Server đã tự hoàn tác một thay đổi tường lửa lúc ${x.rolled_back} (không được xác nhận kịp).` }));
+    const pend = fwPendingBox(x);
+    if (pend) body.push(pend);
+
+    // State, default policy and the switches.
+    const on = x.backend !== 'none' && x.enabled;
+    const policy = h('select', { class: 'input fw-policy', id: 'fw-policy', disabled: locked || x.backend === 'none' && !fwL(x.available).length },
+      ['deny', 'reject', 'allow'].map((p) => h('option', { value: p, text: FW_POLICY[p], selected: p === x.policy })));
+    body.push(h('div', { class: 'fw-head' },
+      h('div', { class: 'fw-state' },
+        h('span', { class: 'fw-badge', text: FW_BACKEND[x.backend] || x.backend }),
+        h('span', { class: on ? 'fw-on' : 'fw-off', text: on ? 'Đang bật' : 'Đang tắt' }),
+        h('span', { class: 'dim', text: `SSH: ${x.ssh_client || '?'} → cổng ${x.ssh_port} (luôn được giữ)` })),
+      h('div', { class: 'fw-switch' },
+        h('label', { class: 'dim', for: 'fw-policy', text: 'Mặc định cho kết nối vào:' }), policy,
+        h('button', { class: 'btn', type: 'button', id: 'fw-policy-set', disabled: locked, onclick: () => planFirewall({ op: 'policy', policy: $('fw-policy').value }), text: 'Đổi' }),
+        h('button', { class: 'btn', type: 'button', id: 'fw-toggle', disabled: locked || (x.backend === 'none' && !fwL(x.available).length),
+          onclick: () => planFirewall({ op: on ? 'disable' : 'enable' }), text: on ? 'Tắt tường lửa' : 'Bật tường lửa' }))));
+    for (const n of fwL(x.notes)) body.push(h('div', { class: 'net-notes fw-note', text: n }));
+    if (x.persist) body.push(h('p', { class: 'dim fw-persist', text: x.persist }));
+
+    // Add a rule.
+    const f = FW.form;
+    const field = (label, el) => h('label', { class: 'fw-field' }, h('span', { class: 'dim', text: label }), el);
+    const zones = fwL(x.zones);
+    const needsPort = f.op === 'allow-port' || f.op === 'deny-port';
+    body.push(h('div', { class: 'fw-add' },
+      field('Thao tác', h('select', { class: 'input', id: 'fw-op', disabled: locked, onchange: (e) => { f.op = e.target.value; renderFirewall(); } },
+        FW_OPS.map(([v, t]) => h('option', { value: v, text: t, selected: v === f.op })))),
+      field(needsPort ? 'Cổng' : 'Cổng (tuỳ chọn)', h('input', { class: 'input mono fw-ports', id: 'fw-ports', value: f.ports, placeholder: '8080 hoặc 8000-8100', disabled: locked,
+        oninput: (e) => { f.ports = e.target.value; } })),
+      field('Giao thức', h('select', { class: 'input', id: 'fw-proto', disabled: locked, onchange: (e) => { f.proto = e.target.value; } },
+        ['tcp', 'udp'].map((p) => h('option', { value: p, text: p, selected: p === f.proto })))),
+      field(needsPort ? 'Nguồn (tuỳ chọn)' : 'Nguồn', h('input', { class: 'input mono', id: 'fw-source', value: f.source, placeholder: '203.0.113.5 hoặc 10.0.0.0/8', disabled: locked,
+        oninput: (e) => { f.source = e.target.value; } })),
+      x.backend === 'firewalld' && zones.length > 1 ? field('Zone', h('select', { class: 'input', id: 'fw-zone', disabled: locked, onchange: (e) => { f.zone = e.target.value; } },
+        zones.map((z) => h('option', { value: z.default ? '' : z.name, text: z.name + (z.default ? ' (mặc định)' : ''), selected: (z.default ? '' : z.name) === f.zone })))) : null,
+      field('Ghi chú', h('input', { class: 'input', id: 'fw-comment', value: f.comment, maxlength: 64, disabled: locked, oninput: (e) => { f.comment = e.target.value; } })),
+      h('button', { class: 'btn btn-primary', type: 'button', id: 'fw-add', disabled: locked,
+        onclick: () => planFirewall({ op: f.op, ports: f.ports.trim(), proto: f.ports.trim() ? f.proto : '', source: f.source.trim(), comment: f.comment.trim(), zone: f.zone }),
+        text: 'Xem trước…' })));
+
+    // The rules.
+    const rules = fwL(x.rules);
+    if (!rules.length) body.push(h('div', { class: 'net-empty fw-none', text: x.backend === 'none' ? 'Chưa có tường lửa nào lọc kết nối vào.' : 'Chưa có quy tắc nào.' }));
+    else {
+      body.push(h('table', { class: 'hl-table fw-rules', id: 'fw-rules' },
+        h('thead', null, h('tr', null, ['Hướng', 'Hành động', 'Cổng', 'Nguồn', 'Card', 'Zone / loại', 'Ghi chú', ''].map((t) => h('th', { text: t })))),
+        h('tbody', null, rules.map((r) => h('tr', { 'data-id': r.id || '' }, fwRuleCells(r),
+          h('td', null, r.id ? h('button', { class: 'btn btn-ghost btn-xs fw-del', type: 'button', disabled: locked, title: 'Xoá quy tắc này', text: 'Xoá',
+            onclick: () => planFirewall({ op: 'delete', rule: r.id }) }) : null))))));
+    }
+
+    // What other programs keep, and the raw listings.
+    for (const m of fwL(x.managed)) {
+      body.push(h('p', { class: 'dim fw-managed', text: `Do ${m.by} quản lý (chỉ xem, không sửa ở đây): ${fwL(m.chains).join(', ')}` }));
+    }
+    for (const r of fwL(x.raw)) {
+      body.push(h('details', { class: 'fw-raw' }, h('summary', { text: r.title }), h('pre', { class: 'mono', text: r.text })));
+    }
+    $('fw-main').replaceChildren(...body);
+    fwTick();
+  }
+
+  // planFirewall asks Go for the plan and shows it; nothing runs before
+  // "Áp dụng".
+  async function planFirewall(change) {
+    const tab = FW.tab;
+    if (!tab || FW.busy) return;
+    FW.busy = true;
+    fwStatus('Đang lập kế hoạch…');
+    let p;
+    try {
+      p = await api().FwPlan(tab.id, change);
+    } catch (e) {
+      if (FW.tab === tab) fwStatus(errText(e), true);
+      return;
+    } finally {
+      FW.busy = false;
+    }
+    if (FW.tab !== tab) return;
+    fwStatus('');
+    FW.plan = p;
+    $('fw-review-sub').textContent = tab.state.target;
+    $('fw-review-body').replaceChildren(
+      h('p', { class: 'dk-sum', text: p.summary }),
+      ...fwL(p.notes).map((n) => h('div', { class: 'net-notes dk-note', text: n })),
+      h('ol', { class: 'dk-steps' }, fwL(p.commands).map((c, i) => h('li', { class: 'dk-step' },
+        h('span', { class: 'dk-mark', text: String(i + 1) }), h('div', { class: 'dk-step-b' }, h('code', { class: 'dk-cmd mono', text: c }))))),
+      fwL(p.save).length ? h('p', { class: 'dim fw-save', text: 'Khi bấm "Giữ thay đổi" sẽ lưu để còn sau khi khởi động lại: ' + p.persist }) : p.persist ? h('p', { class: 'dim fw-save', text: p.persist }) : null,
+      h('p', { class: 'dk-safe', text: `Trước khi chạy, server chụp lại tường lửa hiện tại. Nếu trong ${p.seconds} giây không bấm "Giữ thay đổi" (ví dụ vì mất kết nối), server tự hoàn tác về như cũ.` }));
+    const d = $('fw-review');
+    d.returnValue = '';
+    d.showModal();
+    if (await closed(d) !== 'ok' || FW.tab !== tab || FW.plan !== p) return;
+    await applyFirewall(p);
+  }
+
+  async function applyFirewall(p) {
+    const tab = FW.tab;
+    if (!tab || FW.busy) return;
+    FW.busy = true;
+    renderFirewall();
+    fwStatus('Đang áp dụng…');
+    try {
+      const r = await api().FwApply(tab.id, p.id);
+      if (FW.tab !== tab) return;
+      if (r.lost) {
+        fwStatus(`Mất liên lạc với server sau thay đổi: server sẽ tự hoàn tác trong ${p.seconds} giây.`, true);
+        FW.data = Object.assign({}, FW.data, { pending_dir: '', deadline: 0 });
+        return;
+      }
+      FW.data = r.view;
+      fwStatus('Đã áp dụng. Kiểm tra lại rồi bấm "Giữ thay đổi".');
+    } catch (e) {
+      if (FW.tab === tab) fwStatus(errText(e), true);
+    } finally {
+      FW.busy = false;
+      FW.plan = null;
+      if (FW.tab === tab) renderFirewall();
+    }
+    if (FW.tab === tab && !FW.data.pending_dir) await loadFirewall();
+  }
+
+  async function keepFirewall() {
+    const tab = FW.tab;
+    if (!tab || FW.busy) return;
+    FW.busy = true;
+    renderFirewall();
+    fwStatus('Đang xác nhận…');
+    try {
+      const r = await api().FwKeep(tab.id);
+      if (FW.tab !== tab) return;
+      FW.data = r.view;
+      fwStatus(r.reverted ? 'Quá hạn: server đã tự hoàn tác thay đổi này.' : 'Đã giữ thay đổi.', r.reverted);
+    } catch (e) {
+      if (FW.tab === tab) fwStatus(errText(e), true);
+    } finally {
+      FW.busy = false;
+      if (FW.tab === tab) renderFirewall();
+    }
+  }
+
+  async function revertFirewall() {
+    const tab = FW.tab;
+    if (!tab || FW.busy) return;
+    FW.busy = true;
+    renderFirewall();
+    fwStatus('Đang hoàn tác…');
+    try {
+      const r = await api().FwRevert(tab.id);
+      if (FW.tab !== tab) return;
+      FW.data = r.view;
+      fwStatus('Đã hoàn tác về như trước.');
+    } catch (e) {
+      if (FW.tab === tab) fwStatus(errText(e), true);
+    } finally {
+      FW.busy = false;
+      if (FW.tab === tab) renderFirewall();
+    }
+  }
+
+  function bindFirewall() {
+    $('tool-fw').addEventListener('click', openFirewall);
+    $('fw-reload').addEventListener('click', () => loadFirewall());
+    // A change waiting for "Giữ" stays in sight: closing would let it
+    // roll back unseen.
+    $('fw-dialog').addEventListener('cancel', (e) => { if (FW.busy || (FW.data && FW.data.pending_dir && FW.data.deadline)) e.preventDefault(); });
+  }
+
   // ------------------------------------------------------------- status bar
   const STATE_TEXT = {
     connecting: (s) => `Đang kết nối tới ${s.target}…`,
@@ -3930,6 +4212,7 @@
     bindTools();
     bindRun();
     bindDisk();
+    bindFirewall();
     toggleSidebar(pref('lb.sidebarHidden') === '1');
     renderTargetHistory();
     renderQuickKey();

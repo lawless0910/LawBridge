@@ -13,6 +13,7 @@ import (
 	"github.com/lawless0910/LawBridge/internal/buildinfo"
 	"github.com/lawless0910/LawBridge/internal/config"
 	"github.com/lawless0910/LawBridge/internal/desktop"
+	"github.com/lawless0910/LawBridge/internal/firewall"
 	"github.com/lawless0910/LawBridge/internal/netcfg"
 	"github.com/lawless0910/LawBridge/internal/sshx"
 	"github.com/lawless0910/LawBridge/internal/store"
@@ -277,6 +278,28 @@ func (a *App) DiskStep(id, planID string, i int) (desktop.DiskStepResult, error)
 
 // DiskClose closes the disk tool.
 func (a *App) DiskClose(id string) { a.mgr.DiskClose(id) }
+
+// FwOpen opens the firewall tool and reads the firewall.
+func (a *App) FwOpen(id string) (desktop.FwView, error) { return a.mgr.FwOpen(id) }
+
+// FwPlan works out a change, shown before it runs.
+func (a *App) FwPlan(id string, c firewall.Change) (desktop.FwPlan, error) {
+	return a.mgr.FwPlan(id, c)
+}
+
+// FwApply runs the plan FwPlan last gave, under a rollback.
+func (a *App) FwApply(id, planID string) (desktop.FwApplied, error) {
+	return a.mgr.FwApply(id, planID)
+}
+
+// FwKeep confirms the change waiting for it.
+func (a *App) FwKeep(id string) (desktop.FwKept, error) { return a.mgr.FwKeep(id) }
+
+// FwRevert undoes the change waiting for confirmation now.
+func (a *App) FwRevert(id string) (desktop.FwKept, error) { return a.mgr.FwRevert(id) }
+
+// FwClose closes the firewall tool.
+func (a *App) FwClose(id string) { a.mgr.FwClose(id) }
 
 // SaveText asks where to save text, such as a log, and writes it there.
 // It returns the path, or "" when the person cancelled.
