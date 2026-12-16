@@ -18,6 +18,33 @@ server returns to exactly its original state.
 > tried on a real EL server). docker and containerd are not built yet (see
 > docs/TODO.md).
 
+## Download
+
+**[Latest release](https://github.com/lawless0910/LawOps/releases/latest)** —
+Windows 10/11, x64 and Arm.
+
+*Tải về: mở link trên, tải `LawOps-Setup-<phiên bản>.exe` rồi chạy để cài.
+App tự hỏi khi có bản mới.*
+
+- `LawOps-Setup-<version>.exe`: the installer (recommended). It installs for
+  the current user, without admin rights.
+- `LawOps-<version>-portable.zip`: the same app without installing; unzip and
+  run `LawOps\LawOps.exe`.
+- `lawops-cli-windows-<arch>.exe`: the command-line tool.
+- `HUONG-DAN-SU-DUNG.txt`: user guide (Vietnamese).
+- `SHA256SUMS`: checksums of the files above.
+
+The files are not code-signed yet: Windows SmartScreen may say "Windows
+protected your PC" on first run; choose "More info", then "Run anyway".
+
+**Updates.** The app checks GitHub for a newer release shortly after it
+starts and every 6 hours (click the version at the top of the sidebar to
+check now). When there is one, it shows what is new and asks. An installed
+copy then downloads the new installer, checks it against the release's
+`SHA256SUMS`, installs it and starts again; a portable copy opens the
+download page. Only the latest-release lookup and the download go to
+GitHub; nothing about you or your servers is sent.
+
 See [docs/SPEC.md](docs/SPEC.md) for the full specification (Vietnamese) and
 [docs/TODO.md](docs/TODO.md) for deferred work.
 
@@ -126,13 +153,22 @@ name, so a shortcut to `dist\LawOps\LawOps.exe` always starts the latest
 build; a copy running from there during a build keeps running, and its next
 start runs the new build. `<version>` is `0.1.0` when the commit is tagged
 `v0.1.0`, otherwise what `git describe` prints (a commit hash). The installer
-script is `installer\LawOps.iss`; `go generate ./cmd/lawops-gui` draws
-its icon and wizard images.
+script is `installer\LawOps.iss`; `go generate ./cmd/lawops-gui` makes
+its icon and wizard images from `cmd/lawops-gui/logo.png`.
 
 To build the CLI for other platforms, pass
 `-Targets windows/amd64,linux/amd64,linux/arm64,darwin/arm64`. The desktop app
 is built for Windows x64 and Arm64 only. Windows binaries need Windows 10 or
 later.
+
+### Releases
+
+`scripts\release.ps1 -Version 0.2.0 [-NotesFile notes.md]` publishes a
+release from a clean, pushed `main`: it builds with that version, zips the
+portable folder, and creates the GitHub release and its tag `v0.2.0` with
+the files listed under [Download](#download). Versions only go up; the
+release text (by default the commit subjects since the previous release) is
+what the app's update dialog shows, so write it for users.
 
 ## Tests
 

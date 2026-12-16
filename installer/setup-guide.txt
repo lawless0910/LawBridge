@@ -545,8 +545,22 @@ này (hoặc riêng file .exe) sang máy cần dùng rồi làm theo các bướ
     Internet cho server) và audit.jsonl (nhật ký các lần bật Internet và
     các request đi qua), scripts.json (script đã lưu của công cụ chạy lệnh),
     tunnels.json (SSH tunnel đã lưu).
-  - Cập nhật: chạy bộ cài của bản mới. Nếu hiện "LawOps đã được phát hiện
-    đang chạy", đóng LawOps rồi bấm OK. Dữ liệu giữ nguyên.
+  - Cập nhật: LawOps tự kiểm tra bản mới trên GitHub
+    (github.com/lawless0910/LawOps) lúc mở và mỗi 6 giờ; bấm số phiên bản
+    ở góc trên thanh bên trái để kiểm tra ngay. Có bản mới thì app hiện
+    những gì thay đổi và hỏi:
+      Cập nhật ngay   app tải bộ cài mới, kiểm tra mã SHA256, rồi tự đóng,
+                      cài và mở lại. Các phiên SSH đang mở sẽ bị đóng (app
+                      báo trước nếu có).
+      Để sau          hỏi lại lần kiểm tra sau.
+      Bỏ qua bản này  không tự hỏi về bản đó nữa (bấm số phiên bản vẫn
+                      xem được).
+    Bản portable không tự cài được: nút "Mở trang tải về" mở trang tải bản
+    mới. Cũng có thể tự tải bộ cài mới từ trang đó và chạy; nếu hiện
+    "LawOps đã được phát hiện đang chạy", đóng LawOps rồi bấm OK. Dữ liệu
+    luôn giữ nguyên. Khi kiểm tra và tải, app chỉ liên lạc với GitHub và
+    không gửi thông tin gì về bạn hay các server.
+  - Tải bản mới nhất: https://github.com/lawless0910/LawOps/releases/latest
   - Gỡ cài đặt: Settings (Cài đặt) > Apps (Ứng dụng) > LawOps >
     Uninstall (Gỡ cài đặt). Dữ liệu trong %AppData%\lawops vẫn được giữ;
     xoá thư mục đó nếu muốn xoá sạch.

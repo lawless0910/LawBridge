@@ -22,6 +22,13 @@ Dữ liệu
     %AppData%\lawops. Xoá thư mục chương trình không xoá dữ liệu này.
   - Mật khẩu không bao giờ được lưu.
 
+Cập nhật
+  - LawOps tự hỏi khi có bản mới trên GitHub (bấm số phiên bản ở góc trên
+    thanh bên trái để kiểm tra ngay). Bản portable không tự cài được: tải
+    LawOps-<phiên bản>-portable.zip ở trang mở ra, giải nén đè lên thư mục
+    này (đóng LawOps trước). Dữ liệu giữ nguyên.
+    https://github.com/lawless0910/LawOps/releases/latest
+
 Cảnh báo SmartScreen
   - LawOps chưa được ký số, nên lần đầu chạy Windows có thể hiện
     "Windows protected your PC". Chỉ bấm "More info" rồi "Run anyway" nếu
