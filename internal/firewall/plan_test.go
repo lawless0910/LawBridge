@@ -180,8 +180,8 @@ func TestPlanNft(t *testing.T) {
 	if p.Commands[0] != `nft 'add rule inet filter input tcp dport 8443 accept comment "admin"'` {
 		t.Fatal(cmds(p))
 	}
-	if !strings.Contains(p.Commands[1], "/etc/nftables.d/zz-inet-filter.nft") || !strings.Contains(p.Commands[1], "/etc/nftables.conf") {
-		t.Fatal(p.Commands[1])
+	if len(p.Commands) != 1 || !strings.Contains(p.Save[0], "/etc/nftables.d/zz-inet-filter.nft") || !strings.Contains(p.Save[0], "/etc/nftables.conf") {
+		t.Fatal(p.Save)
 	}
 	p = plan(t, s, Change{Op: OpDenySource, Source: "2001:db8:5::/48"})
 	if p.Commands[0] != "nft 'insert rule inet filter input ip6 saddr 2001:db8:5::/48 drop'" {
@@ -215,7 +215,7 @@ func TestPlanNftNone(t *testing.T) {
 		"nft 'insert rule inet host_filter input ct state established,related accept'",
 		"nft 'chain inet host_filter input { policy drop; }'",
 	}
-	if cmds(p) != strings.Join(want, "\n")+"\n"+p.Commands[len(p.Commands)-1] {
+	if cmds(p) != strings.Join(want, "\n") || len(p.Save) != 1 {
 		t.Fatal(cmds(p))
 	}
 	for _, c := range p.Commands {
@@ -236,7 +236,7 @@ func TestPlanIptables(t *testing.T) {
 	if p.Commands[0] != "iptables -I INPUT 9 -p tcp -m tcp --dport 8443 -m comment --comment 'admin panel' -j ACCEPT" {
 		t.Fatal(cmds(p))
 	}
-	if len(p.Commands) != 2 || !strings.Contains(p.Commands[1], "iptables-save | grep -Ev") || !strings.HasSuffix(p.Commands[1], "/etc/sysconfig/iptables") {
+	if len(p.Commands) != 1 || len(p.Save) != 1 || !strings.Contains(p.Save[0], "iptables-save | grep -Ev") || !strings.HasSuffix(p.Save[0], "/etc/sysconfig/iptables") {
 		t.Fatal(cmds(p)) // no working ip6tables here
 	}
 	p = plan(t, s, Change{Op: OpDenySource, Source: "198.51.100.7"})
@@ -263,7 +263,7 @@ func TestPlanIptables(t *testing.T) {
 	if p.Commands[0] != "iptables -A INPUT -p tcp -m tcp --dport 80 -j ACCEPT" || p.Commands[1] != "ip6tables -A INPUT -p tcp -m tcp --dport 80 -j ACCEPT" {
 		t.Fatal(cmds(p))
 	}
-	if !strings.HasSuffix(p.Commands[2], "/etc/iptables/rules-save") || !strings.HasSuffix(p.Commands[3], "/etc/iptables/rules6-save") {
+	if !strings.HasSuffix(p.Save[0], "/etc/iptables/rules-save") || !strings.HasSuffix(p.Save[1], "/etc/iptables/rules6-save") {
 		t.Fatal(cmds(p))
 	}
 	refused(t, s, Change{Op: OpDelete, Rule: "ipt|4|-A INPUT -p tcp -m tcp --dport 22 -j ACCEPT"}, "SSH")

@@ -40,14 +40,23 @@ type Plan struct {
 	Commands []string `json:"commands"`
 	Notes    []string `json:"notes"`
 	Persist  string   `json:"persist"` // how it survives a reboot, "" when it does not
+	// Save writes the change where the server loads it at boot. It runs
+	// once the change is kept, so a change that gets rolled back (or a
+	// reboot before that) leaves the boot config as it was.
+	Save []string `json:"save"`
 }
 
 // Script runs a plan's commands in order and stops at the first that
 // fails. Run it as root.
-func (p Plan) Script() string {
+func (p Plan) Script() string { return script(p.Commands) }
+
+// SaveScript runs the commands that make a kept change survive a reboot.
+func (p Plan) SaveScript() string { return script(p.Save) }
+
+func script(cmds []string) string {
 	var b strings.Builder
 	b.WriteString("export LC_ALL=C\nPATH=$PATH:/sbin:/usr/sbin:/usr/local/sbin\n")
-	for _, c := range p.Commands {
+	for _, c := range cmds {
 		fmt.Fprintf(&b, "printf '%%s\\n' %s\n", q("$ "+c))
 		fmt.Fprintf(&b, "%s || { rc=$?; echo \"@@failed $rc\"; exit $rc; }\n", c)
 	}
@@ -226,6 +235,9 @@ func (s *State) Plan(c Change) (Plan, error) {
 	}
 	if p.Notes == nil {
 		p.Notes = []string{}
+	}
+	if p.Save == nil {
+		p.Save = []string{}
 	}
 	return p, nil
 }
@@ -762,7 +774,7 @@ func (s *State) planNft(c Change, target *Rule) (Plan, error) {
 			p.Notes = append(p.Notes, fmt.Sprintf("Với nftables, \"tắt\" là cho phép mặc định: %d quy tắc chặn vẫn có hiệu lực (xoá riêng nếu cần).", rest))
 		}
 	}
-	p.Commands = append(p.Commands, s.nftPersist(ch, &p)...)
+	p.Save = s.nftPersist(ch, &p)
 	return p, nil
 }
 
@@ -939,7 +951,7 @@ func (s *State) planIptables(c Change, target *Rule) (Plan, error) {
 		}
 		run(cmd + " -D " + w[1] + " " + iptArgs(w[2:]))
 	}
-	p.Commands = append(p.Commands, s.iptPersist(&p)...)
+	p.Save = s.iptPersist(&p)
 	return p, nil
 }
 
