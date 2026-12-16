@@ -1,0 +1,95 @@
+@@os
+Alpine Linux v3.20
+@@syslinks
+@link bond0
+ifindex=5
+iflink=5
+type=1
+mtu=1500
+operstate=unknown
+address=d2:55:30:b2:72:d1
+carrier=1
+bond=balance-rr 0
+devtype=bond
+@link br0
+ifindex=7
+iflink=7
+type=1
+mtu=1500
+operstate=unknown
+address=7a:84:48:ee:8d:2f
+carrier=1
+bridge=1
+devtype=bridge
+@link dummy0
+ifindex=3
+iflink=3
+type=1
+mtu=1500
+operstate=unknown
+address=72:fc:b1:b4:2e:2f
+carrier=1
+@link dummy0.20
+ifindex=6
+iflink=3
+type=1
+mtu=1500
+operstate=unknown
+address=72:fc:b1:b4:2e:2f
+carrier=1
+devtype=vlan
+@link dummy1
+ifindex=4
+iflink=4
+type=1
+mtu=1500
+operstate=unknown
+address=d2:55:30:b2:72:d1
+carrier=1
+master=bond0
+@link eth0
+ifindex=2
+iflink=8
+type=1
+mtu=1500
+operstate=up
+address=86:95:cf:69:6b:78
+carrier=1
+@link lo
+ifindex=1
+iflink=1
+type=772
+mtu=65536
+operstate=unknown
+address=00:00:00:00:00:00
+carrier=1
+@@vlans
+VLAN Dev name	 | VLAN ID
+Name-Type: VLAN_NAME_TYPE_RAW_PLUS_VID_NO_PAD
+dummy0.20      | 20  | dummy0
+@@iplinks
+@@textaddrs
+1: lo    inet 127.0.0.1/8 scope host lo\       valid_lft forever preferred_lft forever
+1: lo    inet6 ::1/128 scope host \       valid_lft forever preferred_lft forever
+2: eth0    inet 172.17.0.2/16 brd 172.17.255.255 scope global eth0\       valid_lft forever preferred_lft forever
+3: dummy0    inet 10.9.0.5/24 scope global dummy0\       valid_lft forever preferred_lft forever
+3: dummy0    inet6 fd00:9::5/64 scope global \       valid_lft forever preferred_lft forever
+3: dummy0    inet6 fe80::70fc:b1ff:feb4:2e2f/64 scope link \       valid_lft forever preferred_lft forever
+5: bond0    inet6 fe80::d055:30ff:feb2:72d1/64 scope link tentative \       valid_lft forever preferred_lft forever
+6: dummy0.20    inet 10.20.0.5/24 scope global dummy0.20\       valid_lft forever preferred_lft forever
+6: dummy0.20    inet6 fe80::70fc:b1ff:feb4:2e2f/64 scope link \       valid_lft forever preferred_lft forever
+7: br0    inet6 fe80::7884:48ff:feee:8d2f/64 scope link tentative \       valid_lft forever preferred_lft forever
+@@sys
+bond0 -1 0 0
+bonding_masters -1 0 0
+br0 -1 0 0
+dummy0 -1 0 0
+dummy0.20 -1 0 0
+dummy1 -1 0 0
+eth0 10000 0 0
+lo -1 0 0
+@@tools
+ifup
+@@files
+@@nm
+@@end

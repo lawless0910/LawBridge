@@ -894,3 +894,73 @@ func TestQuote(t *testing.T) {
 		}
 	}
 }
+
+// Without "ip -j": what GatherScript printed in an Alpine (BusyBox ip) and
+// a CentOS 7 container with dummy0 (10.9.0.5/24, fd00:9::5/64), dummy1 in
+// bond0, VLAN dummy0.20 (10.20.0.5/24) and br0.
+func TestParseWithoutJSON(t *testing.T) {
+	for _, c := range []struct {
+		file, os, dummy string
+		dummyKind       Kind
+	}{
+		{"testdata/alpine-busybox.txt", "Alpine Linux v3.20", "", Other}, // BusyBox ip has no -d: a dummy is just virtual
+		{"testdata/centos7.txt", "CentOS Linux 7 (Core)", "dummy (card ảo)", Ethernet},
+	} {
+		b, err := os.ReadFile(c.file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s, err := Parse(string(b), "172.17.0.1 40000 172.17.0.2 22")
+		if err != nil {
+			t.Fatalf("%s: %v", c.file, err)
+		}
+		if s.Info.OS != c.os || s.Info.SSHIface != "eth0" {
+			t.Fatalf("%s: %+v", c.file, s.Info)
+		}
+		got := map[string]Link{}
+		for _, l := range s.Info.Links {
+			got[l.Name] = l
+		}
+		if len(got) != 7 {
+			t.Fatalf("%s: %+v", c.file, s.Info.Links)
+		}
+		d0, v, bond, br, lo, eth0 := got["dummy0"], got["dummy0.20"], got["bond0"], got["br0"], got["lo"], got["eth0"]
+		if d0.Kind != c.dummyKind || d0.Detail != c.dummy || d0.MTU != 1500 || !d0.Carrier || d0.State != "unknown" ||
+			!slices.Equal(d0.Addrs, []string{"10.9.0.5/24", "fd00:9::5/64"}) || d0.MAC == "" {
+			t.Errorf("%s: dummy0 %+v", c.file, d0)
+		}
+		if v.Kind != VLAN || v.VLANID != 20 || v.VLANLink != "dummy0" || !slices.Equal(v.Addrs, []string{"10.20.0.5/24"}) {
+			t.Errorf("%s: vlan %+v", c.file, v)
+		}
+		if bond.Kind != Bond || bond.Detail == "" || got["dummy1"].Master != "bond0" || br.Kind != Bridge || lo.Kind != Loopback {
+			t.Errorf("%s: bond %+v br %+v lo %+v dummy1 %+v", c.file, bond, br, lo, got["dummy1"])
+		}
+		if eth0.Kind != Other || eth0.Speed != 10000 || !slices.Equal(eth0.Addrs, []string{"172.17.0.2/16"}) {
+			t.Errorf("%s: eth0 %+v", c.file, eth0)
+		}
+	}
+}
+
+func TestTextAddrs(t *testing.T) {
+	as := textAddrs([]string{
+		`2: eth0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc noqueue state UP qlen 1000\    link/ether 02:42:ac:11:00:02 brd ff:ff:ff:ff:ff:ff`,
+		`2: eth0    inet 10.0.0.5/24 brd 10.0.0.255 scope global dynamic eth0\       valid_lft 86000sec preferred_lft 86000sec`,
+		`2: eth0    inet6 2001:db8::5/64 scope global dynamic mngtmpaddr \       valid_lft 86000sec preferred_lft 14000sec`,
+		`3: ppp0    inet 10.64.0.1 peer 10.64.0.2/32 scope global ppp0\       valid_lft forever preferred_lft forever`,
+	})
+	want := []ipAddr{
+		{Name: "eth0", Addrs: []ipAddrInfo{{Family: "inet", Local: "10.0.0.5", Prefix: 24, Scope: "global", Dynamic: true}, {Family: "inet6", Local: "2001:db8::5", Prefix: 64, Scope: "global", Dynamic: true}}},
+		{Name: "ppp0", Addrs: []ipAddrInfo{{Family: "inet", Local: "10.64.0.1", Prefix: 32, Scope: "global"}}},
+	}
+	if !reflect.DeepEqual(as, want) {
+		t.Fatalf("%+v", as)
+	}
+	d, ok := parseIPDetail(`4: dummy1: <BROADCAST,NOARP,SLAVE,UP,LOWER_UP> mtu 1500 qdisc noqueue master bond0 state UNKNOWN\    link/ether 3a:05:d7:ca:fa:13 brd ff:ff:ff:ff:ff:ff promiscuity 0 \    dummy \    bond_slave state ACTIVE`)
+	if !ok || d.name != "dummy1" || d.kind != "dummy" {
+		t.Fatalf("%+v", d)
+	}
+	d, _ = parseIPDetail(`2: ens192: <BROADCAST,MULTICAST,SLAVE,UP,LOWER_UP> mtu 1500\    link/ether 00:50:56:00:00:01 brd ff:ff:ff:ff:ff:ff promiscuity 0 \    bond_slave state ACTIVE mii_status UP addrgenmode eui64`)
+	if d.kind != "" {
+		t.Fatalf("a physical port is no kind: %+v", d)
+	}
+}

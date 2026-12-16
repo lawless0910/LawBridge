@@ -18,14 +18,39 @@ import (
 // saved configuration files and NetworkManager's connections. It changes
 // nothing, except removing what an apply cut off by a lost connection
 // left in /tmp. Run it as root with sh: netplan files are root-only.
+//
+// It is plain POSIX sh that BusyBox runs too. Interfaces come from
+// "ip -j" where iproute2 has it; elsewhere (BusyBox ip, the old iproute2
+// of CentOS 7) from /sys/class/net, /proc/net/vlan and "ip -o addr".
 const GatherScript = `export LC_ALL=C
 find /tmp -maxdepth 1 -name 'netcfg.*' -mmin +10 -exec rm -rf {} + 2>/dev/null
+if printf x | base64 -w0 >/dev/null 2>&1; then b64() { base64 -w0; }; else b64() { base64 | tr -d '\n'; }; fi
 echo @@os
 ( . /etc/os-release 2>/dev/null; echo "$PRETTY_NAME" )
+if ip -j link show lo 2>/dev/null | grep -q '^\[' && ip -j addr show lo 2>/dev/null | grep -q '^\['; then
 echo @@links
 ip -j -d link show 2>&1
 echo @@addrs
 ip -j addr show 2>&1
+else
+echo @@syslinks
+for d in /sys/class/net/*; do
+  [ -d "$d" ] || continue
+  echo "@link ${d##*/}"
+  for k in ifindex iflink type mtu operstate address carrier; do echo "$k=$(cat "$d/$k" 2>/dev/null)"; done
+  m=$(readlink "$d/master" 2>/dev/null) && echo "master=${m##*/}"
+  [ -f "$d/bonding/mode" ] && echo "bond=$(cat "$d/bonding/mode" 2>/dev/null)"
+  [ -d "$d/bridge" ] && echo "bridge=1"
+  [ -e "$d/tun_flags" ] && echo "tun=1"
+  sed -n 's/^DEVTYPE=/devtype=/p' "$d/uevent" 2>/dev/null
+done
+echo @@vlans
+cat /proc/net/vlan/config 2>/dev/null
+echo @@iplinks
+ip -d -o link show 2>/dev/null
+echo @@textaddrs
+ip -o addr show 2>&1
+fi
 echo @@sys
 for d in /sys/class/net/*; do
   n=${d##*/}; s=$(cat "$d/speed" 2>/dev/null) || s=-1
@@ -40,7 +65,7 @@ echo @@files
 for f in /etc/netplan/*.yaml /etc/netplan/*.yml /etc/network/interfaces /etc/network/interfaces.d/*; do
   [ -f "$f" ] || continue
   echo "@file $(stat -c %a "$f") $f"
-  base64 -w0 < "$f"; echo
+  b64 < "$f"; echo
 done
 echo @@nm
 if systemctl is-active NetworkManager >/dev/null 2>&1 && command -v nmcli >/dev/null 2>&1; then
@@ -82,6 +107,9 @@ func Parse(out, sshConn string) (*Snapshot, error) {
 		line := strings.TrimRight(sc.Text(), "\r")
 		if strings.HasPrefix(line, "@@") {
 			cur = line[2:]
+			if _, ok := sec[cur]; !ok {
+				sec[cur] = nil // there, even if empty
+			}
 			continue
 		}
 		sec[cur] = append(sec[cur], line)
@@ -106,9 +134,15 @@ func Parse(out, sshConn string) (*Snapshot, error) {
 		s.sysWifi[f[0]] = f[2] == "1"
 		s.sysPhys[f[0]] = f[3] == "1"
 	}
-	links, err := parseLinks(strings.Join(sec["links"], "\n"), strings.Join(sec["addrs"], "\n"), s.sysPhys, s.sysWifi)
-	if err != nil {
-		return nil, err
+	var links []Link
+	if _, ok := sec["syslinks"]; ok {
+		ls, as := sysLinks(sec["syslinks"], sec["vlans"], sec["iplinks"], sec["textaddrs"], s.sysWifi)
+		links = classify(ls, as, s.sysPhys, s.sysWifi)
+	} else {
+		var err error
+		if links, err = parseLinks(strings.Join(sec["links"], "\n"), strings.Join(sec["addrs"], "\n"), s.sysPhys, s.sysWifi); err != nil {
+			return nil, err
+		}
 	}
 	for i := range links {
 		links[i].Speed = speeds[links[i].Name]
@@ -221,29 +255,33 @@ func (s *Snapshot) paths(dir string) []string {
 }
 
 type ipLink struct {
-	Name      string   `json:"ifname"`
-	LinkType  string   `json:"link_type"`
-	Address   string   `json:"address"`
-	OperState string   `json:"operstate"`
-	MTU       int      `json:"mtu"`
-	Master    string   `json:"master"`
-	Flags     []string `json:"flags"`
-	Link      string   `json:"link"`
-	LinkInfo  *struct {
-		Kind string         `json:"info_kind"`
-		Data map[string]any `json:"info_data"`
-	} `json:"linkinfo"`
+	Name      string      `json:"ifname"`
+	LinkType  string      `json:"link_type"`
+	Address   string      `json:"address"`
+	OperState string      `json:"operstate"`
+	MTU       int         `json:"mtu"`
+	Master    string      `json:"master"`
+	Flags     []string    `json:"flags"`
+	Link      string      `json:"link"`
+	LinkInfo  *ipLinkInfo `json:"linkinfo"`
+}
+
+type ipLinkInfo struct {
+	Kind string         `json:"info_kind"`
+	Data map[string]any `json:"info_data"`
 }
 
 type ipAddr struct {
-	Name  string `json:"ifname"`
-	Addrs []struct {
-		Family  string `json:"family"`
-		Local   string `json:"local"`
-		Prefix  int    `json:"prefixlen"`
-		Scope   string `json:"scope"`
-		Dynamic bool   `json:"dynamic"`
-	} `json:"addr_info"`
+	Name  string       `json:"ifname"`
+	Addrs []ipAddrInfo `json:"addr_info"`
+}
+
+type ipAddrInfo struct {
+	Family  string `json:"family"`
+	Local   string `json:"local"`
+	Prefix  int    `json:"prefixlen"`
+	Scope   string `json:"scope"`
+	Dynamic bool   `json:"dynamic"`
 }
 
 // Names of bridges that container and VM tools make for themselves.
@@ -258,6 +296,11 @@ func parseLinks(linksJSON, addrsJSON string, phys, wifi map[string]bool) ([]Link
 	if err := json.Unmarshal([]byte(addrsJSON), &as); err != nil {
 		return nil, fmt.Errorf("đọc địa chỉ IP: %s", firstLine(addrsJSON))
 	}
+	return classify(ls, as, phys, wifi), nil
+}
+
+// classify turns what the kernel reports into Links.
+func classify(ls []ipLink, as []ipAddr, phys, wifi map[string]bool) []Link {
 	addrs := map[string][]string{}
 	dyn4, dyn6 := map[string]bool{}, map[string]bool{}
 	for _, a := range as {
@@ -307,7 +350,7 @@ func parseLinks(linksJSON, addrsJSON string, phys, wifi map[string]bool) ([]Link
 		}
 		out = append(out, k)
 	}
-	return out, nil
+	return out
 }
 
 func firstLine(s string) string {
