@@ -96,23 +96,17 @@ func TestE2E(t *testing.T) {
 				c.Zone = v
 			}
 		}
-		if c.Op == OpDelete && strings.HasPrefix(c.Rule, "#") {
-			// "#n": the n-th rule that can be deleted.
-			var n int
-			fmt.Sscan(c.Rule[1:], &n)
-			s := gather()
-			for _, r := range s.Rules {
-				if r.ID != "" {
-					if n == 0 {
+		t.Run(spec, func(t *testing.T) {
+			before := gather()
+			if c.Op == OpDelete && strings.HasPrefix(c.Rule, "~") {
+				// "~text": the first rule that can be deleted and says text.
+				for _, r := range before.Rules {
+					if r.ID != "" && strings.Contains(r.Text, c.Rule[1:]) {
 						c.Rule = r.ID
 						break
 					}
-					n--
 				}
 			}
-		}
-		t.Run(spec, func(t *testing.T) {
-			before := gather()
 			// 1. Not kept: the watchdog restores it by itself.
 			_, _ = apply(before, c, 4)
 			changed := gather()

@@ -580,6 +580,9 @@ func (s *State) planFirewalld(c Change, target *Rule) (Plan, error) {
 		if flag == "" {
 			return Plan{}, errors.New("không xoá được quy tắc này ở đây")
 		}
+		if kind == "service" && !s.fwdRunning {
+			flag = "--remove-service-from-zone=" // offline-cmd: --remove-service is lokkit's
+		}
 		both("--zone="+z+" "+flag+q(v), target.Runtime != "permanent", target.Runtime != "runtime")
 	case OpEnable:
 		if s.fwdRunning {

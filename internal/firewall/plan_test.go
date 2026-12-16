@@ -163,6 +163,10 @@ func TestPlanFirewalldStopped(t *testing.T) {
 	if cmds(p) != "firewall-offline-cmd --zone=public --add-port=8443/tcp" {
 		t.Fatal(cmds(p))
 	}
+	p = plan(t, s, Change{Op: OpDelete, Rule: "fwd|public|service|cockpit"})
+	if cmds(p) != "firewall-offline-cmd --zone=public --remove-service-from-zone=cockpit" {
+		t.Fatal(cmds(p))
+	}
 	p = plan(t, s, Change{Op: OpEnable})
 	if cmds(p) != "systemctl enable --now firewalld" {
 		t.Fatal(cmds(p)) // ssh is in the zone already
