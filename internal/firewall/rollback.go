@@ -111,17 +111,18 @@ FWRB
 `, i, t)
 		}
 	case BackendIptables:
-		// Listing loads the filter table: a dump without it would not
-		// undo rules added to it.
-		b.WriteString(`iptables -S >/dev/null 2>&1
-iptables-save > "$d/v4" || fail "iptables-save"
+		// No filter table yet (nothing loaded it): restoring an empty one
+		// undoes rules added to it.
+		b.WriteString(`iptables-save > "$d/v4" || fail "iptables-save"
+grep -q "^\*filter" "$d/v4" || printf "*filter\n:INPUT ACCEPT [0:0]\n:FORWARD ACCEPT [0:0]\n:OUTPUT ACCEPT [0:0]\nCOMMIT\n" >> "$d/v4"
 cat >> "$d/restore.sh" <<'FWRB'
 iptables-restore < "$d/v4" && echo "iptables restored"
 FWRB
 `)
 		if s.ipt6 {
-			b.WriteString(`ip6tables -S >/dev/null 2>&1
-ip6tables-save > "$d/v6" && cat >> "$d/restore.sh" <<'FWRB'
+			b.WriteString(`ip6tables-save > "$d/v6" || fail "ip6tables-save"
+grep -q "^\*filter" "$d/v6" || printf "*filter\n:INPUT ACCEPT [0:0]\n:FORWARD ACCEPT [0:0]\n:OUTPUT ACCEPT [0:0]\nCOMMIT\n" >> "$d/v6"
+cat >> "$d/restore.sh" <<'FWRB'
 ip6tables-restore < "$d/v6" && echo "ip6tables restored"
 FWRB
 `)
