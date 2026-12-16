@@ -35,7 +35,42 @@ func Default() (Paths, error) {
 	if err != nil {
 		return Paths{}, err
 	}
-	return In(filepath.Join(cfg, "lawops"), filepath.Join(home, ".ssh")), nil
+	dir := filepath.Join(cfg, "lawops")
+	adopt(filepath.Join(cfg, oldName), dir)
+	return In(dir, filepath.Join(home, ".ssh")), nil
+}
+
+// oldName is the data folder's name before the app was renamed LawOps.
+const oldName = "lawbridge"
+
+// adopt moves the data folder of the app's old name to dir, so saved
+// servers, trusted host keys and settings carry over. It does nothing once
+// dir exists. When the folder cannot be moved (a file in it is still open),
+// its files are copied instead and the old folder is left as it was.
+func adopt(old, dir string) {
+	if _, err := os.Lstat(dir); !os.IsNotExist(err) {
+		return
+	}
+	fi, err := os.Lstat(old)
+	if err != nil || !fi.IsDir() {
+		return
+	}
+	if os.Rename(old, dir) == nil {
+		return
+	}
+	entries, err := os.ReadDir(old)
+	if err != nil || os.MkdirAll(dir, 0o700) != nil {
+		return
+	}
+	for _, e := range entries {
+		if !e.Type().IsRegular() {
+			continue // run/ holds control files of running sessions only
+		}
+		data, err := os.ReadFile(filepath.Join(old, e.Name()))
+		if err == nil {
+			_ = os.WriteFile(filepath.Join(dir, e.Name()), data, 0o600)
+		}
+	}
 }
 
 // In returns the paths for a data folder and an OpenSSH folder.
