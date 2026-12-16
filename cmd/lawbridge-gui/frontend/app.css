@@ -726,3 +726,19 @@ input[type=number]::-webkit-inner-spin-button { opacity: .4; }
 .fw-raw pre { margin: 6px 0 0; padding: 8px 10px; max-height: 260px; overflow: auto; border-radius: var(--radius); background: var(--surface-2); font-size: 11.5px; white-space: pre; }
 .fw-pending { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; justify-content: space-between; padding: 10px 12px; border-radius: var(--radius); border: 1px solid rgba(240, 180, 41, .45); background: rgba(240, 180, 41, .1); color: var(--text); font-size: 12.5px; }
 .fw-pending-b { display: flex; gap: 8px; }
+
+/* users & SSH keys */
+.us-find { padding: 8px 8px 4px; }
+.us-acts { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 4px; }
+.us-addkey { display: flex; gap: 8px; align-items: flex-start; margin-top: 8px; }
+.us-addkey textarea { flex: 1; min-height: 44px; }
+.us-key .tun-kindtag { min-width: 76px; }
+.us-key b { font-size: 12px; }
+#users-main h3 .net-tag { font-weight: 500; }
+#users-main .hl-warn { margin-bottom: 6px; }
+.us-form { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 14px; }
+.us-form.us-one { grid-template-columns: 1fr; }
+.us-form .us-span { grid-column: 1 / -1; }
+.us-form .us-check { align-self: end; padding-bottom: 6px; }
+.us-form textarea.input { height: auto; padding: 6px 10px; resize: vertical; line-height: 1.5; }
+.us-form p { margin: 0; }

@@ -53,6 +53,20 @@
     states: {}, // tab id -> last tab:state emitted
     scripts: [{ id: 'sc1', name: 'disk', body: 'df -h /', sudo: false }],
     logMore: [], // what the next SvcLog with a cursor returns
+    users: { // what UsersOpen returns: logged in as admin
+      me: 'admin', sudo_ok: true, sudo_group: 'sudo', sudo_dir: true, busybox: false,
+      sshd: { known: true, root_login: 'without-password', password: 'no', pubkey: 'yes', use_pam: 'yes' },
+      shells: ['/bin/sh', '/bin/bash', '/usr/sbin/nologin'], tools: ['useradd', 'usermod', 'userdel', 'chpasswd', 'chage', 'gpasswd'],
+      users: [
+        { name: 'root', uid: 0, gid: 0, home: '/root', shell: '/bin/bash', groups: ['root'], password: 'set', expired: false, sudo: 'root', keys: [], system: false, login: true, me: false },
+        { name: 'daemon', uid: 1, gid: 1, home: '/usr/sbin', shell: '/usr/sbin/nologin', groups: ['daemon'], password: 'none', expired: false, sudo: '', keys: [], system: true, login: false, me: false },
+        { name: 'admin', uid: 1000, gid: 1000, gecos: 'Admin', home: '/home/admin', shell: '/bin/bash', groups: ['admin', 'sudo'], password: 'set', expired: false, sudo: 'group:sudo',
+          last: 'pts/0 10.0.0.1 Tue Dec 16 10:00:00 +0700 2025', keys: [{ type: 'ssh-ed25519', fingerprint: 'SHA256:adminkey', comment: 'me@laptop', blob: 'AAAAadmin' }], system: false, login: true, me: true },
+        { name: 'bob', uid: 1001, gid: 1001, home: '/home/bob', shell: '/bin/bash', groups: ['bob'], password: 'none', expired: false, sudo: '',
+          keys: [{ type: 'ssh-rsa', bits: 4096, fingerprint: 'SHA256:bobkey', comment: 'bob@pc', blob: 'AAAAbob' }, { bad: 'not a key' }],
+          perm: ['~/.ssh có quyền 775: nhóm hoặc người khác ghi được'], system: false, login: true, me: false },
+      ],
+    },
     tunnels: [], // saved tunnels
     tunRunning: {}, // tab id -> running tunnels
     time: { // what TimeOpen returns: a server 5 minutes slow with chrony running
@@ -403,6 +417,41 @@
       T.tunRunning[tab] = (T.tunRunning[tab] || []).filter((x) => x.id !== id);
     },
     TunnelList: async (tab) => JSON.parse(JSON.stringify(T.tunRunning[tab] || [])),
+    UsersOpen: async (id) => {
+      record('UsersOpen', id);
+      return JSON.parse(JSON.stringify(T.users));
+    },
+    UsersAction: async (id, c) => {
+      record('UsersAction', id, JSON.parse(JSON.stringify(c)));
+      await sleep(5);
+      const x = T.users;
+      const u = x.users.find((v) => v.name === (c.user || (c.new && c.new.name)));
+      const res = (ok, output) => ({ ok, output, state: JSON.parse(JSON.stringify(x)) });
+      switch (c.action) {
+        case 'addkey':
+          u.keys.push({ type: 'ssh-ed25519', fingerprint: 'SHA256:new' + u.keys.length, comment: c.key.split(' ')[2] || '', blob: 'AAAAnew' + u.keys.length });
+          return res(true, 'Đã thêm key cho ' + u.name + '.');
+        case 'rmkey':
+          u.keys = u.keys.filter((k) => k.blob !== c.blob);
+          return res(true, 'Đã xoá key.');
+        case 'password':
+          if (c.password === 'weak') return res(false, 'BAD PASSWORD: The password is shorter than 8 characters');
+          u.password = 'set';
+          return res(true, 'Đã đặt mật khẩu cho ' + u.name + '.');
+        case 'lock': u.expired = true; return res(true, 'Đã khoá.');
+        case 'unlock': u.expired = false; return res(true, 'Đã mở khoá.');
+        case 'sudo': u.sudo = c.on ? 'group:sudo' : ''; return res(true, 'ok');
+        case 'delete':
+          x.users = x.users.filter((v) => v.name !== c.user);
+          return res(true, 'Đã xoá user ' + c.user + '.');
+        case 'create':
+          x.users.push({ name: c.new.name, uid: 1003, gid: 1003, gecos: c.new.gecos, home: '/home/' + c.new.name, shell: c.new.shell, groups: [c.new.name],
+            password: c.password ? 'set' : 'none', expired: false, sudo: c.new.sudo ? 'group:sudo' : '', keys: [], system: false, login: true, me: false });
+          return res(true, 'Đã tạo user ' + c.new.name + '.');
+      }
+      throw new Error('không rõ thao tác');
+    },
+    UsersClose: async (...a) => record('UsersClose', ...a),
     // The firewall tool: ufw on, a change pending once applied.
     FwOpen: async (id) => {
       record('FwOpen', id);

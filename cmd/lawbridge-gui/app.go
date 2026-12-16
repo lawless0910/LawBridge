@@ -321,6 +321,17 @@ func (a *App) TimeAction(id string, c desktop.TimeChange) (desktop.TimeResult, e
 // TimeClose closes the hostname and time tool.
 func (a *App) TimeClose(id string) { a.mgr.TimeClose(id) }
 
+// UsersOpen opens the users and SSH keys tool.
+func (a *App) UsersOpen(id string) (sysinfo.Users, error) { return a.mgr.UsersOpen(id) }
+
+// UsersAction makes one change to an account and reads them again.
+func (a *App) UsersAction(id string, c desktop.UserChange) (desktop.UserResult, error) {
+	return a.mgr.UsersAction(id, c)
+}
+
+// UsersClose closes the users and SSH keys tool.
+func (a *App) UsersClose(id string) { a.mgr.UsersClose(id) }
+
 // FwOpen opens the firewall tool and reads the firewall.
 func (a *App) FwOpen(id string) (desktop.FwView, error) { return a.mgr.FwOpen(id) }
 

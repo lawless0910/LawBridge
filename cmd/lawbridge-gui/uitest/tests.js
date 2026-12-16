@@ -980,6 +980,114 @@
     $('side-tab-servers').click();
   });
 
+  test('users tool lists accounts, guards the login user, manages keys, passwords, sudo, lock, create and delete', async () => {
+    const id = T.lastTab;
+    $('side-tab-tools').click();
+    ok(!$('tool-users').disabled, 'usable on a connected tab');
+    $('tool-users').click();
+    const row = (n) => $('users-list').querySelector(`[data-user="${n}"]`);
+    await until(() => $('users-dialog').open && row('admin'), 'list');
+    eq(calls('UsersOpen')[0].args, [id], 'UsersOpen args');
+    eq([...$('users-list').children].map((r) => r.dataset.user), ['admin', 'root', 'bob'], 'me first, system users hidden');
+    $('users-sys').click();
+    ok(row('daemon'), 'system users on request');
+    $('users-sys').click();
+
+    // The login user: shown, guarded.
+    const main = $('users-main');
+    ok(main.textContent.includes('bạn đang đăng nhập') && $('us-lock').disabled && $('us-unsudo').disabled && $('us-delete').disabled, 'login user guarded');
+    ok(main.querySelector('[data-act="rmkey"]').disabled, 'its last key kept');
+
+    // bob: warnings, keys.
+    row('bob').click();
+    ok(main.textContent.includes('StrictModes') && main.textContent.includes('không phải key') && main.textContent.includes('rsa 4096'), 'warnings and keys: ' + main.textContent);
+    $('us-key').value = '-----BEGIN OPENSSH PRIVATE KEY-----';
+    $('us-addkey').click();
+    ok($('users-status').classList.contains('err') && !calls('UsersAction').length, 'private key refused here');
+    $('us-key').value = 'ssh-ed25519 AAAAC3Nz bob@laptop';
+    $('us-addkey').click();
+    await until(() => main.querySelectorAll('.us-key').length === 2, 'key added');
+    eq(calls('UsersAction')[0].args, [id, { action: 'addkey', user: 'bob', key: 'ssh-ed25519 AAAAC3Nz bob@laptop' }], 'addkey args');
+    ok($('us-key').value === '' && $('us-out').textContent.includes('Đã thêm key'), 'cleared, result shown');
+    main.querySelector('[data-fp="SHA256:bobkey"] [data-act="rmkey"]').click();
+    await until(() => $('confirm-dialog').open, 'remove asked');
+    $('confirm-dialog').close('ok');
+    await until(() => !main.querySelector('[data-fp="SHA256:bobkey"]'), 'key removed');
+    eq(calls('UsersAction').at(-1).args[1], { action: 'rmkey', user: 'bob', blob: 'AAAAbob' }, 'rmkey args');
+
+    // Password: typed twice, sent once, gone from the fields.
+    $('us-passwd').click();
+    await until(() => $('users-pw').open, 'password dialog');
+    $('up-pw').value = 'abc';
+    $('up-pw2').value = 'abd';
+    $('up-go').click();
+    ok($('up-status').textContent.includes('không khớp') && $('users-pw').open, 'mismatch');
+    $('up-pw').value = $('up-pw2').value = 'weak';
+    key($('up-pw2'), { key: 'Enter' });
+    await until(() => $('users-status').classList.contains('err'), 'refused by the server');
+    ok($('us-out').textContent.includes('BAD PASSWORD'), 'reason shown');
+    $('us-passwd').click();
+    await until(() => $('users-pw').open, 'password dialog again');
+    ok($('up-pw').value === '', 'fields empty again');
+    $('up-pw').value = $('up-pw2').value = 'G00d pass';
+    $('up-expire').click();
+    $('up-go').click();
+    await until(() => !$('users-pw').open && /xong/.test($('users-status').textContent), 'password set');
+    eq(calls('UsersAction').at(-1).args[1], { action: 'password', user: 'bob', password: 'G00d pass', expire: true }, 'password args');
+    ok($('up-pw').value === '' && $('up-pw2').value === '', 'not left in the fields');
+
+    // sudo, lock, unlock.
+    $('us-sudo').click();
+    await until(() => $('confirm-dialog').open, 'sudo asked');
+    ok($('confirm-message').textContent.includes('nhóm sudo'), 'says how');
+    $('confirm-dialog').close('ok');
+    await until(() => $('us-unsudo'), 'sudo on');
+    $('us-lock').click();
+    await until(() => $('confirm-dialog').open, 'lock asked');
+    $('confirm-dialog').close('ok');
+    await until(() => $('us-unlock') && row('bob').textContent.includes('đã khoá'), 'locked');
+    $('us-unlock').click();
+    await until(() => $('us-lock'), 'unlocked');
+    eq(calls('UsersAction').slice(-3).map((c) => c.args[1].action), ['sudo', 'lock', 'unlock'], 'actions');
+
+    // Create.
+    $('users-new').click();
+    await until(() => $('users-create').open, 'create dialog');
+    eq($('uc-shell').value, '/bin/bash', 'bash by default');
+    ok(![...$('uc-shell').options].some((o) => o.value.includes('nologin')), 'no nologin shells');
+    $('uc-name').value = 'Eve';
+    $('uc-go').click();
+    ok($('uc-status').textContent.includes('chữ thường') && $('users-create').open, 'bad name');
+    $('uc-name').value = 'eve';
+    $('uc-gecos').value = 'Eve Ops';
+    $('uc-sudo').click();
+    $('uc-key').value = 'ssh-ed25519 AAAAC3Nz eve@pc';
+    $('uc-pw').value = $('uc-pw2').value = 'Eve pass 1';
+    key($('uc-pw2'), { key: 'Enter' });
+    await until(() => row('eve') && row('eve').classList.contains('sel'), 'created and selected');
+    eq(calls('UsersAction').at(-1).args[1], { action: 'create', new: { name: 'eve', gecos: 'Eve Ops', shell: '/bin/bash', sudo: true, key: 'ssh-ed25519 AAAAC3Nz eve@pc' }, password: 'Eve pass 1', expire: false }, 'create args');
+    ok($('uc-pw').value === '', 'password field cleared');
+
+    // Delete: the name typed again.
+    $('us-delete').click();
+    await until(() => $('users-del').open, 'delete dialog');
+    ok($('ud-go').disabled, 'off until the name is typed');
+    $('ud-name').value = 'ev';
+    $('ud-name').dispatchEvent(new Event('input'));
+    ok($('ud-go').disabled, 'still off');
+    $('ud-name').value = 'eve';
+    $('ud-name').dispatchEvent(new Event('input'));
+    $('ud-home').click();
+    $('ud-go').click();
+    await until(() => !row('eve'), 'deleted');
+    eq(calls('UsersAction').at(-1).args[1], { action: 'delete', user: 'eve', confirm: 'eve', remove_home: true }, 'delete args');
+    ok(row('admin').classList.contains('sel'), 'back to the login user');
+
+    $('users-dialog').close();
+    await until(() => calls('UsersClose').length === 1, 'UsersClose');
+    $('side-tab-servers').click();
+  });
+
   test('a folder refused for lack of permission opens as root after sudo', async () => {
     const id = T.lastTab;
     $('side-tab-files').click();

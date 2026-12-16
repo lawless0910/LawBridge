@@ -1677,6 +1677,7 @@
     $('tool-time').disabled = !ok;
     $('tool-tun').disabled = !ok;
     $('tool-fw').disabled = !ok;
+    $('tool-users').disabled = !ok;
     $('tools-msg').hidden = ok;
     $('tools-msg').textContent = t ? 'Tab này chưa kết nối.' : 'Mở một tab SSH để dùng công cụ.';
   }
@@ -4722,6 +4723,365 @@
     $('fw-dialog').addEventListener('cancel', (e) => { if (FW.busy || (FW.data && FW.data.pending_dir && FW.data.deadline)) e.preventDefault(); });
   }
 
+  // ------------------------------------------------------- users & SSH keys
+  // Accounts, sudo and authorized_keys, on the root shell the other tools
+  // use (desktop/users.go). Go reads the server again before each change
+  // and refuses what would lock the app out (root, the login user, its
+  // last key); passwords go to chpasswd once and are kept nowhere.
+  const US = { tab: null, data: null, sel: '', busy: false, find: '', sys: false, out: '' };
+
+  const PW_TEXT = {
+    set: ['Có', ''],
+    none: ['Chưa đặt: chỉ đăng nhập bằng key', 'dim'],
+    empty: ['TRỐNG: đăng nhập không cần mật khẩu', 'err'],
+    locked: ['Bị khoá (đăng nhập bằng key vẫn được)', 'warn'],
+    unknown: ['Không rõ', 'dim'],
+  };
+
+  function usersStatus(text, err) {
+    $('users-status').textContent = text;
+    $('users-status').classList.toggle('err', !!err);
+  }
+
+  const usUser = (name) => US.data && US.data.users.find((u) => u.name === name);
+  const usShown = (u) => !u.system || US.sys || u.me || u.keys.length > 0;
+
+  function sudoText(u) {
+    if (!u.sudo) return 'Không';
+    if (u.sudo === 'root') return 'root: toàn quyền';
+    const [how, what] = [u.sudo.slice(0, u.sudo.indexOf(':')), u.sudo.slice(u.sudo.indexOf(':') + 1)];
+    return how === 'group' ? `Có, qua nhóm ${what}` : `Có, trong ${what}`;
+  }
+
+  async function openUsers() {
+    const tab = S.tabs.get(S.active);
+    if (!isConnected(tab)) return;
+    Object.assign(US, { tab, data: null, sel: '', busy: false, out: '' });
+    $('users-sub').textContent = tab.state.target;
+    usersStatus('');
+    $('users-list').replaceChildren();
+    $('users-main').replaceChildren(h('div', { class: 'net-empty', text: 'Đang đọc…' }));
+    const d = $('users-dialog');
+    d.returnValue = '';
+    d.showModal();
+    $('users-find').focus();
+    closed(d).then(() => {
+      if (US.tab === tab) US.tab = null;
+      api().UsersClose(tab.id);
+    });
+    await loadUsers();
+  }
+
+  async function loadUsers() {
+    const tab = US.tab;
+    if (!tab || US.busy) return;
+    US.busy = true;
+    $('users-reload').disabled = $('users-new').disabled = true;
+    usersStatus('Đang đọc…');
+    try {
+      const x = await api().UsersOpen(tab.id);
+      if (US.tab !== tab) return;
+      setUsers(x);
+      usersStatus('');
+    } catch (e) {
+      if (US.tab !== tab) return;
+      usersStatus(errText(e), true);
+      if (!US.data) $('users-main').replaceChildren(h('div', { class: 'net-empty', text: errText(e) }));
+    } finally {
+      if (US.tab === tab) {
+        US.busy = false;
+        $('users-reload').disabled = $('users-new').disabled = false;
+        if (US.data) renderUsersMain();
+      }
+    }
+  }
+
+  function setUsers(x) {
+    US.data = x;
+    if (!usUser(US.sel)) US.sel = (x.users.find((u) => u.me) || x.users[0] || {}).name || '';
+    renderUsers();
+  }
+
+  function renderUsers() {
+    renderUsersList();
+    renderUsersMain();
+  }
+
+  function renderUsersList() {
+    const x = US.data;
+    if (!x) return;
+    const q = US.find.trim().toLowerCase();
+    const list = x.users.filter((u) => usShown(u) && (!q || u.name.includes(q) || (u.gecos || '').toLowerCase().includes(q)));
+    list.sort((a, b) => (b.me - a.me) || ((b.uid === 0) - (a.uid === 0)) || a.name.localeCompare(b.name));
+    $('users-list').replaceChildren(...list.map((u) => {
+      const tags = [];
+      if (u.me) tags.push(['bạn', 'new']);
+      if (u.uid === 0) tags.push(['root']);
+      if (u.sudo && u.uid !== 0) tags.push(['sudo']);
+      if (u.expired) tags.push(['đã khoá', 'bad']);
+      if (u.password === 'empty') tags.push(['không mật khẩu', 'bad']);
+      if (u.perm && u.perm.length) tags.push(['quyền ~/.ssh sai', 'ssh']);
+      if (!u.login) tags.push(['nologin']);
+      const sel = u.name === US.sel;
+      return h('button', {
+        type: 'button', class: 'net-item dk-item' + (sel ? ' sel' : ''), role: 'option', 'data-user': u.name,
+        'aria-selected': sel ? 'true' : 'false', onclick: () => { US.sel = u.name; renderUsers(); },
+      },
+      h('span', { class: 'net-name', text: u.name }),
+      h('span', { class: 'dk-size', text: u.keys.filter((k) => k.blob).length ? `${u.keys.filter((k) => k.blob).length} key` : '' }),
+      h('span', { class: 'net-ips', text: `uid ${u.uid}${u.gecos ? ' · ' + u.gecos : ''}` }),
+      tags.length ? h('span', { class: 'net-tags' }, tags.map(([t, c]) => h('span', { class: 'net-tag ' + (c || ''), text: t }))) : null);
+    }));
+    if (!list.length) $('users-list').append(h('div', { class: 'net-empty', text: 'Không có user nào khớp.' }));
+  }
+
+  // usWarnings says what stands between a user and logging in.
+  function usWarnings(u) {
+    const x = US.data;
+    const w = [];
+    const keys = u.keys.filter((k) => k.blob).length;
+    if (u.password === 'empty') w.push(['err', 'Mật khẩu trống: ai cũng đăng nhập được bằng tên này nếu SSH cho phép mật khẩu trống. Nên đặt mật khẩu hoặc khoá.']);
+    if (u.expired) w.push(['warn', 'Tài khoản đã khoá (hết hạn): không đăng nhập được bằng mật khẩu hay key.']);
+    for (const p of u.perm || []) w.push(['warn', p + ': sshd (StrictModes) sẽ bỏ qua key của user này.']);
+    if (u.login && !u.expired && !keys && x.sshd.password === 'no') w.push(['warn', 'Chưa có key mà SSH tắt đăng nhập bằng mật khẩu: user này chưa đăng nhập SSH được.']);
+    if (u.uid === 0 && x.sshd.root_login === 'no') w.push(['warn', 'SSH đang cấm root đăng nhập (PermitRootLogin no).']);
+    if (x.sshd.allow_users && !x.sshd.allow_users.split(/\s+/).some((p) => p.split('@')[0] === u.name || p === '*')) w.push(['warn', `SSH chỉ cho phép: ${x.sshd.allow_users} (AllowUsers).`]);
+    if (x.sshd.keys_file && !/(^|\s)\.ssh\/authorized_keys(\s|$)|%h\/\.ssh\/authorized_keys/.test(x.sshd.keys_file)) w.push(['warn', `SSH đọc key ở ${x.sshd.keys_file}, không phải ~/.ssh/authorized_keys: key thêm ở đây có thể không có tác dụng.`]);
+    const bad = u.keys.filter((k) => k.bad);
+    if (bad.length) w.push(['warn', `authorized_keys có ${bad.length} dòng không phải key: ${bad.map((k) => k.bad).join(' | ')}`]);
+    return w;
+  }
+
+  function renderUsersMain() {
+    const main = $('users-main');
+    const u = usUser(US.sel);
+    if (!u) {
+      main.replaceChildren(h('div', { class: 'net-empty', text: US.data ? 'Chọn một user.' : 'Đang đọc…' }));
+      return;
+    }
+    const x = US.data;
+    const busy = US.busy;
+    const guard = u.me || u.uid === 0;
+    const pw = PW_TEXT[u.password] || PW_TEXT.unknown;
+    const tags = [u.me ? h('span', { class: 'net-tag new', text: 'bạn đang đăng nhập bằng user này' }) : null, u.system ? h('span', { class: 'net-tag', text: 'user hệ thống' }) : null];
+    const kv = h('table', { class: 'hl-table dk-kv' }, h('tbody', null,
+      [['UID / GID', `${u.uid} / ${u.gid}`], ['Tên đầy đủ', u.gecos], ['Home', u.home, 'mono'], ['Shell', u.shell, 'mono'],
+        ['Nhóm', u.groups.join(', '), 'mono'], ['Mật khẩu', pw[0], pw[1]], ['Sudo', sudoText(u)], ['Đăng nhập gần nhất', u.last || 'chưa ghi nhận', u.last ? '' : 'dim']]
+        .filter((p) => p[1]).map(([k, v, c]) => h('tr', null, h('td', { class: 'dim', text: k }), h('td', { class: c || '', text: v })))));
+    const act = (label, id, on, title, danger) => h('button', { class: 'btn' + (danger ? ' btn-danger' : ''), type: 'button', id, disabled: busy || !on, title, onclick: () => userAct(id) , text: label });
+    const acts = h('div', { class: 'us-acts' },
+      act('Đặt mật khẩu', 'us-passwd', true, 'Đặt mật khẩu mới (chpasswd)'),
+      u.expired ? act('Mở khoá', 'us-unlock', !guard, '') : act('Khoá', 'us-lock', !guard, guard ? 'Không khoá root hay user đang đăng nhập' : 'Không đăng nhập được bằng mật khẩu hay key nữa'),
+      u.sudo ? act('Bỏ sudo', 'us-unsudo', !guard && u.sudo !== 'root', guard ? 'Không bỏ sudo của root hay user đang đăng nhập' : '') : act('Cho dùng sudo', 'us-sudo', x.sudo_ok, x.sudo_ok ? '' : 'Server chưa cài sudo'),
+      act('Xoá user', 'us-delete', !guard && !u.system, guard ? 'Không xoá root hay user đang đăng nhập' : u.system ? 'Không xoá user hệ thống' : '', true));
+    const good = u.keys.filter((k) => k.blob);
+    const keyRows = good.map((k) => h('div', { class: 'tun-row us-key', 'data-fp': k.fingerprint },
+      h('span', { class: 'tun-kindtag', text: k.type.replace(/^ssh-|^ecdsa-sha2-/, '') + (k.bits ? ' ' + k.bits : '') }),
+      h('span', { class: 'tun-main' }, h('b', { class: 'mono', text: k.fingerprint }), h('span', { class: 'tun-to', text: ' ' + (k.comment || '(không có tên)') }),
+        k.options ? h('span', { class: 'tun-stats mono', text: 'tuỳ chọn: ' + k.options }) : null),
+      h('button', { class: 'btn btn-ghost tm-small', type: 'button', 'data-act': 'rmkey', disabled: busy || (u.me && good.length <= 1),
+        title: u.me && good.length <= 1 ? 'Key cuối cùng của user đang đăng nhập' : 'Xoá key này khỏi authorized_keys', onclick: () => removeKey(u, k), text: 'Xoá' })));
+    const ta = h('textarea', { class: 'input mono', id: 'us-key', rows: 2, spellcheck: 'false', placeholder: 'Dán public key: ssh-ed25519 AAAA... tên@máy (nội dung file .pub)' });
+    const body = [
+      h('h3', null, u.name, ...tags),
+      ...usWarnings(u).map(([c, t]) => h('div', { class: 'hl-warn ' + c, text: t })),
+      kv, acts,
+      h('h4', { text: `SSH key (${u.home}/.ssh/authorized_keys)` }),
+      good.length ? h('div', { class: 'tun-list' }, keyRows) : h('div', { class: 'tun-empty', text: 'Chưa có key nào.' }),
+      h('div', { class: 'us-addkey' }, ta, h('button', { class: 'btn', type: 'button', id: 'us-addkey', disabled: busy, onclick: () => addKey(u), text: 'Thêm key' })),
+    ];
+    if (US.out) body.push(h('h4', { text: 'Kết quả lần làm gần nhất' }), h('pre', { class: 'tm-out mono', id: 'us-out', text: US.out }));
+    const keep = $('us-key') ? $('us-key').value : '';
+    main.replaceChildren(...body);
+    ta.value = keep;
+  }
+
+  // userChange sends one change; Go reads the accounts before and after.
+  async function userChange(change, what) {
+    const tab = US.tab;
+    if (!tab || US.busy) return false;
+    US.busy = true;
+    $('users-reload').disabled = $('users-new').disabled = true;
+    renderUsersMain();
+    usersStatus(what + '…');
+    let ok = false;
+    try {
+      const r = await api().UsersAction(tab.id, change);
+      if (US.tab !== tab) return false;
+      ok = r.ok;
+      US.out = r.output || '';
+      if (r.state && r.state.users) {
+        US.data = r.state;
+        if (!usUser(US.sel)) US.sel = (r.state.users.find((u) => u.me) || r.state.users[0] || {}).name || '';
+      }
+      usersStatus(ok ? what + ': xong.' : what + ': lỗi, xem kết quả bên dưới.', !ok);
+    } catch (e) {
+      if (US.tab === tab) usersStatus(errText(e), true);
+    } finally {
+      if (US.tab === tab) {
+        US.busy = false;
+        $('users-reload').disabled = $('users-new').disabled = false;
+        renderUsers();
+      }
+    }
+    return ok;
+  }
+
+  async function userAct(id) {
+    const u = usUser(US.sel);
+    if (!u) return;
+    switch (id) {
+      case 'us-passwd': return openPassword(u);
+      case 'us-lock':
+        if (await confirmDialog(`Khoá user ${u.name}?`, 'User không đăng nhập được nữa, cả bằng mật khẩu lẫn key (tài khoản hết hạn). Phiên đang mở vẫn chạy. Mở khoá lại được bất cứ lúc nào.', 'Khoá', true)) {
+          userChange({ action: 'lock', user: u.name }, 'Khoá ' + u.name);
+        }
+        return;
+      case 'us-unlock': return userChange({ action: 'unlock', user: u.name }, 'Mở khoá ' + u.name);
+      case 'us-sudo':
+        if (await confirmDialog(`Cho ${u.name} dùng sudo?`, US.data.sudo_group ? `${u.name} được thêm vào nhóm ${US.data.sudo_group}: chạy được mọi lệnh bằng quyền root (với mật khẩu của mình).` : `Thêm file /etc/sudoers.d/90-user-${u.name} (kiểm tra bằng visudo): ${u.name} chạy được mọi lệnh bằng quyền root.`, 'Cho dùng sudo')) {
+          userChange({ action: 'sudo', user: u.name, on: true }, 'Cấp sudo cho ' + u.name);
+        }
+        return;
+      case 'us-unsudo':
+        if (await confirmDialog(`Bỏ sudo của ${u.name}?`, 'Bỏ user khỏi nhóm sudo/wheel/admin và xoá file sudoers riêng của nó (nếu do công cụ này tạo).', 'Bỏ sudo', true)) {
+          userChange({ action: 'sudo', user: u.name, on: false }, 'Bỏ sudo của ' + u.name);
+        }
+        return;
+      case 'us-delete': return openDeleteUser(u);
+    }
+  }
+
+  async function addKey(u) {
+    const key = $('us-key').value.trim();
+    if (!key) return $('us-key').focus();
+    if (/PRIVATE KEY/.test(key)) return usersStatus('Đây là private key: chỉ dán public key (file .pub). Đừng gửi private key cho ai.', true);
+    if (await userChange({ action: 'addkey', user: u.name, key }, 'Thêm key cho ' + u.name)) $('us-key').value = '';
+  }
+
+  async function removeKey(u, k) {
+    if (!await confirmDialog(`Xoá key của ${u.name}?`, `${k.type} ${k.fingerprint} ${k.comment || ''}\nAi dùng key này sẽ không đăng nhập vào ${u.name} được nữa. File cũ lưu ở authorized_keys.bak.`, 'Xoá key', true)) return;
+    userChange({ action: 'rmkey', user: u.name, blob: k.blob }, 'Xoá key của ' + u.name);
+  }
+
+  // passwordDialog: what the person typed twice, checked, or null.
+  function pwCheck(a, b, status) {
+    if (!a) { $(status).textContent = 'Nhập mật khẩu.'; return null; }
+    if (a !== b) { $(status).textContent = 'Hai lần nhập không khớp.'; return null; }
+    if (/[\r\n]/.test(a)) { $(status).textContent = 'Mật khẩu không được có xuống dòng.'; return null; }
+    return a;
+  }
+
+  function openPassword(u) {
+    const d = $('users-pw');
+    $('users-pw-title').textContent = `Đặt mật khẩu cho ${u.name}`;
+    for (const id of ['up-pw', 'up-pw2']) { $(id).value = ''; $(id).type = 'password'; }
+    $('up-show').checked = false;
+    $('up-expire').checked = false;
+    $('up-status').textContent = '';
+    d.returnValue = '';
+    d.showModal();
+    $('up-pw').focus();
+    d.dataset.user = u.name;
+  }
+
+  async function submitPassword() {
+    const d = $('users-pw');
+    const pw = pwCheck($('up-pw').value, $('up-pw2').value, 'up-status');
+    if (pw == null) return;
+    const name = d.dataset.user;
+    const expire = $('up-expire').checked;
+    for (const id of ['up-pw', 'up-pw2']) $(id).value = '';
+    d.close('ok');
+    userChange({ action: 'password', user: name, password: pw, expire }, 'Đặt mật khẩu cho ' + name);
+  }
+
+  function openCreateUser() {
+    if (!US.data || US.busy) return;
+    const x = US.data;
+    const d = $('users-create');
+    $('users-create-sub').textContent = US.tab.state.target;
+    for (const id of ['uc-name', 'uc-gecos', 'uc-key', 'uc-pw', 'uc-pw2']) $(id).value = '';
+    const shells = x.shells.length ? x.shells.filter((s) => !/nologin|false$/.test(s)) : ['/bin/sh'];
+    const def = shells.includes('/bin/bash') ? '/bin/bash' : shells[0];
+    $('uc-shell').replaceChildren(...shells.map((s) => h('option', { value: s, text: s, selected: s === def })));
+    $('uc-sudo').checked = false;
+    $('uc-sudo').disabled = !x.sudo_ok;
+    $('uc-sudo-f').title = x.sudo_ok ? '' : 'Server chưa cài sudo';
+    $('uc-expire').checked = false;
+    $('uc-status').textContent = '';
+    d.returnValue = '';
+    d.showModal();
+    $('uc-name').focus();
+  }
+
+  async function submitCreateUser() {
+    const name = $('uc-name').value.trim();
+    const st = $('uc-status');
+    if (!/^[a-z_][a-z0-9_-]{0,31}$/.test(name)) { st.textContent = 'Tên: chữ thường, số, _ và -, bắt đầu bằng chữ, tối đa 32 ký tự.'; return $('uc-name').focus(); }
+    if (usUser(name)) { st.textContent = `Đã có user ${name}.`; return; }
+    const key = $('uc-key').value.trim();
+    if (/PRIVATE KEY/.test(key)) { st.textContent = 'Đây là private key: chỉ dán public key (file .pub).'; return; }
+    let password = '';
+    if ($('uc-pw').value || $('uc-pw2').value) {
+      password = pwCheck($('uc-pw').value, $('uc-pw2').value, 'uc-status');
+      if (password == null) return;
+    }
+    const change = { action: 'create', new: { name, gecos: $('uc-gecos').value.trim(), shell: $('uc-shell').value, sudo: $('uc-sudo').checked, key }, password, expire: !!password && $('uc-expire').checked };
+    for (const id of ['uc-pw', 'uc-pw2']) $(id).value = '';
+    $('users-create').close('ok');
+    if (await userChange(change, 'Tạo user ' + name)) {
+      US.sel = name;
+      renderUsers();
+    }
+  }
+
+  function openDeleteUser(u) {
+    const d = $('users-del');
+    $('users-del-title').textContent = `Xoá user ${u.name}?`;
+    $('ud-text').textContent = `Tài khoản ${u.name} (uid ${u.uid}) sẽ bị xoá; không đăng nhập được nữa. Không hoàn tác được.`;
+    $('ud-label').textContent = `Gõ lại "${u.name}" để xác nhận`;
+    $('ud-name').value = '';
+    $('ud-home').checked = false;
+    $('ud-go').disabled = true;
+    d.dataset.user = u.name;
+    d.returnValue = '';
+    d.showModal();
+    $('ud-name').focus();
+  }
+
+  function submitDeleteUser() {
+    const d = $('users-del');
+    const name = d.dataset.user;
+    if ($('ud-name').value !== name) return;
+    const home = $('ud-home').checked;
+    d.close('ok');
+    userChange({ action: 'delete', user: name, confirm: $('ud-name').value, remove_home: home }, 'Xoá user ' + name);
+  }
+
+  function bindUsers() {
+    $('tool-users').addEventListener('click', openUsers);
+    $('users-reload').addEventListener('click', loadUsers);
+    $('users-new').addEventListener('click', openCreateUser);
+    $('users-find').addEventListener('input', (e) => { US.find = e.target.value; renderUsersList(); });
+    $('users-sys').addEventListener('change', (e) => { US.sys = e.target.checked; renderUsersList(); });
+    $('users-dialog').addEventListener('cancel', (e) => { if (US.busy) e.preventDefault(); });
+    $('uc-go').addEventListener('click', submitCreateUser);
+    $('up-go').addEventListener('click', submitPassword);
+    $('up-show').addEventListener('change', (e) => { for (const id of ['up-pw', 'up-pw2']) $(id).type = e.target.checked ? 'text' : 'password'; });
+    $('ud-name').addEventListener('input', () => { $('ud-go').disabled = $('ud-name').value !== $('users-del').dataset.user; });
+    $('ud-go').addEventListener('click', submitDeleteUser);
+    // Enter submits these forms instead of closing them by their first button.
+    const enter = (ids, f) => ids.forEach((id) => $(id).addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); f(); } }));
+    enter(['uc-name', 'uc-gecos', 'uc-pw', 'uc-pw2'], submitCreateUser);
+    enter(['up-pw', 'up-pw2'], submitPassword);
+    enter(['ud-name'], submitDeleteUser);
+    // Passwords leave the fields when their dialog closes, however.
+    for (const [d, ids] of [['users-pw', ['up-pw', 'up-pw2']], ['users-create', ['uc-pw', 'uc-pw2']]]) {
+      $(d).addEventListener('close', () => ids.forEach((id) => { $(id).value = ''; }));
+    }
+  }
+
   // ------------------------------------------------------------- status bar
   const STATE_TEXT = {
     connecting: (s) => `Đang kết nối tới ${s.target}…`,
@@ -4945,6 +5305,7 @@
     bindTime();
     bindTun();
     bindFirewall();
+    bindUsers();
     toggleSidebar(pref('lb.sidebarHidden') === '1');
     renderTargetHistory();
     renderQuickKey();

@@ -56,6 +56,7 @@
     <symbol id="i-probe" viewBox="0 0 16 16"><circle cx="8" cy="8" r="1.4" fill="currentColor"/><path d="M5.2 10.8a4 4 0 0 1 0-5.6M10.8 5.2a4 4 0 0 1 0 5.6M3.1 12.9a7 7 0 0 1 0-9.8M12.9 3.1a7 7 0 0 1 0 9.8" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></symbol>
     <symbol id="i-clock" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 4.6V8l2.4 1.6" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="i-tunnel" viewBox="0 0 16 16"><path d="M2 13V8a6 6 0 0 1 12 0v5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><path d="M5.2 13V8.4a2.8 2.8 0 0 1 5.6 0V13" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><path d="M1.5 13h13" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></symbol>
+    <symbol id="i-users" viewBox="0 0 16 16"><circle cx="6" cy="5.4" r="2.4" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M1.8 13.4c.4-2.4 2.1-3.8 4.2-3.8s3.8 1.4 4.2 3.8" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/><circle cx="11.6" cy="6" r="1.9" fill="none" stroke="currentColor" stroke-width="1.1"/><path d="M11.2 9.7c1.6 0 2.8 1.1 3.1 3" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round"/></symbol>
     <symbol id="i-firewall" viewBox="0 0 16 16"><path d="M8 1.6 13 3.4v4.1c0 3.1-2.1 5.6-5 6.9-2.9-1.3-5-3.8-5-6.9V3.4z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M5.6 8.1 7.3 9.8l3.1-3.4" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="i-copy" viewBox="0 0 16 16"><rect x="5.2" y="5.2" width="8.4" height="8.4" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M10.8 5.2V3.6c0-.7-.5-1.2-1.2-1.2H3.6c-.7 0-1.2.5-1.2 1.2v6c0 .7.5 1.2 1.2 1.2h1.6" fill="none" stroke="currentColor" stroke-width="1.2"/></symbol>
   </defs>
@@ -186,6 +187,10 @@
         <button class="tool-card" id="tool-fw" type="button">
           <svg class="ico tool-ico" aria-hidden="true"><use href="#i-firewall"/></svg>
           <span class="tool-text"><b>Tường lửa</b><span>ufw, firewalld, nftables, iptables: xem quy tắc, mở/chặn cổng, chặn IP; tự hoàn tác nếu mất kết nối</span></span>
+        </button>
+        <button class="tool-card" id="tool-users" type="button">
+          <svg class="ico tool-ico" aria-hidden="true"><use href="#i-users"/></svg>
+          <span class="tool-text"><b>User &amp; SSH key</b><span>Xem user, nhóm, sudo, key; thêm/xoá key, tạo user, đặt mật khẩu, khoá/mở, cấp/bỏ sudo, xoá user</span></span>
         </button>
       </div>
       <p class="files-msg" id="tools-msg" hidden></p>
@@ -609,6 +614,90 @@
     </div>
     <footer class="dialog-foot">
       <span class="net-status" id="tun-status"></span>
+    </footer>
+  </form>
+</dialog>
+
+<dialog class="dialog dialog-xl" id="users-dialog" aria-labelledby="users-title">
+  <form method="dialog" autocomplete="off">
+    <header class="dialog-head">
+      <svg class="dialog-ico" aria-hidden="true"><use href="#i-users"/></svg>
+      <div class="net-title">
+        <h2 id="users-title">User &amp; SSH key</h2>
+        <p class="dialog-sub" id="users-sub"></p>
+      </div>
+      <button class="btn btn-ghost" id="users-new" type="button" title="Tạo user mới">Tạo user</button>
+      <button class="btn btn-ghost btn-square" id="users-reload" type="button" title="Đọc lại" aria-label="Đọc lại"><svg class="ico"><use href="#i-refresh"/></svg></button>
+      <button class="btn btn-ghost btn-square" value="close" formnovalidate title="Đóng" aria-label="Đóng"><svg class="ico"><use href="#i-x"/></svg></button>
+    </header>
+    <div class="net-body">
+      <div class="net-side">
+        <div class="us-find"><input class="input" id="users-find" placeholder="Tìm user" spellcheck="false" aria-label="Tìm user"></div>
+        <label class="net-all"><input type="checkbox" id="users-sys"> Hiện cả user hệ thống</label>
+        <div class="net-list" id="users-list" role="listbox" aria-label="User" tabindex="-1"></div>
+      </div>
+      <div class="net-edit" id="users-main"></div>
+    </div>
+    <footer class="dialog-foot">
+      <span class="net-status" id="users-status"></span>
+    </footer>
+  </form>
+</dialog>
+
+<dialog class="dialog dialog-lg" id="users-create" aria-labelledby="users-create-title">
+  <form method="dialog" autocomplete="off" id="users-create-form">
+    <header class="dialog-head">
+      <svg class="dialog-ico" aria-hidden="true"><use href="#i-users"/></svg>
+      <div class="net-title"><h2 id="users-create-title">Tạo user</h2><p class="dialog-sub" id="users-create-sub"></p></div>
+    </header>
+    <div class="dialog-body us-form">
+      <label class="field"><span>Tên đăng nhập <em>*</em></span><input class="input mono" id="uc-name" spellcheck="false" maxlength="32" placeholder="ví dụ deploy"></label>
+      <label class="field"><span>Tên đầy đủ</span><input class="input" id="uc-gecos" maxlength="100" placeholder="tuỳ chọn"></label>
+      <label class="field"><span>Shell</span><select class="input mono" id="uc-shell"></select></label>
+      <label class="svc-follow us-check" id="uc-sudo-f"><input type="checkbox" id="uc-sudo"> Cho dùng sudo</label>
+      <label class="field us-span"><span>Public key SSH (tuỳ chọn)</span><textarea class="input mono" id="uc-key" rows="3" spellcheck="false" placeholder="ssh-ed25519 AAAA... tên@máy"></textarea></label>
+      <label class="field"><span>Mật khẩu (tuỳ chọn)</span><input class="input" type="password" id="uc-pw" autocomplete="new-password"></label>
+      <label class="field"><span>Nhập lại mật khẩu</span><input class="input" type="password" id="uc-pw2" autocomplete="new-password"></label>
+      <label class="svc-follow us-span" id="uc-expire-f"><input type="checkbox" id="uc-expire"> Bắt đổi mật khẩu khi đăng nhập lần đầu</label>
+      <p class="tm-hint us-span">Không đặt mật khẩu thì user chỉ đăng nhập được bằng key. Mật khẩu chỉ được gửi tới server một lần (qua chpasswd), không lưu ở đâu.</p>
+    </div>
+    <footer class="dialog-foot">
+      <span class="net-status" id="uc-status"></span>
+      <button class="btn" value="cancel" formnovalidate>Huỷ</button>
+      <button class="btn btn-primary" type="button" id="uc-go">Tạo user</button>
+    </footer>
+  </form>
+</dialog>
+
+<dialog class="dialog dialog-sm" id="users-pw" aria-labelledby="users-pw-title">
+  <form method="dialog" autocomplete="off">
+    <header class="dialog-head"><h2 id="users-pw-title">Đặt mật khẩu</h2></header>
+    <div class="dialog-body us-form us-one">
+      <label class="field"><span>Mật khẩu mới</span><input class="input" type="password" id="up-pw" autocomplete="new-password"></label>
+      <label class="field"><span>Nhập lại</span><input class="input" type="password" id="up-pw2" autocomplete="new-password"></label>
+      <label class="svc-follow"><input type="checkbox" id="up-show"> Hiện mật khẩu</label>
+      <label class="svc-follow"><input type="checkbox" id="up-expire"> Bắt đổi khi đăng nhập lần tới</label>
+      <p class="tm-hint">Mật khẩu chỉ được gửi tới server một lần (qua chpasswd), không lưu ở đâu.</p>
+    </div>
+    <footer class="dialog-foot">
+      <span class="net-status" id="up-status"></span>
+      <button class="btn" value="cancel" formnovalidate>Huỷ</button>
+      <button class="btn btn-primary" type="button" id="up-go">Đặt mật khẩu</button>
+    </footer>
+  </form>
+</dialog>
+
+<dialog class="dialog dialog-sm" id="users-del" aria-labelledby="users-del-title">
+  <form method="dialog" autocomplete="off">
+    <header class="dialog-head"><h2 id="users-del-title">Xoá user</h2></header>
+    <div class="dialog-body us-form us-one">
+      <p id="ud-text"></p>
+      <label class="field"><span id="ud-label">Gõ lại tên user để xác nhận</span><input class="input mono" id="ud-name" spellcheck="false"></label>
+      <label class="svc-follow"><input type="checkbox" id="ud-home"> Xoá cả thư mục home</label>
+    </div>
+    <footer class="dialog-foot">
+      <button class="btn" value="cancel" formnovalidate>Huỷ</button>
+      <button class="btn btn-danger" type="button" id="ud-go" disabled>Xoá user</button>
     </footer>
   </form>
 </dialog>
