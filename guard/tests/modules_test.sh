@@ -160,6 +160,16 @@ mv "$tmp/noeol.new" "$tmp/noeol.conf"
 block_remove dnf "$sid" "$tmp/noeol.conf" "$orig" 2>/dev/null
 same "a file without a final line end comes back byte for byte" "$(sha_of "$tmp/noeol.conf")" "$orig"
 
+# EL7 has nft 0.8: it cannot read rules from stdin, and iptables is preferred.
+nft() { echo "$NFT_VERSION"; }
+NFT_VERSION="nftables v0.8 (Joe Btfsplk)"
+nft_recent; same "nft 0.8 is old" "$?" 1
+NFT_VERSION="nftables v0.9.3 (Topsy)"
+nft_recent; same "nft 0.9.3 is recent" "$?" 0
+NFT_VERSION="nftables v1.0.9 (Old Doc Yak #3)"
+nft_recent; same "nft 1.0.9 is recent" "$?" 0
+unset -f nft
+
 # Values that must not be read as octal or break arithmetic.
 same "dec strips leading zeros" "$(dec 00090) $(dec 0) $(dec 000)" "90 0 0"
 

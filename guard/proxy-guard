@@ -538,10 +538,22 @@ fw_ipt_remove_jump() { # port
 	while iptables -D OUTPUT -o lo -p tcp --dport "$1" --syn -j "$IPT_CHAIN" 2>/dev/null; do :; done
 }
 
+# nft_recent: nft 0.9 or newer. Older ones (EL7's 0.8) cannot read rules
+# from stdin, and EL7 runs iptables anyway.
+nft_recent() {
+	local v
+	v=$(nft --version 2>/dev/null | sed -n 's/^nftables v\([0-9]*\)\.\([0-9]*\).*/\1 \2/p')
+	[ -n "$v" ] || return 1
+	[ "${v% *}" -gt 0 ] || [ "${v#* }" -ge 9 ]
+}
+
 fw_kind() {
-	if command -v nft >/dev/null 2>&1 && nft list tables >/dev/null 2>&1; then
+	local nft=no ipt=no
+	command -v nft >/dev/null 2>&1 && nft list tables >/dev/null 2>&1 && nft=yes
+	command -v iptables >/dev/null 2>&1 && iptables -m owner -h >/dev/null 2>&1 && ipt=yes
+	if [ $nft = yes ] && { nft_recent || [ $ipt = no ]; }; then
 		echo nft
-	elif command -v iptables >/dev/null 2>&1 && iptables -m owner -h >/dev/null 2>&1; then
+	elif [ $ipt = yes ]; then
 		echo iptables
 	fi
 }
@@ -558,7 +570,8 @@ fw_apply() {
 	case $FW in
 	nft)
 		fw_nft_remove
-		nft -f - <<EOF
+		# From a file: nft 0.8 reads no rules from stdin. No secret in it.
+		cat >"$RUN/nft.rules" <<EOF || return 1
 table $NFT_TABLE {
 	chain output {
 		type filter hook output priority 0; policy accept;
@@ -566,6 +579,10 @@ table $NFT_TABLE {
 	}
 }
 EOF
+		nft -f "$RUN/nft.rules"
+		set -- $?
+		rm -f -- "$RUN/nft.rules"
+		return "$1"
 		;;
 	iptables)
 		fw_ipt_remove "$PORT"
