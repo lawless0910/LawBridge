@@ -93,6 +93,9 @@ type Manager struct {
 
 	xmu       sync.Mutex
 	transfers map[string]*transfer
+
+	rmu  sync.Mutex
+	runs map[string]*run
 }
 
 // NewManager returns a Manager.
@@ -108,6 +111,7 @@ func NewManager(o Options) *Manager {
 		prompts:   &prompts{emit: o.Emitter.Emit, pending: map[string]*pending{}},
 		tabs:      map[string]*tab{},
 		transfers: map[string]*transfer{},
+		runs:      map[string]*run{},
 	}
 }
 

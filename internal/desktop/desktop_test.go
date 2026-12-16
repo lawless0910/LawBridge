@@ -35,6 +35,10 @@ type fakeUI struct {
 	prompts []PromptRequest
 	done    []string
 	xfers   map[string]Transfer // last report of each transfer
+	// The run tool's events, by tab.
+	runOut  map[string]*strings.Builder
+	runEnds map[string]RunEnd
+	runDone []string
 	// answer decides how to reply to a prompt; nil leaves it unanswered.
 	answer func(PromptRequest) (ok bool, values []string)
 	// autoAck acknowledges output as it arrives.
@@ -72,6 +76,22 @@ func (u *fakeUI) Emit(name string, args ...any) {
 		}
 	case EventPromptDone:
 		u.done = append(u.done, args[0].(string))
+	case EventRunOutput:
+		if u.runOut == nil {
+			u.runOut = map[string]*strings.Builder{}
+		}
+		id := args[1].(string)
+		if u.runOut[id] == nil {
+			u.runOut[id] = &strings.Builder{}
+		}
+		u.runOut[id].WriteString(args[2].(string))
+	case EventRunEnd:
+		if u.runEnds == nil {
+			u.runEnds = map[string]RunEnd{}
+		}
+		u.runEnds[args[1].(string)] = args[2].(RunEnd)
+	case EventRunDone:
+		u.runDone = append(u.runDone, args[0].(string))
 	case EventTransfer:
 		x := args[0].(Transfer)
 		if u.xfers == nil {
