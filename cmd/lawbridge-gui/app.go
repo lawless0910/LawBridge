@@ -239,6 +239,27 @@ func (a *App) SvcAction(id, action, unit string) (desktop.SvcResult, error) {
 // SvcClose closes the services tool.
 func (a *App) SvcClose(id string) { a.mgr.SvcClose(id) }
 
+// DiskOpen opens the disk tool and reads the layout.
+func (a *App) DiskOpen(id string) (sysinfo.DiskLayout, error) { return a.mgr.DiskOpen(id) }
+
+// DiskRescan rereads a disk's size ("" looks for new disks).
+func (a *App) DiskRescan(id, name string) (sysinfo.DiskLayout, error) {
+	return a.mgr.DiskRescan(id, name)
+}
+
+// DiskPlan works out growing a device by addMiB (0: as far as it goes).
+func (a *App) DiskPlan(id, target string, addMiB int64) (sysinfo.GrowPlan, error) {
+	return a.mgr.DiskPlan(id, target, addMiB)
+}
+
+// DiskStep runs one step of the plan DiskPlan last gave.
+func (a *App) DiskStep(id, planID string, i int) (desktop.DiskStepResult, error) {
+	return a.mgr.DiskStep(id, planID, i)
+}
+
+// DiskClose closes the disk tool.
+func (a *App) DiskClose(id string) { a.mgr.DiskClose(id) }
+
 // SaveText asks where to save text, such as a log, and writes it there.
 // It returns the path, or "" when the person cancelled.
 func (a *App) SaveText(name, text string) (string, error) {

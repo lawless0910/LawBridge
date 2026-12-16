@@ -738,6 +738,90 @@
     $('side-tab-servers').click();
   });
 
+  test('disk tool shows the layout, grows an LV step by step, rescans a disk', async () => {
+    const id = T.lastTab;
+    $('side-tab-tools').click();
+    ok(!$('tool-disk').disabled, 'usable on a connected tab');
+    $('tool-disk').click();
+    const item = (k) => $('disk-list').querySelector(`[data-key="${k}"]`);
+    await until(() => $('disk-dialog').open && item('b:dm-0'), 'layout');
+    eq(calls('DiskOpen')[0].args, [id], 'DiskOpen args');
+    ok(item('b:sda') && item('b:sda3') && item('vg:ubuntu-vg') && item('x:fstab') && !item('b:loop0'), 'disks, the VG and fstab; snap loops hidden');
+    ok(item('b:dm-0').classList.contains('sel'), 'opens at the device holding /');
+    ok(item('b:sda3').textContent.includes('phía sau trống 10 GB') && item('b:dm-0').textContent.includes('92% đầy'), 'free space and a full / tagged');
+    const main = $('disk-main');
+    ok(main.textContent.includes('/dev/mapper/ubuntu--vg-ubuntu--lv') && main.querySelector('.dk-use .err') && main.textContent.includes('/ (ext4, defaults)'),
+      'LV detail with usage and its fstab line: ' + main.textContent);
+
+    // Grow it all: the plan comes from Go, shown before anything runs.
+    $('disk-grow-open').click();
+    await until(() => $('disk-grow').open && $('disk-grow-body').querySelectorAll('.dk-step').length === 4, 'plan');
+    eq(calls('DiskPlan')[0].args, [id, 'dm-0', 0], 'plan everything');
+    const body = $('disk-grow-body');
+    ok(body.textContent.includes('growpart /dev/sda 3') && body.textContent.includes('khoảng 39 GB') && body.querySelector('.dk-note'), 'commands, the new size and notes');
+    eq($('disk-grow-run').textContent, 'Chạy 4 lệnh', 'run button');
+    eq(calls('DiskStep').length, 0, 'nothing ran yet');
+
+    // A set amount plans again.
+    body.querySelector('input[value="some"]').click();
+    await until(() => !$('disk-grow-gib').disabled, 'amount field');
+    $('disk-grow-gib').value = '2';
+    $('disk-grow-gib').dispatchEvent(new Event('input'));
+    key($('disk-grow-gib'), { key: 'Enter' });
+    await until(() => calls('DiskPlan').length === 2 && $('disk-grow-body').querySelectorAll('.dk-step').length === 2, 'replanned');
+    eq(calls('DiskPlan')[1].args, [id, 'dm-0', 2048], '2 GB in MiB');
+    ok($('disk-grow').open, 'Enter did not close the dialog');
+
+    // A failed step stops the plan.
+    T.diskFailAt = 0;
+    $('disk-grow-run').click();
+    await until(() => $('disk-grow-run').textContent === 'Đóng', 'stopped');
+    eq(calls('DiskStep').map((c) => c.args[2]), [0], 'only the failed step ran');
+    const st = [...$('disk-grow-body').querySelectorAll('.dk-step')].map((s) => s.className);
+    eq(st, ['dk-step fail', 'dk-step skip'], 'marks');
+    ok($('disk-grow-body').textContent.includes('Insufficient free space') && $('disk-grow-status').classList.contains('err'), 'the error shown');
+    await until(() => calls('DiskOpen').length === 2, 'layout read again');
+    $('disk-grow-run').click();
+    await until(() => !$('disk-grow').open, 'closed');
+
+    // All of it, every step in order.
+    T.diskFailAt = -1;
+    $('disk-grow-open').click();
+    await until(() => $('disk-grow').open && $('disk-grow-body').querySelectorAll('.dk-step').length === 4, 'plan again');
+    const plan = calls('DiskPlan').at(-1);
+    eq(plan.args[2], 0, 'a new dialog plans everything');
+    $('disk-grow-run').click();
+    await until(() => $('disk-grow-run').textContent === 'Đóng' && /^Xong/.test($('disk-grow-status').textContent), 'done');
+    eq(calls('DiskStep').slice(1).map((c) => c.args[2]), [0, 1, 2, 3], 'steps in order');
+    ok(calls('DiskStep').slice(1).every((c) => c.args[1] === T.diskPlan.id), 'of the plan shown');
+    ok([...$('disk-grow-body').querySelectorAll('.dk-step')].every((s) => s.classList.contains('ok')), 'all ticked');
+    $('disk-grow-run').click();
+    await until(() => !$('disk-grow').open, 'closed');
+
+    // No room: the reason, and nothing to run.
+    item('b:sda2').click();
+    $('disk-grow-open').click();
+    await until(() => $('disk-grow-body').querySelector('.net-warn'), 'refused');
+    ok($('disk-grow-body').textContent.includes('không còn chỗ trống') && $('disk-grow-run').disabled, 'reason, run off');
+    $('disk-grow-cancel').click();
+    await until(() => !$('disk-grow').open, 'cancelled');
+
+    // A disk grown in the hypervisor: rescan.
+    item('b:sda').click();
+    await until(() => $('disk-rescan'), 'rescan button');
+    $('disk-rescan').click();
+    await until(() => calls('DiskRescan').length === 1 && $('disk-status').textContent.includes('40 GB → 50 GB'), 'rescanned');
+    eq(calls('DiskRescan')[0].args, [id, 'sda'], 'DiskRescan args');
+    $('disk-scan').click();
+    await until(() => calls('DiskRescan').length === 2 && $('disk-status').textContent === 'Không thấy disk mới.', 'scanned');
+
+    item('vg:ubuntu-vg').click();
+    ok($('disk-main').textContent.includes('Physical volume') && $('disk-main').textContent.includes('ubuntu-lv'), 'VG view');
+    $('disk-dialog').close();
+    await until(() => calls('DiskClose').length === 1, 'DiskClose');
+    $('side-tab-servers').click();
+  });
+
   test('a folder refused for lack of permission opens as root after sudo', async () => {
     const id = T.lastTab;
     $('side-tab-files').click();
