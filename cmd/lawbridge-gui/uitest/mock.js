@@ -53,6 +53,8 @@
     states: {}, // tab id -> last tab:state emitted
     scripts: [{ id: 'sc1', name: 'disk', body: 'df -h /', sudo: false }],
     logMore: [], // what the next SvcLog with a cursor returns
+    tunnels: [], // saved tunnels
+    tunRunning: {}, // tab id -> running tunnels
     time: { // what TimeOpen returns: a server 5 minutes slow with chrony running
       init: 'systemd', hostname: 'web01', static: 'web01', fqdn: 'web01.corp.local', hosts: ['127.0.1.1 web01.corp.local web01'],
       timezone: 'Etc/UTC', now: Math.floor(Date.now() / 1000) - 300, local: '', skew: -300,
@@ -362,6 +364,37 @@
       return { ok: true, output: 'done ' + c.action, state: JSON.parse(JSON.stringify(x)) };
     },
     TimeClose: async (...a) => record('TimeClose', ...a),
+    ListTunnels: async (sid) => {
+      record('ListTunnels', sid);
+      return JSON.parse(JSON.stringify(T.tunnels.filter((t) => t.session_id === sid).sort((a, b) => a.port - b.port)));
+    },
+    SaveTunnel: async (t) => {
+      record('SaveTunnel', JSON.parse(JSON.stringify(t)));
+      if (T.tunnels.some((x) => x.id !== t.id && x.session_id === t.session_id && x.port === t.port)) throw new Error(`server này đã có tunnel ở cổng ${t.port}`);
+      const saved = Object.assign({}, t, { id: t.id || 'tu' + (++n) });
+      const i = T.tunnels.findIndex((x) => x.id === saved.id);
+      if (i >= 0) T.tunnels[i] = saved; else T.tunnels.push(saved);
+      return JSON.parse(JSON.stringify(saved));
+    },
+    DeleteTunnel: async (id) => {
+      record('DeleteTunnel', id);
+      T.tunnels = T.tunnels.filter((x) => x.id !== id);
+    },
+    TunnelStart: async (tab, s) => {
+      record('TunnelStart', tab, JSON.parse(JSON.stringify(s)));
+      const l = T.tunRunning[tab] || (T.tunRunning[tab] = []);
+      if (s.port && l.some((x) => x.port === s.port)) throw new Error(`không mở được cổng ${s.port} trên máy này`);
+      const x = Object.assign({}, s, { id: s.id || 'rt' + (++n), conns: 0, total: 0, in: 0, out: 0, failed: 0, last_error: '', since: Date.now() });
+      x.port = s.port || 50000 + n;
+      x.addr = '127.0.0.1:' + x.port;
+      l.push(x);
+      return JSON.parse(JSON.stringify(x));
+    },
+    TunnelStop: async (tab, id) => {
+      record('TunnelStop', tab, id);
+      T.tunRunning[tab] = (T.tunRunning[tab] || []).filter((x) => x.id !== id);
+    },
+    TunnelList: async (tab) => JSON.parse(JSON.stringify(T.tunRunning[tab] || [])),
     SaveText: async (name, text) => {
       record('SaveText', name, text);
       return 'C:\\Users\\me\\Downloads\\' + name;

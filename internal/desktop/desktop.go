@@ -280,6 +280,7 @@ func (m *Manager) Retarget(id string, req ConnectRequest) (TabState, error) {
 	m.prompts.cancelTab(id)
 	t.flow.reset()
 	go func() {
+		t.stopTunnels() // they were the other server's
 		t.stopInternet()
 		if sh != nil {
 			sh.Close()

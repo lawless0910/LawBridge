@@ -288,6 +288,8 @@
   // state events show the new name and the connection as it goes.
   async function retargetTab(tab, req) {
     await api().Retarget(tab.id, req);
+    tunCount(tab, []); // Go stopped them: they went to the other server
+    tab.tunAuto = ''; // the saved ones start again on the new connection
     tab.req = req;
     tab.files = null; // another server, perhaps: start at its home folder
     if (S.active === tab.id) tab.term.focus();
@@ -525,6 +527,10 @@
       return;
     }
     tab.state = s;
+    if (s.state === 'connected' && s.session_id && tab.tunAuto !== s.session_id) {
+      tab.tunAuto = s.session_id; // once per server: running tunnels outlive a reconnect
+      autoTunnels(tab);
+    }
     renderTabs();
     if (S.active === s.id) updateStatus();
   }
@@ -1669,6 +1675,7 @@
     $('tool-nc').disabled = !ok;
     $('tool-disk').disabled = !ok;
     $('tool-time').disabled = !ok;
+    $('tool-tun').disabled = !ok;
     $('tools-msg').hidden = ok;
     $('tools-msg').textContent = t ? 'Tab này chưa kết nối.' : 'Mở một tab SSH để dùng công cụ.';
   }
@@ -4185,6 +4192,254 @@
     $('time-dialog').addEventListener('cancel', (e) => { if (TM.busy) e.preventDefault(); });
   }
 
+  // ------------------------------------------------------------- SSH tunnels
+  // Local forwards and SOCKS proxies on a tab's connection, on 127.0.0.1
+  // only (desktop/tunnel.go). Saved ones belong to a saved server and can
+  // start by themselves when it connects.
+  const TN = { tab: null, running: [], saved: [], timer: 0, busy: false };
+
+  const tunWhere = (x) => x.kind === 'socks' ? 'SOCKS proxy' : `→ ${x.host.includes(':') ? '[' + x.host + ']' : x.host}:${x.host_port}`;
+
+  function tunStatus(text, err) {
+    $('tun-status').textContent = text;
+    $('tun-status').classList.toggle('err', !!err);
+  }
+
+  // tunCount notes how many tunnels a tab runs, for the status bar.
+  function tunCount(tab, list) {
+    tab.tunnels = list.length;
+    if (S.active === tab.id) updateTun();
+  }
+
+  function updateTun() {
+    const tab = S.tabs.get(S.active);
+    const n = tab ? tab.tunnels || 0 : 0;
+    $('status-tun').hidden = !n;
+    $('status-tun-text').textContent = `Tunnel: ${n}`;
+  }
+
+  // autoTunnels starts a saved server's tunnels marked to start by
+  // themselves, once per tab: they outlive a reconnect.
+  async function autoTunnels(tab) {
+    let list;
+    try {
+      list = (await api().ListTunnels(tab.state.session_id)).filter((t) => t.auto);
+    } catch (e) {
+      return toast('Không đọc được tunnel đã lưu: ' + errText(e), true);
+    }
+    if (!list.length) return;
+    const bad = [];
+    for (const t of list) {
+      try {
+        await api().TunnelStart(tab.id, tunSpec(t));
+      } catch (e) {
+        bad.push(`${t.name || t.port}: ${errText(e)}`);
+      }
+    }
+    try { tunCount(tab, await api().TunnelList(tab.id)); } catch (_) { /* tab gone */ }
+    if (bad.length) toast('Tunnel không bật được: ' + bad.join('; '), true);
+    else toast(`Đã bật ${list.length} tunnel của ${tab.state.title}.`);
+    if (TN.tab === tab) loadTun();
+  }
+
+  const tunSpec = (t) => ({ id: t.id || '', name: t.name || '', kind: t.kind, port: t.port || 0, host: t.host || '', host_port: t.host_port || 0 });
+
+  function openTun() {
+    const tab = S.tabs.get(S.active);
+    if (!tab) return; // a closed tab's tunnels still run and can be stopped
+    Object.assign(TN, { tab, running: [], saved: [], busy: false });
+    $('tun-sub').textContent = tab.state.target;
+    const saved = !!tab.state.session_id;
+    $('tun-saved-wrap').hidden = !saved;
+    $('tun-save-f').hidden = $('tun-auto-f').hidden = !saved;
+    $('tun-save').checked = false;
+    $('tun-auto').checked = false;
+    $('tun-auto').disabled = true;
+    tunStatus('');
+    renderTunKind();
+    const d = $('tun-dialog');
+    d.returnValue = '';
+    d.showModal();
+    clearInterval(TN.timer);
+    TN.timer = setInterval(() => loadTun(true), 1500);
+    closed(d).then(() => {
+      clearInterval(TN.timer);
+      if (TN.tab === tab) TN.tab = null;
+    });
+    loadTun();
+    $('tun-port').focus();
+  }
+
+  async function loadTun(quiet) {
+    const tab = TN.tab;
+    if (!tab) return;
+    try {
+      const [running, saved] = await Promise.all([
+        api().TunnelList(tab.id),
+        tab.state.session_id && !quiet ? api().ListTunnels(tab.state.session_id) : Promise.resolve(null),
+      ]);
+      if (TN.tab !== tab) return;
+      TN.running = running;
+      if (saved) TN.saved = saved;
+      tunCount(tab, running);
+      renderTun();
+    } catch (e) {
+      if (TN.tab === tab && !quiet) tunStatus(errText(e), true);
+    }
+  }
+
+  function renderTunKind() {
+    const local = $('tun-kind').value === 'local';
+    for (const el of document.querySelectorAll('#tun-form .tun-target')) el.hidden = !local;
+  }
+
+  function renderTun() {
+    const run = $('tun-running');
+    if (!TN.running.length) run.replaceChildren(h('div', { class: 'tun-empty', text: 'Chưa có tunnel nào chạy trên tab này.' }));
+    else {
+      run.replaceChildren(...TN.running.map((x) => h('div', { class: 'tun-row' + (x.last_error ? ' bad' : ''), 'data-id': x.id },
+        h('span', { class: 'tun-kindtag ' + x.kind, text: x.kind === 'socks' ? 'SOCKS' : '-L' }),
+        h('span', { class: 'tun-main' },
+          h('b', { class: 'mono', text: x.addr }),
+          h('span', { class: 'tun-to', text: ' ' + tunWhere(x) + (x.name ? ' · ' + x.name : '') }),
+          h('span', { class: 'tun-stats', text: `${x.conns} kết nối đang mở · ${x.total} từ lúc bật · ↓ ${fmtSize(x.in)} ↑ ${fmtSize(x.out)}` }),
+          x.last_error ? h('span', { class: 'tun-err', text: `Lỗi gần nhất (${x.failed} lần): ${x.last_error}` }) : null),
+        h('button', { class: 'btn btn-ghost tm-small', type: 'button', title: 'Chép địa chỉ', onclick: () => copyTun(x), text: 'Chép' }),
+        h('button', { class: 'btn btn-ghost tm-small', type: 'button', 'data-act': 'stop', onclick: () => stopTun(x), text: 'Dừng' }))));
+    }
+    if (!TN.tab || !TN.tab.state.session_id) return;
+    const sv = $('tun-saved');
+    if (!TN.saved.length) {
+      sv.replaceChildren(h('div', { class: 'tun-empty', text: 'Chưa lưu tunnel nào: tick "Lưu cho server này" khi bật tunnel mới.' }));
+      return;
+    }
+    const on = new Set(TN.running.map((x) => x.id));
+    sv.replaceChildren(...TN.saved.map((t) => {
+      const auto = h('input', { type: 'checkbox', checked: t.auto, onchange: (e) => saveTunAuto(t, e.target.checked) });
+      return h('div', { class: 'tun-row', 'data-id': t.id },
+        h('span', { class: 'tun-kindtag ' + t.kind, text: t.kind === 'socks' ? 'SOCKS' : '-L' }),
+        h('span', { class: 'tun-main' },
+          h('b', { class: 'mono', text: '127.0.0.1:' + t.port }),
+          h('span', { class: 'tun-to', text: ' ' + tunWhere(t) + (t.name ? ' · ' + t.name : '') })),
+        h('label', { class: 'svc-follow', title: 'Bật tunnel này mỗi khi server kết nối' }, auto, ' Tự bật'),
+        on.has(t.id) ? h('span', { class: 'tun-on', text: 'đang chạy' })
+          : h('button', { class: 'btn btn-ghost tm-small', type: 'button', 'data-act': 'start', onclick: () => startTun(tunSpec(t)), text: 'Bật' }),
+        h('button', { class: 'btn btn-ghost tm-small', type: 'button', 'data-act': 'delete', onclick: () => deleteTun(t), text: 'Xoá' }));
+    }));
+  }
+
+  async function copyTun(x) {
+    const text = x.kind === 'socks' ? 'socks5://' + x.addr : x.addr;
+    try {
+      if ((await rt().ClipboardSetText(text)) === false) throw new Error('clipboard');
+      toast('Đã chép ' + text);
+    } catch (_) {
+      toast('Không chép được', true);
+    }
+  }
+
+  async function startTun(spec) {
+    const tab = TN.tab;
+    if (!tab || TN.busy) return false;
+    TN.busy = true;
+    tunStatus('Đang bật…');
+    try {
+      const x = await api().TunnelStart(tab.id, spec);
+      if (TN.tab !== tab) return true;
+      tunStatus(`Đã bật: ${x.addr} ${tunWhere(x)}.`);
+      await loadTun(true);
+      return true;
+    } catch (e) {
+      if (TN.tab === tab) tunStatus(errText(e), true);
+      return false;
+    } finally {
+      TN.busy = false;
+    }
+  }
+
+  async function stopTun(x) {
+    const tab = TN.tab;
+    if (!tab) return;
+    if (x.conns > 0 && !await confirmDialog(`Dừng tunnel ${x.addr}?`, `Đang có ${x.conns} kết nối qua tunnel này; chúng sẽ bị cắt.`, 'Dừng', true)) return;
+    try {
+      await api().TunnelStop(tab.id, x.id);
+      if (TN.tab === tab) tunStatus(`Đã dừng ${x.addr}.`);
+    } catch (e) {
+      if (TN.tab === tab) tunStatus(errText(e), true);
+    }
+    loadTun(true);
+  }
+
+  async function saveTunAuto(t, auto) {
+    try {
+      const s = await api().SaveTunnel(Object.assign({}, t, { auto }));
+      Object.assign(t, s);
+      tunStatus(auto ? `Tunnel ${t.port} sẽ tự bật khi kết nối.` : `Tunnel ${t.port} không tự bật nữa.`);
+    } catch (e) {
+      tunStatus(errText(e), true);
+      loadTun();
+    }
+  }
+
+  async function deleteTun(t) {
+    if (!await confirmDialog(`Xoá tunnel đã lưu 127.0.0.1:${t.port}?`, 'Tunnel đang chạy (nếu có) vẫn chạy tới khi dừng hoặc đóng tab.', 'Xoá', true)) return;
+    try {
+      await api().DeleteTunnel(t.id);
+      tunStatus('Đã xoá.');
+    } catch (e) {
+      tunStatus(errText(e), true);
+    }
+    loadTun();
+  }
+
+  const tunPort = (v, what, empty) => {
+    v = v.trim();
+    if (!v && empty) return 0;
+    if (!/^\d{1,5}$/.test(v) || +v < 1 || +v > 65535) throw new Error(`${what} phải là số từ 1 tới 65535.`);
+    return +v;
+  };
+
+  async function newTun() {
+    const tab = TN.tab;
+    if (!tab || TN.busy) return;
+    const kind = $('tun-kind').value;
+    let spec;
+    try {
+      spec = { id: '', name: $('tun-name').value.trim(), kind, port: tunPort($('tun-port').value, 'Cổng trên máy này', true), host: '', host_port: 0 };
+      if (kind === 'local') {
+        spec.host = $('tun-host').value.trim();
+        if (!spec.host) throw new Error('Nhập máy đích (như server thấy, ví dụ 127.0.0.1).');
+        spec.host_port = tunPort($('tun-hostport').value, 'Cổng đích');
+      }
+      if ($('tun-save').checked && !spec.port) throw new Error('Tunnel lưu lại cần cổng cố định trên máy này.');
+    } catch (e) {
+      return tunStatus(e.message, true);
+    }
+    if ($('tun-save').checked && tab.state.session_id) {
+      try {
+        const t = await api().SaveTunnel(Object.assign({ session_id: tab.state.session_id, auto: $('tun-auto').checked }, spec));
+        spec.id = t.id;
+      } catch (e) {
+        return tunStatus(errText(e), true);
+      }
+      loadTun();
+    }
+    if (await startTun(spec)) {
+      for (const id of ['tun-port', 'tun-hostport', 'tun-name']) $(id).value = '';
+    }
+  }
+
+  function bindTun() {
+    $('tool-tun').addEventListener('click', openTun);
+    $('status-tun').addEventListener('click', openTun);
+    $('tun-kind').addEventListener('change', renderTunKind);
+    $('tun-start').addEventListener('click', newTun);
+    $('tun-save').addEventListener('change', (e) => { $('tun-auto').disabled = !e.target.checked; if (!e.target.checked) $('tun-auto').checked = false; });
+    for (const id of ['tun-port', 'tun-host', 'tun-hostport', 'tun-name']) {
+      $(id).addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); newTun(); } });
+    }
+  }
+
   // ------------------------------------------------------------- status bar
   const STATE_TEXT = {
     connecting: (s) => `Đang kết nối tới ${s.target}…`,
@@ -4202,6 +4457,7 @@
     $('status-key').title = s && s.server_version ? s.server_version : '';
     $('status-size').textContent = tab ? `${tab.term.cols}×${tab.term.rows}` : '';
     updateNet();
+    updateTun();
     updateUptime();
     syncFiles();
     renderTools();
@@ -4405,6 +4661,7 @@
     bindNetCheck();
     bindDisk();
     bindTime();
+    bindTun();
     toggleSidebar(pref('lb.sidebarHidden') === '1');
     renderTargetHistory();
     renderQuickKey();

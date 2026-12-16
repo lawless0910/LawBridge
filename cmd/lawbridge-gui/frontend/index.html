@@ -55,6 +55,7 @@
     <symbol id="i-disk" viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="10" rx="1.6" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M2 9.4h12" stroke="currentColor" stroke-width="1.2"/><circle cx="11.4" cy="11.2" r=".8" fill="currentColor"/><path d="M4.4 11.2h3.6" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></symbol>
     <symbol id="i-probe" viewBox="0 0 16 16"><circle cx="8" cy="8" r="1.4" fill="currentColor"/><path d="M5.2 10.8a4 4 0 0 1 0-5.6M10.8 5.2a4 4 0 0 1 0 5.6M3.1 12.9a7 7 0 0 1 0-9.8M12.9 3.1a7 7 0 0 1 0 9.8" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></symbol>
     <symbol id="i-clock" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 4.6V8l2.4 1.6" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+    <symbol id="i-tunnel" viewBox="0 0 16 16"><path d="M2 13V8a6 6 0 0 1 12 0v5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><path d="M5.2 13V8.4a2.8 2.8 0 0 1 5.6 0V13" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><path d="M1.5 13h13" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></symbol>
     <symbol id="i-copy" viewBox="0 0 16 16"><rect x="5.2" y="5.2" width="8.4" height="8.4" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M10.8 5.2V3.6c0-.7-.5-1.2-1.2-1.2H3.6c-.7 0-1.2.5-1.2 1.2v6c0 .7.5 1.2 1.2 1.2h1.6" fill="none" stroke="currentColor" stroke-width="1.2"/></symbol>
   </defs>
 </svg>
@@ -177,6 +178,10 @@
           <svg class="ico tool-ico" aria-hidden="true"><use href="#i-clock"/></svg>
           <span class="tool-text"><b>Tên máy &amp; thời gian</b><span>Hostname, múi giờ, giờ server lệch bao nhiêu, đồng bộ giờ NTP và máy chủ NTP riêng</span></span>
         </button>
+        <button class="tool-card" id="tool-tun" type="button">
+          <svg class="ico tool-ico" aria-hidden="true"><use href="#i-tunnel"/></svg>
+          <span class="tool-text"><b>SSH tunnel</b><span>Mở cổng trên máy này tới dịch vụ sau server (-L), hoặc SOCKS proxy đi qua server (-D); lưu và tự bật theo server</span></span>
+        </button>
       </div>
       <p class="files-msg" id="tools-msg" hidden></p>
     </div>
@@ -244,6 +249,7 @@
     <span class="status-state"><span class="dot" id="status-dot"></span><span id="status-text">Chưa có phiên nào</span></span>
     <span class="status-key mono" id="status-key"></span>
     <span class="status-spacer"></span>
+    <button class="status-net" id="status-tun" type="button" hidden title="Tunnel đang chạy trên tab này"><svg class="ico" aria-hidden="true"><use href="#i-tunnel"/></svg><span id="status-tun-text"></span></button>
     <button class="status-net" id="status-net" type="button" hidden><svg class="ico" aria-hidden="true"><use href="#i-globe"/></svg><span id="status-net-text"></span></button>
     <span class="status-item" id="status-uptime"></span>
     <span class="status-item mono" id="status-size"></span>
@@ -555,6 +561,49 @@
     <div class="hl-body" id="time-body"></div>
     <footer class="dialog-foot">
       <span class="net-status" id="time-status"></span>
+    </footer>
+  </form>
+</dialog>
+
+<dialog class="dialog dialog-xl" id="tun-dialog" aria-labelledby="tun-title">
+  <form method="dialog" autocomplete="off">
+    <header class="dialog-head">
+      <svg class="dialog-ico" aria-hidden="true"><use href="#i-tunnel"/></svg>
+      <div class="net-title">
+        <h2 id="tun-title">SSH tunnel</h2>
+        <p class="dialog-sub" id="tun-sub"></p>
+      </div>
+      <button class="btn btn-ghost btn-square" value="close" formnovalidate title="Đóng" aria-label="Đóng"><svg class="ico"><use href="#i-x"/></svg></button>
+    </header>
+    <div class="hl-body" id="tun-body">
+      <h4>Đang chạy</h4>
+      <div class="tun-list" id="tun-running"></div>
+      <div id="tun-saved-wrap">
+        <h4>Đã lưu cho server này</h4>
+        <div class="tun-list" id="tun-saved"></div>
+      </div>
+      <h4>Tunnel mới</h4>
+      <div class="tun-form" id="tun-form">
+        <label class="field tun-kind"><span>Loại</span>
+          <select class="input" id="tun-kind">
+            <option value="local">Chuyển cổng (-L): cổng máy này → máy đích, đi qua server</option>
+            <option value="socks">SOCKS proxy (-D): trình duyệt, ứng dụng đi ra qua server</option>
+          </select>
+        </label>
+        <label class="field"><span>Cổng trên máy này</span><input class="input mono" id="tun-port" inputmode="numeric" placeholder="để trống: tự chọn"></label>
+        <label class="field tun-target"><span>Máy đích (như server thấy)</span><input class="input mono" id="tun-host" spellcheck="false" value="127.0.0.1" placeholder="127.0.0.1, 10.0.0.5, db.local"></label>
+        <label class="field tun-target"><span>Cổng đích</span><input class="input mono" id="tun-hostport" inputmode="numeric" placeholder="ví dụ 5432"></label>
+        <label class="field"><span>Tên (tuỳ chọn)</span><input class="input" id="tun-name" maxlength="60" placeholder="ví dụ PostgreSQL"></label>
+        <div class="tun-checks">
+          <label class="svc-follow" id="tun-save-f"><input type="checkbox" id="tun-save"> Lưu cho server này</label>
+          <label class="svc-follow" id="tun-auto-f"><input type="checkbox" id="tun-auto"> Tự bật mỗi khi kết nối</label>
+          <button class="btn btn-primary" type="button" id="tun-start">Bật tunnel</button>
+        </div>
+      </div>
+      <p class="tm-hint">Cổng chỉ mở trên 127.0.0.1 của máy này: máy khác trong mạng không dùng được. Tunnel chạy tới khi đóng tab hoặc bấm Dừng; mất kết nối rồi nối lại thì tunnel dùng kết nối mới. Server phải cho phép chuyển cổng (AllowTcpForwarding, mặc định là có).</p>
+    </div>
+    <footer class="dialog-foot">
+      <span class="net-status" id="tun-status"></span>
     </footer>
   </form>
 </dialog>

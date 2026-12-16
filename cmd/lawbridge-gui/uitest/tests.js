@@ -888,6 +888,98 @@
     $('side-tab-servers').click();
   });
 
+  test('SSH tunnels: saved ones start on connect, new ones start and save, stop asks when in use', async () => {
+    T.tunnels.push(
+      { id: 'tu-pg', session_id: 's2', name: 'pg', kind: 'local', port: 15432, host: '10.0.0.5', host_port: 5432, auto: true },
+      { id: 'tu-sx', session_id: 's2', name: '', kind: 'socks', port: 1080, auto: false });
+    $('side-tab-servers').click();
+    const beta = [...$('session-list').children].find((r) => r.textContent.includes('beta'));
+    beta.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    await until(() => calls('Connect').at(-1).args[0].session_id === 's2', 'connect beta');
+    const id = T.lastTab;
+    await sleep(10);
+    T.emit('tab:state', { id, title: 'beta', target: 'admin@fd00::25', session_id: 's2', state: 'connected', internet: { state: '' } });
+    await until(() => !$('status-tun').hidden, 'auto tunnel on');
+    eq(calls('TunnelStart').map((c) => c.args), [[id, { id: 'tu-pg', name: 'pg', kind: 'local', port: 15432, host: '10.0.0.5', host_port: 5432 }]], 'only the auto one');
+    eq($('status-tun-text').textContent, 'Tunnel: 1', 'status bar');
+    T.emit('tab:state', { id, title: 'beta', target: 'admin@fd00::25', session_id: 's2', state: 'connected', internet: { state: '' } });
+    await sleep(20);
+    eq(calls('TunnelStart').length, 1, 'not again on the next state');
+
+    $('status-tun').click();
+    await until(() => $('tun-dialog').open && $('tun-saved').querySelectorAll('.tun-row').length === 2 && $('tun-running').querySelector('.tun-row'), 'dialog');
+    ok($('tun-running').textContent.includes('127.0.0.1:15432') && $('tun-running').textContent.includes('→ 10.0.0.5:5432 · pg'), 'running row: ' + $('tun-running').textContent);
+    const savedRow = (tid) => $('tun-saved').querySelector(`[data-id="${tid}"]`);
+    ok(savedRow('tu-pg').textContent.includes('đang chạy') && savedRow('tu-sx').querySelector('[data-act="start"]'), 'saved rows');
+    ok(!$('tun-saved-wrap').hidden && !$('tun-save-f').hidden && $('tun-auto').disabled, 'save options for a saved server');
+
+    // A saved one by hand.
+    savedRow('tu-sx').querySelector('[data-act="start"]').click();
+    await until(() => $('tun-running').querySelectorAll('.tun-row').length === 2, 'socks on');
+    eq(calls('TunnelStart').at(-1).args[1], { id: 'tu-sx', name: '', kind: 'socks', port: 1080, host: '', host_port: 0 }, 'socks spec');
+    eq($('status-tun-text').textContent, 'Tunnel: 2', 'count');
+
+    // New: checked here first.
+    $('tun-kind').value = 'local';
+    $('tun-kind').dispatchEvent(new Event('change'));
+    $('tun-hostport').value = 'abc';
+    $('tun-start').click();
+    ok($('tun-status').classList.contains('err') && $('tun-status').textContent.includes('Cổng đích'), 'bad port');
+    $('tun-hostport').value = '3306';
+    $('tun-name').value = 'mysql';
+    $('tun-save').click();
+    ok(!$('tun-auto').disabled, 'auto offered once saving');
+    $('tun-auto').click();
+    $('tun-start').click();
+    ok($('tun-status').textContent.includes('cổng cố định'), 'saved tunnels need a fixed port');
+    $('tun-port').value = '13306';
+    key($('tun-port'), { key: 'Enter' });
+    await until(() => $('tun-running').querySelectorAll('.tun-row').length === 3, 'new on');
+    eq(calls('SaveTunnel').at(-1).args[0], { session_id: 's2', auto: true, id: '', name: 'mysql', kind: 'local', port: 13306, host: '127.0.0.1', host_port: 3306 }, 'saved');
+    const started = calls('TunnelStart').at(-1).args[1];
+    ok(started.id && started.id === T.tunnels.at(-1).id && started.port === 13306, 'started as the saved one');
+    ok($('tun-port').value === '' && $('tun-name').value === '', 'form cleared');
+    await until(() => $('tun-saved').querySelectorAll('.tun-row').length === 3, 'saved list');
+
+    // SOCKS on a port picked by Go, not saved.
+    $('tun-save').click();
+    $('tun-kind').value = 'socks';
+    $('tun-kind').dispatchEvent(new Event('change'));
+    ok([...document.querySelectorAll('#tun-form .tun-target')].every((e) => e.hidden), 'no target for SOCKS');
+    $('tun-start').click();
+    await until(() => $('tun-running').querySelectorAll('.tun-row').length === 4, 'socks 2 on');
+    eq(calls('TunnelStart').at(-1).args[1], { id: '', name: '', kind: 'socks', port: 0, host: '', host_port: 0 }, 'free port');
+    eq(calls('SaveTunnel').length, 1, 'not saved');
+
+    // A port in use is reported.
+    $('tun-port').value = '15432';
+    $('tun-start').click();
+    await until(() => $('tun-status').classList.contains('err') && $('tun-status').textContent.includes('15432'), 'busy port');
+
+    // Stop: asks when connections are open.
+    T.tunRunning[id].find((x) => x.id === 'tu-pg').conns = 2;
+    await until(() => $('tun-running').textContent.includes('2 kết nối đang mở'), 'polled');
+    $('tun-running').querySelector('[data-id="tu-pg"] [data-act="stop"]').click();
+    await until(() => $('confirm-dialog').open, 'asked');
+    $('confirm-dialog').close('ok');
+    await until(() => !$('tun-running').querySelector('[data-id="tu-pg"]'), 'stopped');
+    eq(calls('TunnelStop').at(-1).args, [id, 'tu-pg'], 'stop args');
+
+    // Auto off, then delete a saved one.
+    savedRow('tu-pg').querySelector('input[type="checkbox"]').click();
+    await until(() => calls('SaveTunnel').length === 2, 'auto saved');
+    eq(calls('SaveTunnel').at(-1).args[0].auto, false, 'auto off');
+    savedRow('tu-sx').querySelector('[data-act="delete"]').click();
+    await until(() => $('confirm-dialog').open, 'delete asked');
+    $('confirm-dialog').close('ok');
+    await until(() => !savedRow('tu-sx'), 'deleted');
+    eq(calls('DeleteTunnel').at(-1).args, ['tu-sx'], 'delete args');
+
+    $('tun-dialog').close();
+    eq($('status-tun-text').textContent, 'Tunnel: 3', 'count after');
+    $('side-tab-servers').click();
+  });
+
   test('a folder refused for lack of permission opens as root after sudo', async () => {
     const id = T.lastTab;
     $('side-tab-files').click();
@@ -1100,7 +1192,7 @@
       eq($('tabs').children.length, n - 1, 'tabs after one Ctrl+Shift+W');
       ids.push(calls('CloseTab').at(-1).args[0]);
     }
-    eq(ids.length, 6, 'tabs closed');
+    eq(ids.length, 7, 'tabs closed');
     ok(!$('welcome').hidden, 'welcome screen visible');
     eq($('status-text').textContent, 'Chưa có phiên nào', 'status');
     eq(document.querySelectorAll('.term').length, 0, 'terminals left behind');

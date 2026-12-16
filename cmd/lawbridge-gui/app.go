@@ -27,12 +27,13 @@ type App struct {
 	paths   appPaths
 	store   *store.Store
 	scripts *store.Scripts
+	tunnels *store.Tunnels
 	mgr     *desktop.Manager
 	audit   *audit.Writer // nil when the log could not be opened
 }
 
 func newApp(p appPaths) *App {
-	return &App{paths: p, store: store.New(p.Sessions), scripts: store.NewScripts(p.Scripts)}
+	return &App{paths: p, store: store.New(p.Sessions), scripts: store.NewScripts(p.Scripts), tunnels: store.NewTunnels(p.Tunnels)}
 }
 
 type wailsEmitter struct{ ctx context.Context }
@@ -124,8 +125,13 @@ func (a *App) ListSessions() ([]store.Session, error) { return a.store.List() }
 // SaveSession creates or updates a saved server.
 func (a *App) SaveSession(s store.Session) (store.Session, error) { return a.store.Save(s) }
 
-// DeleteSession removes a saved server.
-func (a *App) DeleteSession(id string) error { return a.store.Delete(id) }
+// DeleteSession removes a saved server and its saved tunnels.
+func (a *App) DeleteSession(id string) error {
+	if err := a.store.Delete(id); err != nil {
+		return err
+	}
+	return a.tunnels.DeleteSession(id)
+}
 
 // Connect opens a terminal tab.
 func (a *App) Connect(req desktop.ConnectRequest) (desktop.TabState, error) {
@@ -261,6 +267,26 @@ func (a *App) SaveScript(s store.Script) (store.Script, error) { return a.script
 
 // DeleteScript removes a saved script.
 func (a *App) DeleteScript(id string) error { return a.scripts.Delete(id) }
+
+// ListTunnels returns a saved server's saved tunnels.
+func (a *App) ListTunnels(sessionID string) ([]store.Tunnel, error) { return a.tunnels.List(sessionID) }
+
+// SaveTunnel creates or updates a saved tunnel.
+func (a *App) SaveTunnel(t store.Tunnel) (store.Tunnel, error) { return a.tunnels.Save(t) }
+
+// DeleteTunnel removes a saved tunnel.
+func (a *App) DeleteTunnel(id string) error { return a.tunnels.Delete(id) }
+
+// TunnelStart starts a tunnel on a tab's connection (127.0.0.1 only).
+func (a *App) TunnelStart(id string, s desktop.TunnelSpec) (desktop.TunnelInfo, error) {
+	return a.mgr.TunnelStart(id, s)
+}
+
+// TunnelStop stops a running tunnel.
+func (a *App) TunnelStop(id, tunnelID string) error { return a.mgr.TunnelStop(id, tunnelID) }
+
+// TunnelList lists a tab's running tunnels.
+func (a *App) TunnelList(id string) ([]desktop.TunnelInfo, error) { return a.mgr.TunnelList(id) }
 
 // DiskOpen opens the disk tool and reads the layout.
 func (a *App) DiskOpen(id string) (sysinfo.DiskLayout, error) { return a.mgr.DiskOpen(id) }
