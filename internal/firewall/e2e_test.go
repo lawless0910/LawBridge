@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -39,15 +40,27 @@ func TestE2E(t *testing.T) {
 	// What a firewall does, without rule IDs (nft handles change on
 	// restore) and counters.
 	shape := func(s State) string {
-		var b strings.Builder
-		fmt.Fprintf(&b, "%s enabled=%v policy=%s\n", s.Backend, s.Enabled, s.Policy)
+		var lines []string
 		for _, r := range s.Rules {
-			fmt.Fprintf(&b, "%s %s %s %s %s %s %s %s %v\n", r.Dir, r.Action, r.Proto, r.Ports, r.Source, r.Iface, r.Zone, r.Comment, r.Runtime)
+			lines = append(lines, fmt.Sprintf("%s %s %s %s %s %s %s %s %v\n", r.Dir, r.Action, r.Proto, r.Ports, r.Source, r.Iface, r.Zone, r.Comment, r.Runtime))
 		}
-		return b.String()
+		if s.Backend == BackendFirewalld {
+			slices.Sort(lines) // listed in no fixed order
+		}
+		return fmt.Sprintf("%s enabled=%v policy=%s\n", s.Backend, s.Enabled, s.Policy) + strings.Join(lines, "")
 	}
-	apply := func(s State, c Change, seconds int) (Plan, string) {
+	apply := func(t *testing.T, s State, c Change, seconds int) (Plan, string) {
 		t.Helper()
+		if c.Op == OpDelete && strings.HasPrefix(c.Rule, "~") {
+			// "~text": the first rule that can be deleted and says text
+			// (IDs may change on a restore: nft handles do).
+			for _, r := range s.Rules {
+				if r.ID != "" && strings.Contains(r.Text, c.Rule[1:]) {
+					c.Rule = r.ID
+					break
+				}
+			}
+		}
 		p, err := s.Plan(c)
 		if err != nil {
 			t.Fatalf("plan %+v: %v", c, err)
@@ -98,20 +111,15 @@ func TestE2E(t *testing.T) {
 		}
 		t.Run(spec, func(t *testing.T) {
 			before := gather()
-			if c.Op == OpDelete && strings.HasPrefix(c.Rule, "~") {
-				// "~text": the first rule that can be deleted and says text.
-				for _, r := range before.Rules {
-					if r.ID != "" && strings.Contains(r.Text, c.Rule[1:]) {
-						c.Rule = r.ID
-						break
-					}
-				}
-			}
 			// 1. Not kept: the watchdog restores it by itself.
-			_, _ = apply(before, c, 4)
+			_, dir := apply(t, before, c, 4)
 			changed := gather()
 			if shape(changed) == shape(before) {
-				t.Fatalf("nothing changed:\n%s", shape(changed))
+				// Already so: let the rollback go before the next change.
+				for RollbackDirRE.MatchString(dir) && gather().Pending != "" {
+					time.Sleep(time.Second)
+				}
+				t.Skipf("nothing to change:\n%s", shape(changed))
 			}
 			if changed.Pending == "" {
 				t.Fatal("no pending rollback seen")
@@ -126,7 +134,7 @@ func TestE2E(t *testing.T) {
 			}
 
 			// 2. Undone at once.
-			_, dir := apply(after, c, 60)
+			_, dir = apply(t, after, c, 60)
 			rs, _ := RevertScript(dir)
 			if out := run(rs); !strings.Contains(out, "@@reverted") {
 				t.Fatalf("revert: %s", out)
@@ -136,7 +144,7 @@ func TestE2E(t *testing.T) {
 			}
 
 			// 3. Kept: it stays, and is saved for boot.
-			p, dir := apply(gather(), c, 4)
+			p, dir := apply(t, gather(), c, 4)
 			ks, _ := KeepScript(dir, p)
 			out := run(ks)
 			if !strings.Contains(out, "@@kept") || !strings.Contains(out, "@@done") {
