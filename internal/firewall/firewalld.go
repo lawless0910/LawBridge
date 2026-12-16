@@ -205,7 +205,7 @@ func (s *State) parseFirewalld(sec map[string][]string) {
 		}
 		for _, src := range zone.Sources {
 			if zone.Target == "ACCEPT" {
-				s.Rules = append(s.Rules, Rule{Dir: "in", Action: ActAllow, Source: src, Zone: n,
+				s.Rules = append(s.Rules, Rule{ID: "fwd|" + n + "|source|" + src, Dir: "in", Action: ActAllow, Source: src, Zone: n,
 					Text: "source " + src + " (zone " + n + ", target ACCEPT)"})
 			}
 		}

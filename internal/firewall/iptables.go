@@ -75,65 +75,60 @@ func parseSave(lines []string) (map[string]string, []iptRule) {
 	return pol, rules
 }
 
-func (s *State) parseIptables(sec map[string][]string) ([]Rule, bool) {
-	v := first(sec["iptversion"])
-	s.iptNft = strings.Contains(v, "nf_tables")
+func (s *State) parseIptables(sec map[string][]string) view {
+	s.iptNft = strings.Contains(first(sec["iptversion"]), "nf_tables")
 	pol, rules := parseSave(sec["ipt"])
 	pol6, rules6 := parseSave(sec["ip6t"])
 	s.ipt6 = len(pol6) > 0 && s.HasTool("ip6tables")
-	on := false
-	var out []Rule
-	for chain := range pol {
-		if by := managedBy(chain); by != "" {
-			s.addManaged(by, "iptables "+chain)
+	var v view
+	for _, p := range []map[string]string{pol, pol6} {
+		for chain := range p {
+			if by := managedBy(chain); by != "" {
+				s.addManaged(by, "iptables "+chain)
+			}
 		}
 	}
-	read := func(rs []iptRule, fam string, p map[string]string) {
+	read := func(rs []iptRule, fam, tag string, p map[string]string) {
 		for _, r := range rs {
 			dir := map[string]string{"INPUT": "in", "OUTPUT": "out", "FORWARD": "fwd"}[r.Chain]
 			if dir == "" {
 				continue
 			}
 			x := iptReadRule(r.Args)
-			x.Dir, x.Family, x.Where = dir, fam, r.Chain
-			x.Text = r.Line
-			x.ID = "ipt|" + map[string]string{"ipv4": "4", "ipv6": "6"}[fam] + "|" + r.Line
-			if by := managedBy(x.Service); by != "" {
+			x.Dir, x.Family, x.Where, x.Text = dir, fam, r.Chain, r.Line
+			x.ID = "ipt|" + tag + "|" + r.Line
+			if managedBy(x.Service) != "" {
 				x.ID = "" // a jump into another program's chain
 			}
 			if r.Chain == "INPUT" {
 				if x.Action == ActDeny || x.Action == ActReject {
-					on = true
+					v.on = true
 				}
-				if fam == "ipv4" {
+				if tag == "4" {
 					s.iptInput = append(s.iptInput, r)
 				} else {
 					s.ipt6Input = append(s.ipt6Input, r)
 				}
 			}
-			out = append(out, x)
+			v.rules = append(v.rules, x)
 		}
-		if p["INPUT"] == "DROP" || p["INPUT"] == "REJECT" {
-			on = true
-		}
-	}
-	read(rules, "ipv4", pol)
-	read(rules6, "ipv6", pol6)
-	if s.Backend == "" || s.Backend == BackendIptables {
-		s.Enabled = on
-		switch pol["INPUT"] {
-		case "DROP":
-			s.Policy = ActDeny
-		default:
-			s.Policy = ActAllow
-			for _, r := range out {
-				if r.Dir == "in" && r.Family == "ipv4" && r.Action == ActReject && r.Source == "" && r.Ports == "" && r.Proto == "" && r.Iface == "" {
-					s.Policy = ActReject // a catch-all REJECT at the end, as in RHEL 7
-				}
-			}
+		if p["INPUT"] == "DROP" {
+			v.on = true
 		}
 	}
-	return out, on
+	read(rules, "ipv4", "4", pol)
+	read(rules6, "ipv6", "6", pol6)
+	v.policy = ActAllow
+	if pol["INPUT"] == "DROP" {
+		v.policy = ActDeny
+	} else if n := len(s.iptInput); n > 0 {
+		// A catch-all REJECT at the end, as RHEL 7's default has.
+		x := iptReadRule(s.iptInput[n-1].Args)
+		if x.Action == ActReject && x.Source == "" && x.Ports == "" && x.Proto == "" && x.Iface == "" {
+			v.policy = ActReject
+		}
+	}
+	return v
 }
 
 // iptReadRule reads a rule's words for people.
@@ -161,7 +156,7 @@ func iptReadRule(a []string) Rule {
 		case "--dport", "--dports", "--destination-port", "--destination-ports":
 			r.Ports = strings.ReplaceAll(next(), ":", "-")
 		case "-s", "--source":
-			r.Source = strings.TrimSuffix(strings.TrimSuffix(next(), "/32"), "/128")
+			r.Source = shortHost(next())
 			if neg {
 				r.Source = "!" + r.Source
 			}
@@ -191,4 +186,12 @@ func iptReadRule(a []string) Rule {
 		r.Ports = ""
 	}
 	return r
+}
+
+// shortHost drops the prefix length of a single address: 1.2.3.4/32.
+func shortHost(s string) string {
+	if strings.Contains(s, ":") {
+		return strings.TrimSuffix(s, "/128")
+	}
+	return strings.TrimSuffix(s, "/32")
 }

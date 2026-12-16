@@ -56,7 +56,7 @@ func (s *State) iptFiles() (v4, v6 string) {
 		if s.persist.has("/etc/sysconfig/ip6tables") {
 			v6 = "/etc/sysconfig/ip6tables"
 		}
-	case s.init == "openrc":
+	case s.init == "openrc" || strings.Contains(s.OS, "alpine"):
 		// Alpine's iptables service saves and loads these (they may not
 		// exist yet).
 		v4, v6 = "/etc/iptables/rules-save", "/etc/iptables/rules6-save"

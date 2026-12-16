@@ -99,33 +99,37 @@ func iptCompat(c nftChain) bool {
 	return false
 }
 
-func (s *State) parseNft(sec map[string][]string) ([]Rule, bool) {
+// view is what one raw backend says: its rules, whether it filters
+// incoming traffic and the incoming default.
+type view struct {
+	rules  []Rule
+	on     bool
+	policy string
+}
+
+func (s *State) parseNft(sec map[string][]string) view {
 	if m := nftVerRE.FindStringSubmatch(first(sec["nftversion"])); m != nil {
 		maj, _ := strconv.Atoi(m[1])
 		min, _ := strconv.Atoi(m[2])
 		s.nftRecent = maj > 0 || min >= 9
 	}
-	var rules []Rule
-	var best *nftChain
+	var v view
+	best, bestScore := -1, -1
 	chains := parseNftRuleset(sec["nft"])
-	for i := range chains {
-		c := &chains[i]
+	for i, c := range chains {
 		if by := managedBy(c.Table); by != "" {
 			s.addManaged(by, c.Family+" "+c.Table)
 			continue
 		}
-		if s.iptNft && iptCompat(*c) {
+		if s.iptNft && iptCompat(c) {
 			continue // iptables' own, read as iptables
 		}
 		if by := managedBy(c.Name); by != "" {
 			s.addManaged(by, c.Family+" "+c.Table+" "+c.Name)
 			continue
 		}
-		if !c.Base {
-			continue
-		}
 		dir := map[string]string{"input": "in", "output": "out", "forward": "fwd"}[c.Hook]
-		if dir == "" {
+		if !c.Base || dir == "" {
 			continue
 		}
 		filtering := c.Policy == "drop"
@@ -139,28 +143,36 @@ func (s *State) parseNft(sec map[string][]string) ([]Rule, bool) {
 			if x.Action == ActDeny || x.Action == ActReject {
 				filtering = true
 			}
-			rules = append(rules, x)
+			v.rules = append(v.rules, x)
 		}
-		if c.Hook == "input" && (best == nil || (filtering && best.Policy != "drop") ||
-			(c.Family == "inet" && c.Table == "filter")) {
-			if filtering || best == nil {
-				best = c
-			}
+		if c.Hook != "input" {
+			continue
 		}
-		if c.Hook == "input" && filtering {
-			s.Enabled = true
+		// The chain changes go to: one that filters, in an inet table,
+		// the tool's own table first.
+		score := 0
+		if filtering {
+			score += 4
+			v.on = true
+		}
+		if c.Family == "inet" {
+			score += 2
+		}
+		if c.Table == OwnTable {
+			score++
+		}
+		if score > bestScore {
+			best, bestScore = i, score
 		}
 	}
-	if best != nil {
-		s.nftChain = *best
-		if s.Enabled {
-			s.Policy = map[string]string{"drop": ActDeny, "accept": ActAllow}[best.Policy]
+	v.policy = ActAllow
+	if best >= 0 {
+		s.nftChain = chains[best]
+		if s.nftChain.Policy == "drop" {
+			v.policy = ActDeny
 		}
 	}
-	if !s.Enabled {
-		s.Policy = ActAllow
-	}
-	return rules, s.Enabled
+	return v
 }
 
 var (

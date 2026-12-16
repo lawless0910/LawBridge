@@ -239,13 +239,12 @@ func Parse(out, sshConn string) (State, error) {
 		s.Available = append(s.Available, BackendIptables)
 	}
 
-	var nftView, iptView []Rule
-	var nftOn, iptOn bool
+	var nftView, iptView view
 	if ipt {
-		iptView, iptOn = s.parseIptables(sec)
+		iptView = s.parseIptables(sec)
 	}
 	if nft {
-		nftView, nftOn = s.parseNft(sec)
+		nftView = s.parseNft(sec)
 	}
 	ufwOn := ufw && s.parseUFWState(sec)
 	fwdOn := fwd && strings.TrimSpace(first(sec["fwdstate"])) == "running"
@@ -255,9 +254,9 @@ func Parse(out, sshConn string) (State, error) {
 		s.Backend = BackendUFW
 	case fwdOn:
 		s.Backend = BackendFirewalld
-	case nftOn:
+	case nftView.on:
 		s.Backend = BackendNft
-	case iptOn:
+	case iptView.on:
 		s.Backend = BackendIptables
 	case ufw:
 		s.Backend = BackendUFW // installed, off: turning it on is the way
@@ -273,10 +272,19 @@ func Parse(out, sshConn string) (State, error) {
 	case BackendFirewalld:
 		s.parseFirewalld(sec)
 	case BackendNft:
-		s.Rules = nftView
+		s.Rules, s.Enabled, s.Policy = nftView.rules, true, nftView.policy
 	case BackendIptables:
-		s.Rules = iptView
+		s.Rules, s.Enabled, s.Policy = iptView.rules, true, iptView.policy
+	case BackendNone:
+		s.Policy = ActAllow
+		// Rules that do not filter (a jump, a log) are still shown.
+		s.Rules = append(nftView.rules, iptView.rules...)
 	}
+	if s.Rules == nil {
+		s.Rules = []Rule{}
+	}
+	// The backend in charge is not "another program".
+	s.Managed = slices.DeleteFunc(s.Managed, func(m Managed) bool { return m.By == s.Backend })
 
 	// The listings, as each tool gives them.
 	addRaw := func(title string, lines []string) {
