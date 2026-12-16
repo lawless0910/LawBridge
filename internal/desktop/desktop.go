@@ -182,6 +182,10 @@ type tab struct {
 	diskMu sync.Mutex
 	disk   *diskRun
 
+	// Running SSH tunnels (tunnel.go), by tunnel ID.
+	tunMu   sync.Mutex
+	tunnels map[string]*sshTunnel
+
 	flow flow
 }
 
@@ -402,6 +406,7 @@ func (m *Manager) close(id string) <-chan struct{} {
 	m.prompts.cancelTab(id)
 	go func() {
 		defer close(done)
+		t.stopTunnels()
 		t.stopInternet()
 		if sh != nil {
 			sh.Close()
