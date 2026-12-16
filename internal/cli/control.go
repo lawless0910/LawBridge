@@ -17,7 +17,7 @@ import (
 	"time"
 )
 
-// controlInfo is the run file of a running connect: how "lawbridge stop"
+// controlInfo is the run file of a running connect: how "lawops stop"
 // reaches it. It holds a secret, so it is private to the user (0600); the
 // listener is on 127.0.0.1 only.
 type controlInfo struct {
@@ -73,7 +73,7 @@ func startControl(dir, host, session string) (*control, error) {
 	path := runFile(dir, host)
 	if old, err := readControl(path); err == nil {
 		if _, err := old.send("ping", 2*time.Second); err == nil {
-			return nil, fmt.Errorf("another lawbridge connect to %s is running (pid %d)", host, old.PID)
+			return nil, fmt.Errorf("another lawops connect to %s is running (pid %d)", host, old.PID)
 		}
 	}
 	ln, err := net.Listen("tcp", "127.0.0.1:0")

@@ -7,9 +7,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lawless0910/LawBridge/internal/config"
-	"github.com/lawless0910/LawBridge/internal/sshx"
-	"github.com/lawless0910/LawBridge/internal/uplink"
+	"github.com/lawless0910/LawOps/internal/config"
+	"github.com/lawless0910/LawOps/internal/sshx"
+	"github.com/lawless0910/LawOps/internal/uplink"
 )
 
 // guardTimeout bounds install, uninstall, status and sweep, including
@@ -57,7 +57,7 @@ func cmdInstall(e *Env, args []string) int {
 		}
 		switch {
 		case g.Usable():
-			fmt.Fprintf(e.Stdout, "proxy-guard is already installed on %s for %s, the same version as this LawBridge.\n", t.Host, t.User)
+			fmt.Fprintf(e.Stdout, "proxy-guard is already installed on %s for %s, the same version as this LawOps.\n", t.Host, t.User)
 			return ExitOK
 		case g.Problem != "":
 			e.note("The proxy-guard on %s cannot be used (%s); installing this version over it.", t.Host, g.Problem)
@@ -79,7 +79,7 @@ func cmdInstall(e *Env, args []string) int {
 		}
 		fmt.Fprintf(e.Stdout, "Installed on %s: /usr/local/sbin/proxy-guard, /etc/sudoers.d/proxy-guard "+
 			"(lets %s run only the guard's start, status and sweep without a password) and proxy-sweep.service "+
-			"(cleans up at boot).\nNext: lawbridge connect %s\n", t.Host, t.User, t)
+			"(cleans up at boot).\nNext: lawops connect %s\n", t.Host, t.User, t)
 		return ExitOK
 	})
 }
@@ -106,14 +106,14 @@ func cmdStatus(e *Env, args []string) int {
 		fmt.Fprintf(w, "server:    %s (%s)\n", t, distroName(config.ParseOSRelease(g.OSRelease)))
 		switch {
 		case !g.Present:
-			fmt.Fprintf(w, "guard:     not installed (lawbridge install %s)\n", t)
+			fmt.Fprintf(w, "guard:     not installed (lawops install %s)\n", t)
 			return ExitOK
 		case g.Problem != "":
-			fmt.Fprintf(w, "guard:     installed but not usable: %s (lawbridge install %s puts this version back)\n", g.Problem, t)
+			fmt.Fprintf(w, "guard:     installed but not usable: %s (lawops install %s puts this version back)\n", g.Problem, t)
 		case !g.Allowed:
-			fmt.Fprintf(w, "guard:     installed, but sudo does not let %s run it (lawbridge install %s)\n", t.User, t)
+			fmt.Fprintf(w, "guard:     installed, but sudo does not let %s run it (lawops install %s)\n", t.User, t)
 		default:
-			fmt.Fprintln(w, "guard:     installed, the same version as this LawBridge")
+			fmt.Fprintln(w, "guard:     installed, the same version as this LawOps")
 		}
 		st, err := uplink.GuardStatus(ctx, c)
 		if errors.Is(err, uplink.ErrNotInstalled) {
@@ -129,7 +129,7 @@ func cmdStatus(e *Env, args []string) int {
 		fmt.Fprintf(w, "session:   %s\n", session)
 		switch {
 		case len(st.Leftovers) > 0:
-			fmt.Fprintf(w, "leftovers: %s (lawbridge sweep %s removes them)\n", strings.Join(st.Leftovers, "; "), t)
+			fmt.Fprintf(w, "leftovers: %s (lawops sweep %s removes them)\n", strings.Join(st.Leftovers, "; "), t)
 		case st.Clean:
 			fmt.Fprintln(w, "leftovers: none")
 		}

@@ -14,11 +14,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lawless0910/LawBridge/internal/appdir"
-	"github.com/lawless0910/LawBridge/internal/proxy/policy"
-	"github.com/lawless0910/LawBridge/internal/sshtest"
-	"github.com/lawless0910/LawBridge/internal/uplink"
-	"github.com/lawless0910/LawBridge/internal/uplink/uplinktest"
+	"github.com/lawless0910/LawOps/internal/appdir"
+	"github.com/lawless0910/LawOps/internal/proxy/policy"
+	"github.com/lawless0910/LawOps/internal/sshtest"
+	"github.com/lawless0910/LawOps/internal/uplink"
+	"github.com/lawless0910/LawOps/internal/uplink/uplinktest"
 )
 
 func closedPort(t *testing.T) int {
@@ -138,7 +138,7 @@ func (s *server) run(stdin string, args ...string) (int, string, string) {
 	return code, o.String(), er.String()
 }
 
-// connect starts "lawbridge connect" and waits until the session is up.
+// connect starts "lawops connect" and waits until the session is up.
 type running struct {
 	done      chan int
 	out, err  *syncBuffer
@@ -193,7 +193,7 @@ func TestInstallConnectStopUninstall(t *testing.T) {
 		t.Fatalf("install: exit %d\n%s\n%s", code, out, errOut)
 	}
 	contains(t, "install stderr", errOut, "has not seen", "SHA256:", "Type yes", "'s password: ", "[sudo] password for tester on 127.0.0.1: ")
-	contains(t, "install stdout", out, "Installed on 127.0.0.1", "lawbridge connect "+s.target)
+	contains(t, "install stdout", out, "Installed on 127.0.0.1", "lawops connect "+s.target)
 
 	// Installing again finds it there; the host key is known now.
 	code, out, errOut = s.run("pw\n", "install", s.target)
@@ -283,13 +283,13 @@ func TestConnectConnectionLost(t *testing.T) {
 	if code := r.wait(t); code != ExitError {
 		t.Errorf("exit %d", code)
 	}
-	contains(t, "connect stdout", r.out.String(), "the SSH connection was lost", "within about 20 seconds", "lawbridge status "+s.target)
+	contains(t, "connect stdout", r.out.String(), "the SSH connection was lost", "within about 20 seconds", "lawops status "+s.target)
 }
 
 func TestConnectNeedsInstall(t *testing.T) {
 	s := newServer(t, &uplinktest.Host{})
 	code, _, errOut := s.run("yes\npw\n", "connect", s.target)
-	if code != ExitError || !strings.Contains(errOut, "proxy-guard is not installed on 127.0.0.1. Run: lawbridge install "+s.target) {
+	if code != ExitError || !strings.Contains(errOut, "proxy-guard is not installed on 127.0.0.1. Run: lawops install "+s.target) {
 		t.Fatalf("exit %d\n%s", code, errOut)
 	}
 	if sessions, _, _ := s.host.Counts(); sessions != 0 {
@@ -332,7 +332,7 @@ func TestStatusAndSweepLeftovers(t *testing.T) {
 	s := newServer(t, &uplinktest.Host{Installed: true, Leftovers: []string{"apt|file|/etc/apt/apt.conf.d/99proxy"}})
 	known(t, s)
 	code, out, _ := s.run("pw\n", "status", s.target)
-	if code != ExitOK || !strings.Contains(out, "leftovers: apt|file|/etc/apt/apt.conf.d/99proxy (lawbridge sweep "+s.target+" removes them)") {
+	if code != ExitOK || !strings.Contains(out, "leftovers: apt|file|/etc/apt/apt.conf.d/99proxy (lawops sweep "+s.target+" removes them)") {
 		t.Errorf("status: exit %d\n%s", code, out)
 	}
 	code, out, _ = s.run("pw\n", "sweep", s.target)
@@ -365,7 +365,7 @@ func TestWrongPasswords(t *testing.T) {
 		t.Errorf("exit %d\n%s", code, errOut)
 	}
 	code, _, errOut = s.run("", "status", s.target)
-	if code != ExitError || !strings.Contains(errOut, "password: \nlawbridge: cancelled") {
+	if code != ExitError || !strings.Contains(errOut, "password: \nlawops: cancelled") {
 		t.Errorf("no login password: exit %d\n%s", code, errOut)
 	}
 }

@@ -1,6 +1,6 @@
 package desktop
 
-import "github.com/lawless0910/LawBridge/internal/sysinfo"
+import "github.com/lawless0910/LawOps/internal/sysinfo"
 
 // NetCheckStart runs a network check from the tab's server. It is a run
 // (run.go) on that one server: output and the end arrive as run events.

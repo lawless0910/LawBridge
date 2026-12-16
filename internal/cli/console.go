@@ -12,8 +12,8 @@ import (
 
 	"golang.org/x/crypto/ssh"
 
-	"github.com/lawless0910/LawBridge/internal/sshx"
-	"github.com/lawless0910/LawBridge/internal/uplink"
+	"github.com/lawless0910/LawOps/internal/sshx"
+	"github.com/lawless0910/LawOps/internal/uplink"
 )
 
 // console asks the person at the terminal: questions go to out, answers
@@ -101,7 +101,7 @@ type prompter struct{ c *console }
 // ConfirmHostKey shows the fingerprint of an unknown host key and trusts
 // it only when the person types yes (spec 7.3).
 func (p prompter) ConfirmHostKey(ctx context.Context, req sshx.HostKeyRequest) (bool, error) {
-	fmt.Fprintf(p.c.out, "LawBridge has not seen %s before. Its host key is\n  %s %s\n",
+	fmt.Fprintf(p.c.out, "LawOps has not seen %s before. Its host key is\n  %s %s\n",
 		req.Host, req.Key.Type(), ssh.FingerprintSHA256(req.Key))
 	fmt.Fprintln(p.c.out, "Compare it with the server's key (on the server: ssh-keygen -lf /etc/ssh/ssh_host_"+
 		keyFileType(req.Key.Type())+"_key.pub).")

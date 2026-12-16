@@ -1,5 +1,5 @@
 // Package uplinktest plays a Linux server for uplink tests: it answers the
-// commands LawBridge sends (guard check, install and uninstall through
+// commands LawOps sends (guard check, install and uninstall through
 // sudo, and proxy-guard start) on an sshtest server. Nothing runs for
 // real.
 package uplinktest
@@ -16,8 +16,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/lawless0910/LawBridge/guard"
-	"github.com/lawless0910/LawBridge/internal/sshtest"
+	"github.com/lawless0910/LawOps/guard"
+	"github.com/lawless0910/LawOps/internal/sshtest"
 )
 
 // SudoPrompt must match uplink.SudoPrompt (not imported, to keep this

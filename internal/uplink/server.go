@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/lawless0910/LawBridge/guard"
+	"github.com/lawless0910/LawOps/guard"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -24,7 +24,7 @@ type GuardInfo struct {
 	Allowed bool
 	// Problem says why the installed guard must not be used: wrong owner
 	// or mode, a writable parent folder, or a different file (changed, or
-	// from another LawBridge version). Empty when it is fine.
+	// from another LawOps version). Empty when it is fine.
 	Problem   string
 	OSRelease string // /etc/os-release, for picking profiles
 }
@@ -97,7 +97,7 @@ func Check(ctx context.Context, c Conn) (GuardInfo, error) {
 				if val == "" {
 					problems = append(problems, "cannot read "+guard.Path)
 				} else {
-					problems = append(problems, "the guard on the server differs from this LawBridge version (changed, or installed by another version)")
+					problems = append(problems, "the guard on the server differs from this LawOps version (changed, or installed by another version)")
 				}
 			}
 		case "SUDO":

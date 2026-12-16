@@ -11,8 +11,8 @@ import (
 	"os"
 	"strings"
 
-	"github.com/lawless0910/LawBridge/internal/sshconfig"
-	"github.com/lawless0910/LawBridge/internal/sshx"
+	"github.com/lawless0910/LawOps/internal/sshconfig"
+	"github.com/lawless0910/LawOps/internal/sshx"
 )
 
 // Resolver holds what resolution needs besides the host.
@@ -84,7 +84,7 @@ func (r Resolver) one(sc *sshconfig.Config, arg string) (sshx.Config, sshconfig.
 	}
 	h := sc.Lookup(t.Host)
 	if len(h.Unsupported) > 0 {
-		return sshx.Config{}, h, fmt.Errorf("%s sets %s for %s, which LawBridge does not support (use ProxyJump)",
+		return sshx.Config{}, h, fmt.Errorf("%s sets %s for %s, which LawOps does not support (use ProxyJump)",
 			r.ConfigPath, strings.Join(h.Unsupported, ", "), t.Host)
 	}
 	target := sshx.Target{User: t.User, Host: h.HostName, Port: t.Port}

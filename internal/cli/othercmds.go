@@ -13,7 +13,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lawless0910/LawBridge/internal/audit"
+	"github.com/lawless0910/LawOps/internal/audit"
 )
 
 func cmdStop(e *Env, args []string) int {
@@ -29,7 +29,7 @@ func cmdStop(e *Env, args []string) int {
 	host := cfg.Target.String()
 	info, err := readControl(runFile(e.Paths.Run, host))
 	if errors.Is(err, fs.ErrNotExist) {
-		msg := "no lawbridge connect to " + host + " is running"
+		msg := "no lawops connect to " + host + " is running"
 		if running := e.running(); len(running) > 0 {
 			msg += " (running: " + strings.Join(running, ", ") + ")"
 		}
@@ -43,7 +43,7 @@ func cmdStop(e *Env, args []string) int {
 	if err != nil {
 		if _, perr := info.send("ping", 2*time.Second); perr != nil {
 			os.Remove(info.path) // that connect is gone
-			return e.fail("no lawbridge connect to %s is running (it ended without cleaning up)", host)
+			return e.fail("no lawops connect to %s is running (it ended without cleaning up)", host)
 		}
 		return e.fail("the connect to %s did not answer: %v", host, err)
 	}
@@ -54,9 +54,9 @@ func cmdStop(e *Env, args []string) int {
 		fmt.Fprintf(e.Stdout, "Stopped. %s is back to how it was.\n", host)
 		return ExitOK
 	case len(f) == 3 && f[2] == "partial":
-		fmt.Fprintf(e.Stdout, "Stopped, but the guard could not undo everything on %s; run: lawbridge sweep %s\n", host, host)
+		fmt.Fprintf(e.Stdout, "Stopped, but the guard could not undo everything on %s; run: lawops sweep %s\n", host, host)
 	case len(f) == 3:
-		fmt.Fprintf(e.Stdout, "Stopped; the guard did not confirm the revert (it reverts on its own). Check with: lawbridge status %s\n", host)
+		fmt.Fprintf(e.Stdout, "Stopped; the guard did not confirm the revert (it reverts on its own). Check with: lawops status %s\n", host)
 	default:
 		fmt.Fprintf(e.Stdout, "The session to %s had already ended.\n", host)
 		return ExitOK
@@ -89,7 +89,7 @@ func cmdLog(e *Env, args []string) int {
 	if *since != "" {
 		t, err := parseSince(*since, e.Now())
 		if err != nil {
-			fmt.Fprintf(e.Stderr, "lawbridge: bad --since %q (examples: 1h, 30m, 2026-12-11)\n", *since)
+			fmt.Fprintf(e.Stderr, "lawops: bad --since %q (examples: 1h, 30m, 2026-12-11)\n", *since)
 			return ExitUsage
 		}
 		from = t

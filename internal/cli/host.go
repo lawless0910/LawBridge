@@ -1,9 +1,9 @@
 package cli
 
 import (
-	"github.com/lawless0910/LawBridge/internal/sshconfig"
-	"github.com/lawless0910/LawBridge/internal/sshhost"
-	"github.com/lawless0910/LawBridge/internal/sshx"
+	"github.com/lawless0910/LawOps/internal/sshconfig"
+	"github.com/lawless0910/LawOps/internal/sshhost"
+	"github.com/lawless0910/LawOps/internal/sshx"
 )
 
 // resolve turns a <host> argument (user@host[:port], or an alias in

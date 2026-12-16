@@ -1,4 +1,4 @@
-module github.com/lawless0910/LawBridge
+module github.com/lawless0910/LawOps
 
 go 1.27
 

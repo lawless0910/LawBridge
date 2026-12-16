@@ -1,4 +1,4 @@
-# Runs the desktop UI tests (cmd/lawbridge-gui/uitest) in headless Microsoft
+# Runs the desktop UI tests (cmd/lawops-gui/uitest) in headless Microsoft
 # Edge against the real frontend, with a stand-in for the Go side. Edge ships
 # with Windows 10/11; nothing else is needed.
 #
@@ -13,15 +13,15 @@ $edge = @(
 ) | Where-Object { Test-Path $_ } | Select-Object -First 1
 if (-not $edge) { throw 'Microsoft Edge not found' }
 
-$work = Join-Path ([System.IO.Path]::GetTempPath()) ('lawbridge-uitest-' + [guid]::NewGuid().ToString('N'))
+$work = Join-Path ([System.IO.Path]::GetTempPath()) ('lawops-uitest-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory $work | Out-Null
 $failed = 0
 try {
     # Serve a copy of the frontend with the stand-in and the tests loaded
     # before the app's own (deferred) scripts.
     $site = Join-Path $work 'site'
-    Copy-Item -Recurse (Join-Path $root 'cmd\lawbridge-gui\frontend') $site
-    Copy-Item (Join-Path $root 'cmd\lawbridge-gui\uitest\*.js') $site
+    Copy-Item -Recurse (Join-Path $root 'cmd\lawops-gui\frontend') $site
+    Copy-Item (Join-Path $root 'cmd\lawops-gui\uitest\*.js') $site
     $index = Join-Path $site 'index.html'
     $html = [System.IO.File]::ReadAllText($index)
     $tag = '<script src="vendor/xterm/xterm.js" defer></script>'

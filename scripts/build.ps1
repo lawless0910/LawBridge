@@ -1,24 +1,24 @@
-# Builds LawBridge into dist/, which holds build output only. Each run
+# Builds LawOps into dist/, which holds build output only. Each run
 # replaces what the previous one built:
 #
-#   dist\LawBridge\                      the desktop app as a portable folder:
-#       LawBridge.exe                    Windows x64 (also runs on Windows 11
+#   dist\LawOps\                      the desktop app as a portable folder:
+#       LawOps.exe                    Windows x64 (also runs on Windows 11
 #                                        on Arm)
-#       ARM64\LawBridge.exe              Windows on Arm
+#       ARM64\LawOps.exe              Windows on Arm
 #       README.txt                       for end users (Vietnamese)
 #       THIRD_PARTY_NOTICES.txt          licenses of the code compiled in
-#   dist\LawBridge-Setup\                the folder to copy to other PCs:
-#       LawBridge-Setup-<version>.exe    installer made from the portable
-#                                        folder by installer\LawBridge.iss
+#   dist\LawOps-Setup\                the folder to copy to other PCs:
+#       LawOps-Setup-<version>.exe    installer made from the portable
+#                                        folder by installer\LawOps.iss
 #                                        (needs Inno Setup 6.6+; skipped with
 #                                        a warning if ISCC.exe is not found)
 #       HUONG-DAN-SU-DUNG.txt            how to install and use it
 #                                        (Vietnamese)
-#   dist\cli\lawbridge-cli-<os>-<arch>[.exe]   command-line tool
+#   dist\cli\lawops-cli-<os>-<arch>[.exe]   command-line tool
 #   dist\SHA256SUMS
 #
 # The portable folder keeps its name, so a shortcut to
-# dist\LawBridge\LawBridge.exe always starts the latest build. LawBridge may
+# dist\LawOps\LawOps.exe always starts the latest build. LawOps may
 # even be running from there during a build: it keeps running, and the next
 # start runs the new build (see Clear-Dist).
 #
@@ -55,7 +55,7 @@ function Get-Notices {
         $parts.Add(('=' * 78) + "`n" + $Title + "`n" + ('=' * 78) + "`n`n" + $body)
     }
     & $add "Go $(& go env GOVERSION) (runtime and standard library)" @(Join-Path (& go env GOROOT) 'LICENSE')
-    $mods = & go list -deps -tags desktop,production -f '{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}}|{{.Dir}}{{end}}{{end}}' ./cmd/lawbridge-gui
+    $mods = & go list -deps -tags desktop,production -f '{{with .Module}}{{if not .Main}}{{.Path}} {{.Version}}|{{.Dir}}{{end}}{{end}}' ./cmd/lawops-gui
     if ($LASTEXITCODE -ne 0) { throw 'go list failed' }
     foreach ($m in $mods | Sort-Object -Unique) {
         $name, $dir = $m.Split('|')
@@ -63,7 +63,7 @@ function Get-Notices {
         if (-not $files) { throw "no license file for $name in $dir" }
         & $add $name $files
     }
-    $vendor = Join-Path $root 'cmd\lawbridge-gui\frontend\vendor\xterm'
+    $vendor = Join-Path $root 'cmd\lawops-gui\frontend\vendor\xterm'
     $versions = @{}
     foreach ($line in Get-Content (Join-Path $vendor 'VERSIONS.txt')) {
         if ($line -match '^\s*(@xterm/\S+)\s+(\S+)') { $versions[$Matches[1]] = $Matches[2] }
@@ -73,7 +73,7 @@ function Get-Notices {
         if (-not $versions[$pkg]) { throw "no version for $pkg in VERSIONS.txt" }
         & $add "$pkg $($versions[$pkg]) (npm)" @($f.FullName)
     }
-    "LawBridge includes the following third-party software, under the licenses shown.`n`n" + ($parts -join "`n`n") + "`n"
+    "LawOps includes the following third-party software, under the licenses shown.`n`n" + ($parts -join "`n`n") + "`n"
 }
 
 # Deletes everything inside dist\ for a new build. Windows refuses to delete
@@ -101,7 +101,7 @@ function Clear-Dist([string]$Dist) {
                 Rename-Item -LiteralPath $i.FullName -NewName $aside -ErrorAction Stop
                 $f = Get-Item -LiteralPath (Join-Path $i.DirectoryName $aside) -Force
                 $f.Attributes = $f.Attributes -bor [IO.FileAttributes]::Hidden
-                Write-Warning "$($i.FullName) is in use (is LawBridge running from it?), so it was renamed to $aside; a later build will delete it"
+                Write-Warning "$($i.FullName) is in use (is LawOps running from it?), so it was renamed to $aside; a later build will delete it"
             }
             else { throw }
         }
@@ -141,13 +141,13 @@ try {
 
     $dist = Join-Path $root 'dist'
     Clear-Dist $dist
-    $portable = Join-Path $dist 'LawBridge'
+    $portable = Join-Path $dist 'LawOps'
     $cliDir = Join-Path $dist 'cli'
     New-Item -ItemType Directory -Force $portable, $cliDir | Out-Null
 
     $saved = @{ GOOS = $env:GOOS; GOARCH = $env:GOARCH; CGO_ENABLED = $env:CGO_ENABLED }
     $env:CGO_ENABLED = '0'
-    $setVersion = "-X github.com/lawless0910/LawBridge/internal/buildinfo.Version=$Version"
+    $setVersion = "-X github.com/lawless0910/LawOps/internal/buildinfo.Version=$Version"
     $built = @()
     $notices = $null
     try {
@@ -158,8 +158,8 @@ try {
             $ext = ''
             if ($os -eq 'windows') { $ext = '.exe' }
 
-            $out = Join-Path $cliDir "lawbridge-cli-$os-$arch$ext"
-            & go build -trimpath -ldflags "-s -w $setVersion" -o $out ./cmd/lawbridge
+            $out = Join-Path $cliDir "lawops-cli-$os-$arch$ext"
+            & go build -trimpath -ldflags "-s -w $setVersion" -o $out ./cmd/lawops
             if ($LASTEXITCODE -ne 0) { throw "CLI build failed for $t" }
             $built += $out
             Write-Host "built $out"
@@ -169,8 +169,8 @@ try {
             $guiDir = @{ amd64 = $portable; arm64 = (Join-Path $portable 'ARM64') }[$arch]
             if ($os -eq 'windows' -and $guiDir) {
                 New-Item -ItemType Directory -Force $guiDir | Out-Null
-                $out = Join-Path $guiDir 'LawBridge.exe'
-                & go build -tags desktop,production -trimpath -ldflags "-s -w -H windowsgui $setVersion" -o $out ./cmd/lawbridge-gui
+                $out = Join-Path $guiDir 'LawOps.exe'
+                & go build -tags desktop,production -trimpath -ldflags "-s -w -H windowsgui $setVersion" -o $out ./cmd/lawops-gui
                 if ($LASTEXITCODE -ne 0) { throw "desktop app build failed for $t" }
                 $built += $out
                 Write-Host "built $out"
@@ -190,11 +190,11 @@ try {
         Write-WindowsText (Join-Path $portable 'README.txt') ([IO.File]::ReadAllText((Join-Path $root 'installer\portable-readme.txt')))
         if (-not $Iscc) { $Iscc = Find-Iscc }
         if ($Iscc) {
-            $setupDir = Join-Path $dist 'LawBridge-Setup'
+            $setupDir = Join-Path $dist 'LawOps-Setup'
             New-Item -ItemType Directory -Force $setupDir | Out-Null
-            & $Iscc /Q "/DAppVersion=$appVersion" "/DVersionInfo=$versionInfo" "/DAppDir=$portable" "/O$setupDir" (Join-Path $root 'installer\LawBridge.iss')
+            & $Iscc /Q "/DAppVersion=$appVersion" "/DVersionInfo=$versionInfo" "/DAppDir=$portable" "/O$setupDir" (Join-Path $root 'installer\LawOps.iss')
             if ($LASTEXITCODE -ne 0) { throw 'installer build failed' }
-            $setupName = "LawBridge-Setup-$appVersion.exe"
+            $setupName = "LawOps-Setup-$appVersion.exe"
             $out = Join-Path $setupDir $setupName
             $built += $out
             Write-Host "built $out"
@@ -217,7 +217,7 @@ try {
     }
 
     # Checksums so that a copied file can be verified on the target machine:
-    #   Get-FileHash LawBridge.exe -Algorithm SHA256
+    #   Get-FileHash LawOps.exe -Algorithm SHA256
     $sums = foreach ($f in $built) {
         '{0}  {1}' -f (Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash.ToLower(), ($f.Substring($dist.Length + 1) -replace '\\', '/')
     }

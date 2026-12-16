@@ -12,8 +12,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/lawless0910/LawBridge/guard"
-	"github.com/lawless0910/LawBridge/internal/sshtest"
+	"github.com/lawless0910/LawOps/guard"
+	"github.com/lawless0910/LawOps/internal/sshtest"
 	"golang.org/x/crypto/ssh"
 )
 

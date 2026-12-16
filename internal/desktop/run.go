@@ -10,8 +10,8 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/lawless0910/LawBridge/internal/sshx"
-	"github.com/lawless0910/LawBridge/internal/store"
+	"github.com/lawless0910/LawOps/internal/sshx"
+	"github.com/lawless0910/LawOps/internal/store"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -455,12 +455,12 @@ func (s *runSudo) password(ctx context.Context, m *Manager, t *tab) *runPassword
 			Kind:    PromptSecret,
 			Title:   "Mật khẩu sudo",
 			Message: "sudo trên " + t.target.String() + " cần mật khẩu của " + t.target.User + ".",
-			Note:    "Mật khẩu chỉ dùng cho lượt chạy này, LawBridge không lưu lại.",
+			Note:    "Mật khẩu chỉ dùng cho lượt chạy này, LawOps không lưu lại.",
 			Fields:  []PromptField{{Label: "Mật khẩu sudo", Secret: true}},
 			Confirm: "Chạy",
 		}
 		if s.servers > 1 {
-			pr.Note = fmt.Sprintf("Mật khẩu này được dùng cho cả %d server của lượt chạy, rồi bỏ đi; LawBridge không lưu lại. "+
+			pr.Note = fmt.Sprintf("Mật khẩu này được dùng cho cả %d server của lượt chạy, rồi bỏ đi; LawOps không lưu lại. "+
 				"Server nào mật khẩu khác sẽ báo lỗi riêng.", s.servers)
 		}
 		if retry {

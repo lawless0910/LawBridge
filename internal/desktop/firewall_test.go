@@ -7,8 +7,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lawless0910/LawBridge/internal/firewall"
-	"github.com/lawless0910/LawBridge/internal/sshtest"
+	"github.com/lawless0910/LawOps/internal/firewall"
+	"github.com/lawless0910/LawOps/internal/sshtest"
 )
 
 // fwServer answers the firewall tool like a root shell on a server with

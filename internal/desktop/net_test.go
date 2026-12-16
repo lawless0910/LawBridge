@@ -10,8 +10,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/lawless0910/LawBridge/internal/netcfg"
-	"github.com/lawless0910/LawBridge/internal/sshtest"
+	"github.com/lawless0910/LawOps/internal/netcfg"
+	"github.com/lawless0910/LawOps/internal/sshtest"
 )
 
 var endRE = regexp.MustCompile(`^\) </dev/null 2>&1; echo; echo (END-[0-9a-f]+) \$\?$`)

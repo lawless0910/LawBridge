@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lawless0910/LawBridge/internal/sysinfo"
+	"github.com/lawless0910/LawOps/internal/sysinfo"
 )
 
 // The health overview and the services tool. The overview runs as the

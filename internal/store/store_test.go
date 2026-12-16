@@ -10,7 +10,7 @@ import (
 
 func newStore(t *testing.T) *Store {
 	t.Helper()
-	return New(filepath.Join(t.TempDir(), "lawbridge", "sessions.json"))
+	return New(filepath.Join(t.TempDir(), "lawops", "sessions.json"))
 }
 
 func TestEmptyStore(t *testing.T) {

@@ -1,6 +1,6 @@
-// Package config reads the user's LawBridge settings (spec section 7.5):
+// Package config reads the user's LawOps settings (spec section 7.5):
 // session defaults, allowlist profiles and per-host profiles, from
-// config.yaml next to the other LawBridge data.
+// config.yaml next to the other LawOps data.
 package config
 
 import (
@@ -14,11 +14,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lawless0910/LawBridge/internal/proxy/policy"
+	"github.com/lawless0910/LawOps/internal/proxy/policy"
 	"gopkg.in/yaml.v3"
 )
 
-// FileName is the config file's name inside the LawBridge data folder.
+// FileName is the config file's name inside the LawOps data folder.
 const FileName = "config.yaml"
 
 // Limits the guard enforces on the TTL (spec 8.3).
@@ -223,7 +223,7 @@ type Distro struct {
 	Version string   // "24.04"
 }
 
-// ParseOSRelease reads the fields LawBridge needs from os-release text.
+// ParseOSRelease reads the fields LawOps needs from os-release text.
 func ParseOSRelease(text string) Distro {
 	var d Distro
 	for line := range strings.Lines(text) {
@@ -329,7 +329,7 @@ func WriteDefault(path string) error {
 	if err != nil {
 		return err
 	}
-	head := "# LawBridge settings. Edit and save; the next \"Internet\" session uses them.\n" +
+	head := "# LawOps settings. Edit and save; the next \"Internet\" session uses them.\n" +
 		"# Profiles list the domains a server may reach through this computer.\n"
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {

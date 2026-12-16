@@ -15,8 +15,8 @@ import (
 	"sync"
 	"unicode/utf8"
 
-	"github.com/lawless0910/LawBridge/internal/sshhost"
-	"github.com/lawless0910/LawBridge/internal/sshx"
+	"github.com/lawless0910/LawOps/internal/sshhost"
+	"github.com/lawless0910/LawOps/internal/sshx"
 )
 
 // Session is one saved connection.
@@ -73,7 +73,7 @@ func (s *Store) load() (document, error) {
 		return document{}, fmt.Errorf("%s is not valid JSON: %w", s.path, err)
 	}
 	if doc.Version > fileVersion {
-		return document{}, fmt.Errorf("%s was written by a newer LawBridge (version %d)", s.path, doc.Version)
+		return document{}, fmt.Errorf("%s was written by a newer LawOps (version %d)", s.path, doc.Version)
 	}
 	return doc, nil
 }

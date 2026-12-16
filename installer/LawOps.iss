@@ -1,21 +1,26 @@
-; Inno Setup script for the LawBridge desktop app (Inno Setup 6.6 or newer).
+; Inno Setup script for the LawOps desktop app (Inno Setup 6.6 or newer).
 ;
 ; scripts\build.ps1 compiles it after assembling the portable folder:
 ;
 ;   ISCC.exe /DAppVersion=0.1.0 /DVersionInfo=0.1.0.0 /DAppDir=<absolute path
-;            of dist\LawBridge> /O<dist> installer\LawBridge.iss
+;            of dist\LawOps> /O<dist> installer\LawOps.iss
 ;
-; AppDir is the portable folder: LawBridge.exe (x64) and/or
-; ARM64\LawBridge.exe, plus THIRD_PARTY_NOTICES.txt. Setup installs the build
-; that matches the machine as {app}\LawBridge.exe.
+; AppDir is the portable folder: LawOps.exe (x64) and/or
+; ARM64\LawOps.exe, plus THIRD_PARTY_NOTICES.txt. Setup installs the build
+; that matches the machine as {app}\LawOps.exe.
 ;
 ; Install mode: for the current user by default, without admin rights, in
-; %LocalAppData%\Programs\LawBridge. The first dialog also offers installing
+; %LocalAppData%\Programs\LawOps. The first dialog also offers installing
 ; for all users (Program Files, needs admin). Silent install:
 ;
-;   LawBridge-Setup-<version>.exe /VERYSILENT /CURRENTUSER   (or /ALLUSERS)
+;   LawOps-Setup-<version>.exe /VERYSILENT /CURRENTUSER   (or /ALLUSERS)
 ;
-; Uninstalling keeps the user's data in %AppData%\lawbridge: saved servers
+; The app was called LawBridge before; the AppId did not change, so this
+; Setup upgrades a LawBridge install in place (in its folder) and removes
+; its old exe and shortcuts. On first start the app moves
+; %AppData%\lawbridge to %AppData%\lawops.
+;
+; Uninstalling keeps the user's data in %AppData%\lawops: saved servers
 ; and the host keys they confirmed.
 ;
 ; Vietnamese.isl is the unofficial translation from Inno Setup's source
@@ -37,8 +42,8 @@
   #error Define AppDir, the absolute path of the portable folder to package
 #endif
 
-#define ExeX64 AppDir + "\LawBridge.exe"
-#define ExeArm64 AppDir + "\ARM64\LawBridge.exe"
+#define ExeX64 AppDir + "\LawOps.exe"
+#define ExeArm64 AppDir + "\ARM64\LawOps.exe"
 #define HaveX64 FileExists(ExeX64)
 #define HaveArm64 FileExists(ExeArm64)
 ; x64compatible covers x64 and Windows 11 on Arm (x64 emulation); arm64 also
@@ -56,28 +61,30 @@
 #elif HaveArm64
   #define Archs "arm64"
 #else
-  #error No LawBridge.exe or ARM64\LawBridge.exe in AppDir
+  #error No LawOps.exe or ARM64\LawOps.exe in AppDir
 #endif
 
 [Setup]
 ; AppId identifies the installation for upgrades and uninstall: never change it.
 AppId={{FBF34849-4723-49B9-830A-6661B9EF51D6}
-AppName=LawBridge
+AppName=LawOps
 AppVersion={#AppVersion}
-AppPublisher=LawBridge
-AppPublisherURL=https://github.com/lawless0910/LawBridge
-AppSupportURL=https://github.com/lawless0910/LawBridge/issues
-AppUpdatesURL=https://github.com/lawless0910/LawBridge/releases
+AppPublisher=LawOps
+AppPublisherURL=https://github.com/lawless0910/LawOps
+AppSupportURL=https://github.com/lawless0910/LawOps/issues
+AppUpdatesURL=https://github.com/lawless0910/LawOps/releases
 VersionInfoVersion={#VersionInfo}
-UninstallDisplayName=LawBridge
-UninstallDisplayIcon={app}\LawBridge.exe
-; Must match appMutexNames in cmd/lawbridge-gui/appmutex_windows.go.
-AppMutex=LawBridge.App,Global\LawBridge.App
-SetupMutex=LawBridge.Setup,Global\LawBridge.Setup
+UninstallDisplayName=LawOps
+UninstallDisplayIcon={app}\LawOps.exe
+; Must match appMutexNames + oldAppMutexNames in
+; cmd/lawops-gui/appmutex_windows.go (the old names: an app still running
+; under its old name, LawBridge).
+AppMutex=LawOps.App,Global\LawOps.App,LawBridge.App,Global\LawBridge.App
+SetupMutex=LawOps.Setup,Global\LawOps.Setup
 
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
-DefaultDirName={autopf}\LawBridge
+DefaultDirName={autopf}\LawOps
 DisableProgramGroupPage=yes
 DisableWelcomePage=no
 ArchitecturesAllowed={#Archs}
@@ -91,10 +98,10 @@ UninstallDisplaySize={#InstalledSize}
 WizardStyle=modern dark
 WizardImageFile=wizard\large-*.png
 WizardSmallImageFile=wizard\small-*.png
-SetupIconFile=LawBridge.ico
+SetupIconFile=LawOps.ico
 
 OutputDir=..\dist
-OutputBaseFilename=LawBridge-Setup-{#AppVersion}
+OutputBaseFilename=LawOps-Setup-{#AppVersion}
 Compression=lzma2/max
 SolidCompression=yes
 
@@ -124,10 +131,16 @@ Source: "{#ExeX64}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#ExeArm64}"; DestDir: "{app}"; Flags: ignoreversion
 #endif
 
+[InstallDelete]
+; Left over from upgrading an install made under the old name.
+Type: files; Name: "{app}\LawBridge.exe"
+Type: files; Name: "{autoprograms}\LawBridge.lnk"
+Type: files; Name: "{autodesktop}\LawBridge.lnk"
+
 [Icons]
-Name: "{autoprograms}\LawBridge"; Filename: "{app}\LawBridge.exe"
-Name: "{autodesktop}\LawBridge"; Filename: "{app}\LawBridge.exe"; Tasks: desktopicon
+Name: "{autoprograms}\LawOps"; Filename: "{app}\LawOps.exe"
+Name: "{autodesktop}\LawOps"; Filename: "{app}\LawOps.exe"; Tasks: desktopicon
 
 [Run]
 ; postinstall entries run as the user who started Setup, not as admin.
-Filename: "{app}\LawBridge.exe"; Description: "{cm:LaunchProgram,LawBridge}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\LawOps.exe"; Description: "{cm:LaunchProgram,LawOps}"; Flags: nowait postinstall skipifsilent

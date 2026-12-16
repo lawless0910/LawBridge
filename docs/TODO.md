@@ -2,18 +2,18 @@
 
 Deferred work. Spec §0: every postponed NÊN item is recorded here.
 
-## Desktop app (`cmd/lawbridge-gui`)
+## Desktop app (`cmd/lawops-gui`)
 
 - PuTTY `.ppk` keys. They are refused today, with instructions to export an
   OpenSSH key from PuTTYgen.
 - Pageant as an agent. Only the Windows OpenSSH agent pipe and `SSH_AUTH_SOCK`
   are used today.
 - `~/.ssh/config` aliases and jump hosts in the app (spec §7.3, M3). The
-  `lawbridge` command has both (`internal/sshconfig`, `sshx.Config.Jump`).
+  `lawops` command has both (`internal/sshconfig`, `sshx.Config.Jump`).
 - Terminal extras: search in scrollback (xterm search addon), clickable links,
   bell, tab reordering, split panes.
 - SFTP file transfer.
-- Windows version resource (RT_VERSION) in LawBridge.exe, and Authenticode
+- Windows version resource (RT_VERSION) in LawOps.exe, and Authenticode
   signing of the exe and the installer: unsigned files get a SmartScreen
   warning on first run.
 - Machines without the WebView2 runtime: Wails offers to download it, which
@@ -33,7 +33,7 @@ Deferred work. Spec §0: every postponed NÊN item is recorded here.
 
 Done: the guard (systemd mode; firewall, shell and apt modules), the session
 engine, guard install/uninstall from the app, the GUI switch per tab, and the
-`lawbridge` command (spec §7.2).
+`lawops` command (spec §7.2).
 Tested end to end on an Ubuntu 26.04 VM (`go test -tags lab`, see
 `internal/uplink/lab_test.go`). Still to do:
 
@@ -73,7 +73,7 @@ Tested end to end on an Ubuntu 26.04 VM (`go test -tags lab`, see
   nối"), with Cancel focused by default. Spec §7.3 asks for typing `yes`,
   which the CLI does.
 - Release builds on GitHub Actions.
-- A license for LawBridge itself. The repository has none, so the installer
+- A license for LawOps itself. The repository has none, so the installer
   shows no license page.
 - Version numbers: there are no tags yet, so builds are named after the
-  commit (`LawBridge-Setup-<hash>.exe`). Tagging `v0.1.0` names them `0.1.0`.
+  commit (`LawOps-Setup-<hash>.exe`). Tagging `v0.1.0` names them `0.1.0`.

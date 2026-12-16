@@ -7,8 +7,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/lawless0910/LawBridge/internal/sshtest"
-	"github.com/lawless0910/LawBridge/internal/sysinfo"
+	"github.com/lawless0910/LawOps/internal/sshtest"
+	"github.com/lawless0910/LawOps/internal/sysinfo"
 	"golang.org/x/crypto/ssh"
 )
 

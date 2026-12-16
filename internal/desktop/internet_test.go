@@ -14,14 +14,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lawless0910/LawBridge/internal/audit"
-	"github.com/lawless0910/LawBridge/internal/config"
-	"github.com/lawless0910/LawBridge/internal/proxy/policy"
-	"github.com/lawless0910/LawBridge/internal/sshtest"
-	"github.com/lawless0910/LawBridge/internal/sshx"
-	"github.com/lawless0910/LawBridge/internal/store"
-	"github.com/lawless0910/LawBridge/internal/uplink"
-	"github.com/lawless0910/LawBridge/internal/uplink/uplinktest"
+	"github.com/lawless0910/LawOps/internal/audit"
+	"github.com/lawless0910/LawOps/internal/config"
+	"github.com/lawless0910/LawOps/internal/proxy/policy"
+	"github.com/lawless0910/LawOps/internal/sshtest"
+	"github.com/lawless0910/LawOps/internal/sshx"
+	"github.com/lawless0910/LawOps/internal/store"
+	"github.com/lawless0910/LawOps/internal/uplink"
+	"github.com/lawless0910/LawOps/internal/uplink/uplinktest"
 )
 
 type resolver map[string]netip.Addr
@@ -185,7 +185,7 @@ func TestInternetInstallsGuardThenTurnsOnAndOff(t *testing.T) {
 		t.Errorf("prompts %s (want host key, login, install, sudo)", kinds)
 	}
 	e.ui.waitOutput(e.tab, "[Internet] Đã bật")
-	e.ui.waitOutput(e.tab, "[lawbridge] apt: apt without sudo")
+	e.ui.waitOutput(e.tab, "[lawops] apt: apt without sudo")
 	e.ui.waitOutput(e.tab, ". /etc/profile.d/zz-proxy.sh")
 	if e.m.InternetActive() != 1 {
 		t.Errorf("InternetActive = %d", e.m.InternetActive())

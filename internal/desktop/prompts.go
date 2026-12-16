@@ -7,7 +7,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/lawless0910/LawBridge/internal/sshx"
+	"github.com/lawless0910/LawOps/internal/sshx"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -122,10 +122,10 @@ func (tp *tabPrompter) ConfirmHostKey(ctx context.Context, req sshx.HostKeyReque
 		TabID:   tp.tabID,
 		Kind:    PromptHostKey,
 		Title:   "Server lần đầu kết nối",
-		Message: fmt.Sprintf("LawBridge chưa từng kết nối tới %s nên chưa biết host key của server này.", req.Host),
+		Message: fmt.Sprintf("LawOps chưa từng kết nối tới %s nên chưa biết host key của server này.", req.Host),
 		Note: fmt.Sprintf("Hãy so fingerprint bên dưới với fingerprint thật của server "+
 			"(chạy trên server: ssh-keygen -lf /etc/ssh/ssh_host_%s_key.pub) trước khi tin tưởng. "+
-			"Key sẽ được lưu lại; nếu sau này server đưa ra key khác, LawBridge sẽ chặn kết nối.", short),
+			"Key sẽ được lưu lại; nếu sau này server đưa ra key khác, LawOps sẽ chặn kết nối.", short),
 		Host:        req.Host,
 		KeyType:     req.Key.Type(),
 		Fingerprint: ssh.FingerprintSHA256(req.Key),
@@ -151,7 +151,7 @@ func (tp *tabPrompter) Secret(ctx context.Context, req sshx.SecretRequest) (stri
 	default:
 		pr.Title = "Đăng nhập"
 		pr.Message = "Mật khẩu cho " + req.Target.String()
-		pr.Note = "Mật khẩu chỉ dùng cho lần đăng nhập này, LawBridge không lưu lại."
+		pr.Note = "Mật khẩu chỉ dùng cho lần đăng nhập này, LawOps không lưu lại."
 		pr.Fields = []PromptField{{Label: "Mật khẩu", Secret: true}}
 		pr.Confirm = "Đăng nhập"
 		if req.Attempt > 1 {
@@ -174,7 +174,7 @@ func (tp *tabPrompter) Challenge(ctx context.Context, req sshx.ChallengeRequest)
 		Kind:    PromptChallenge,
 		Title:   "Đăng nhập",
 		Message: strings.TrimSpace(req.Instruction),
-		Note:    "Câu trả lời chỉ dùng cho lần đăng nhập này, LawBridge không lưu lại.",
+		Note:    "Câu trả lời chỉ dùng cho lần đăng nhập này, LawOps không lưu lại.",
 		Confirm: "Gửi",
 	}
 	if n := strings.TrimSpace(req.Name); n != "" {

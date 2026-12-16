@@ -1,16 +1,16 @@
 //go:build ignore
 
-// gen_resources draws the LawBridge icon and writes every file made from it.
+// gen_resources draws the LawOps icon and writes every file made from it.
 // Run it with:
 //
-//	go generate ./cmd/lawbridge-gui
+//	go generate ./cmd/lawops-gui
 //
 // It writes, relative to this directory (where go generate runs):
 //
 //   - rsrc_windows_<arch>.syso: icon + manifest, which the Go linker embeds
-//     into LawBridge.exe
+//     into LawOps.exe
 //   - frontend/icon.png: the icon used by the UI
-//   - ../../installer/LawBridge.ico and ../../installer/wizard/*.png: the
+//   - ../../installer/LawOps.ico and ../../installer/wizard/*.png: the
 //     installer's icon and wizard images
 //
 // The same geometry is drawn as SVG in frontend/index.html; keep them in
@@ -28,7 +28,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/lawless0910/LawBridge/internal/winres"
+	"github.com/lawless0910/LawOps/internal/winres"
 )
 
 // Geometry in unit coordinates (0..1, y down).
@@ -219,8 +219,8 @@ func renderIcon(size int) *image.NRGBA {
 
 const manifest = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1" xmlns:asmv3="urn:schemas-microsoft-com:asm.v3">
-    <assemblyIdentity type="win32" name="LawBridge" version="1.0.0.0" processorArchitecture="*"/>
-    <description>LawBridge SSH terminal</description>
+    <assemblyIdentity type="win32" name="LawOps" version="1.0.0.0" processorArchitecture="*"/>
+    <description>LawOps SSH terminal</description>
     <dependency>
         <dependentAssembly>
             <assemblyIdentity type="win32" name="Microsoft.Windows.Common-Controls" version="6.0.0.0" processorArchitecture="*" publicKeyToken="6595b64144ccf1df" language="*"/>
@@ -267,7 +267,7 @@ func writePNG(name string, img image.Image) {
 func main() {
 	// Every output path is relative to this directory.
 	if _, err := os.Stat("gen_resources.go"); err != nil {
-		log.Fatal("run from cmd/lawbridge-gui: go generate ./cmd/lawbridge-gui")
+		log.Fatal("run from cmd/lawops-gui: go generate ./cmd/lawops-gui")
 	}
 	var icons []image.Image
 	for _, s := range []int{16, 20, 24, 32, 40, 48, 64, 256} {
@@ -290,7 +290,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	writeFile("../../installer/LawBridge.ico", ico)
+	writeFile("../../installer/LawOps.ico", ico)
 	for _, sc := range wizardScales {
 		large := render(sc.large.X, sc.large.Y, wizardSampler(sc.large.X, sc.large.Y))
 		writePNG(fmt.Sprintf("../../installer/wizard/large-%d.png", sc.percent), large)

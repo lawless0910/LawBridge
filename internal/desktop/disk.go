@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lawless0910/LawBridge/internal/sysinfo"
+	"github.com/lawless0910/LawOps/internal/sysinfo"
 )
 
 // The disk tool, on the root shell like the services tool. It only grows

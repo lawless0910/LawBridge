@@ -4,7 +4,7 @@ package desktop
 
 // File browser against the lab VM (real OpenSSH sftp-server). Run with
 //
-//	LAWBRIDGE_LAB=1 [LAWBRIDGE_LAB_SUDO_PASSWORD=…] go test -tags lab -run TestLabFiles ./internal/desktop
+//	LAWOPS_LAB=1 [LAWOPS_LAB_SUDO_PASSWORD=…] go test -tags lab -run TestLabFiles ./internal/desktop
 //
 // It connects to Host "lab" of testenv/ssh_config (the testenv key, the
 // pinned host key, no agent) and only touches a fresh folder under /tmp.
@@ -22,13 +22,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lawless0910/LawBridge/internal/netcfg"
-	"github.com/lawless0910/LawBridge/internal/sshx"
+	"github.com/lawless0910/LawOps/internal/netcfg"
+	"github.com/lawless0910/LawOps/internal/sshx"
 )
 
 func TestLabFiles(t *testing.T) {
-	if os.Getenv("LAWBRIDGE_LAB") == "" {
-		t.Skip("LAWBRIDGE_LAB is not set")
+	if os.Getenv("LAWOPS_LAB") == "" {
+		t.Skip("LAWOPS_LAB is not set")
 	}
 	if os.Getenv("SSH_AUTH_SOCK") != "" {
 		t.Fatal("unset SSH_AUTH_SOCK: lab tests never use an agent")
@@ -84,7 +84,7 @@ func TestLabFiles(t *testing.T) {
 	if _, err := m.ListDir(id, "/root"); err == nil || !strings.Contains(err.Error(), "không có quyền") {
 		t.Errorf("/root as a normal user: %v", err)
 	}
-	if pw := os.Getenv("LAWBRIDGE_LAB_SUDO_PASSWORD"); pw != "" {
+	if pw := os.Getenv("LAWOPS_LAB_SUDO_PASSWORD"); pw != "" {
 		ui.answer = func(p PromptRequest) (bool, []string) { return true, []string{pw} }
 		if err := m.FilesSudo(id); err != nil {
 			t.Fatal(err)
@@ -126,14 +126,14 @@ func TestLabFiles(t *testing.T) {
 // TestLabNet builds a bond of two dummy interfaces, a VLAN on it and a
 // bridge through the network tool on the lab VM, changes an address,
 // deletes them, and puts the netplan files back as they were. The VM's
-// own interface is left alone. Needs LAWBRIDGE_LAB_SUDO_PASSWORD.
+// own interface is left alone. Needs LAWOPS_LAB_SUDO_PASSWORD.
 func TestLabNet(t *testing.T) {
-	if os.Getenv("LAWBRIDGE_LAB") == "" {
-		t.Skip("LAWBRIDGE_LAB is not set")
+	if os.Getenv("LAWOPS_LAB") == "" {
+		t.Skip("LAWOPS_LAB is not set")
 	}
-	pw := os.Getenv("LAWBRIDGE_LAB_SUDO_PASSWORD")
+	pw := os.Getenv("LAWOPS_LAB_SUDO_PASSWORD")
 	if pw == "" {
-		t.Skip("LAWBRIDGE_LAB_SUDO_PASSWORD is not set")
+		t.Skip("LAWOPS_LAB_SUDO_PASSWORD is not set")
 	}
 	ui := &fakeUI{t: t, states: map[string][]TabState{}, output: map[string]*strings.Builder{}, autoAck: true}
 	ui.answer = func(p PromptRequest) (bool, []string) { return true, []string{pw} }

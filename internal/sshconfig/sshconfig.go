@@ -1,4 +1,4 @@
-// Package sshconfig reads the OpenSSH client options LawBridge honours for a
+// Package sshconfig reads the OpenSSH client options LawOps honours for a
 // host (spec 7.2): HostName, User, Port, IdentityFile and ProxyJump.
 //
 // It follows ssh_config(5): keywords are case-insensitive, the first value
@@ -36,7 +36,7 @@ type Host struct {
 	// NoAgent: IdentitiesOnly yes or IdentityAgent none, so keys come only
 	// from the identity files, never from ssh-agent.
 	NoAgent bool
-	// Unsupported names options set for this host that LawBridge cannot
+	// Unsupported names options set for this host that LawOps cannot
 	// honour (ProxyCommand).
 	Unsupported []string
 }
@@ -114,7 +114,7 @@ func (c *Config) defaults() {
 	c.LocalUser = localUser()
 }
 
-// CurrentUser is the name of the user running LawBridge, as ssh uses it for
+// CurrentUser is the name of the user running LawOps, as ssh uses it for
 // the default login name and %u.
 func CurrentUser() string { return localUser() }
 

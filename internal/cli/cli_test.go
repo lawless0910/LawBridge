@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lawless0910/LawBridge/internal/appdir"
-	"github.com/lawless0910/LawBridge/internal/buildinfo"
+	"github.com/lawless0910/LawOps/internal/appdir"
+	"github.com/lawless0910/LawOps/internal/buildinfo"
 )
 
 // syncBuffer is a bytes.Buffer safe for a command writing while the test
@@ -59,7 +59,7 @@ func TestVersion(t *testing.T) {
 		if code != ExitOK {
 			t.Fatalf("%s: exit %d", arg, code)
 		}
-		if !strings.HasPrefix(out, "lawbridge "+buildinfo.Version+" ") {
+		if !strings.HasPrefix(out, "lawops "+buildinfo.Version+" ") {
 			t.Fatalf("%s: unexpected output %q", arg, out)
 		}
 	}
@@ -67,7 +67,7 @@ func TestVersion(t *testing.T) {
 
 func TestNoArgsPrintsUsage(t *testing.T) {
 	code, _, errOut := run(t, testPaths(t), "")
-	if code != ExitUsage || !strings.Contains(errOut, "Usage: lawbridge") {
+	if code != ExitUsage || !strings.Contains(errOut, "Usage: lawops") {
 		t.Fatalf("exit %d, stderr %q", code, errOut)
 	}
 }
@@ -118,7 +118,7 @@ func TestConnectFlagMistakes(t *testing.T) {
 		{[]string{"connect", "h", "--ttl", "30s"}, "between 1m and 24h"},
 		{[]string{"connect", "h", "--ttl", "25h"}, "between 1m and 24h"},
 		{[]string{"connect", "h", "--idle", "soon"}, "bad --idle"},
-		{[]string{"connect"}, "Usage: lawbridge connect"},
+		{[]string{"connect"}, "Usage: lawops connect"},
 		{[]string{"log", "--since", "yesterday"}, "bad --since"},
 	} {
 		code, _, errOut := run(t, p, "", tc.args...)
@@ -233,7 +233,7 @@ func TestLog(t *testing.T) {
 func TestStopWithoutSession(t *testing.T) {
 	p := testPaths(t)
 	code, _, errOut := run(t, p, "", "stop", "admin@node9")
-	if code != ExitError || !strings.Contains(errOut, "no lawbridge connect to admin@node9 is running") {
+	if code != ExitError || !strings.Contains(errOut, "no lawops connect to admin@node9 is running") {
 		t.Fatalf("exit %d, %q", code, errOut)
 	}
 	// A run file left by a connect that died: stop says so and removes it.

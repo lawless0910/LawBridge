@@ -9,15 +9,15 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/lawless0910/LawBridge/internal/audit"
-	"github.com/lawless0910/LawBridge/internal/buildinfo"
-	"github.com/lawless0910/LawBridge/internal/config"
-	"github.com/lawless0910/LawBridge/internal/desktop"
-	"github.com/lawless0910/LawBridge/internal/firewall"
-	"github.com/lawless0910/LawBridge/internal/netcfg"
-	"github.com/lawless0910/LawBridge/internal/sshx"
-	"github.com/lawless0910/LawBridge/internal/store"
-	"github.com/lawless0910/LawBridge/internal/sysinfo"
+	"github.com/lawless0910/LawOps/internal/audit"
+	"github.com/lawless0910/LawOps/internal/buildinfo"
+	"github.com/lawless0910/LawOps/internal/config"
+	"github.com/lawless0910/LawOps/internal/desktop"
+	"github.com/lawless0910/LawOps/internal/firewall"
+	"github.com/lawless0910/LawOps/internal/netcfg"
+	"github.com/lawless0910/LawOps/internal/sshx"
+	"github.com/lawless0910/LawOps/internal/store"
+	"github.com/lawless0910/LawOps/internal/sysinfo"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
@@ -84,7 +84,7 @@ func (a *App) beforeClose(ctx context.Context) (prevent bool) {
 	}
 	res, err := runtime.MessageDialog(ctx, runtime.MessageDialogOptions{
 		Type:    runtime.QuestionDialog,
-		Title:   "Thoát LawBridge?",
+		Title:   "Thoát LawOps?",
 		Message: msg,
 	})
 	if err != nil {
@@ -192,7 +192,7 @@ func (a *App) PickKeyFile() (string, error) {
 	return runtime.OpenFileDialog(a.ctx, opts)
 }
 
-// OpenConfigDir shows LawBridge's data folder (sessions, known_hosts).
+// OpenConfigDir shows LawOps's data folder (sessions, known_hosts).
 func (a *App) OpenConfigDir() error {
 	if err := os.MkdirAll(a.paths.Dir, 0o700); err != nil {
 		return err

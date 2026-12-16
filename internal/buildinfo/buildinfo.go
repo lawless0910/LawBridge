@@ -2,7 +2,7 @@
 package buildinfo
 
 // Version is the release version, set with
-// -ldflags "-X github.com/lawless0910/LawBridge/internal/buildinfo.Version=v0.1.0".
+// -ldflags "-X github.com/lawless0910/LawOps/internal/buildinfo.Version=v0.1.0".
 var Version = "dev"
 
 // SSHVersion is the SSH identification string sent to servers: the one

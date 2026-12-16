@@ -57,7 +57,7 @@ func (s *Scripts) load() (scriptDoc, error) {
 		return scriptDoc{}, fmt.Errorf("%s is not valid JSON: %w", s.path, err)
 	}
 	if doc.Version > fileVersion {
-		return scriptDoc{}, fmt.Errorf("%s was written by a newer LawBridge (version %d)", s.path, doc.Version)
+		return scriptDoc{}, fmt.Errorf("%s was written by a newer LawOps (version %d)", s.path, doc.Version)
 	}
 	return doc, nil
 }

@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/lawless0910/LawBridge/internal/firewall"
+	"github.com/lawless0910/LawOps/internal/firewall"
 )
 
 // The firewall tool, on the tab's root shell like the other tools. A

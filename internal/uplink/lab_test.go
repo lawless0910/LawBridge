@@ -6,15 +6,15 @@ package uplink
 // acceptance scenarios of spec section 14: it installs the guard, runs
 // sessions, ends them in the ways the spec lists, checks after each one
 // that the server is exactly as it was, and removes the guard at the end.
-// It changes the VM and, with LAWBRIDGE_LAB_REBOOT=1, reboots it: never
+// It changes the VM and, with LAWOPS_LAB_REBOOT=1, reboots it: never
 // point it at a real server.
 //
-//	LAWBRIDGE_LAB=user@host[:port]  the VM
-//	LAWBRIDGE_LAB_SUDO_PASSWORD     that user's sudo password, read from the
+//	LAWOPS_LAB=user@host[:port]  the VM
+//	LAWOPS_LAB_SUDO_PASSWORD     that user's sudo password, read from the
 //	                                environment only (install, root checks)
-//	LAWBRIDGE_LAB_KEY               default testenv/id_ed25519
-//	LAWBRIDGE_LAB_KNOWN_HOSTS       default testenv/known_hosts (pinned key)
-//	LAWBRIDGE_LAB_REBOOT=1          also reboot the VM in the middle of sessions
+//	LAWOPS_LAB_KEY               default testenv/id_ed25519
+//	LAWOPS_LAB_KNOWN_HOSTS       default testenv/known_hosts (pinned key)
+//	LAWOPS_LAB_REBOOT=1          also reboot the VM in the middle of sessions
 //
 //	go test -tags lab -run TestLab -v -timeout 60m ./internal/uplink
 
@@ -34,10 +34,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lawless0910/LawBridge/internal/audit"
-	"github.com/lawless0910/LawBridge/internal/config"
-	"github.com/lawless0910/LawBridge/internal/proxy/policy"
-	"github.com/lawless0910/LawBridge/internal/sshx"
+	"github.com/lawless0910/LawOps/internal/audit"
+	"github.com/lawless0910/LawOps/internal/config"
+	"github.com/lawless0910/LawOps/internal/proxy/policy"
+	"github.com/lawless0910/LawOps/internal/sshx"
 )
 
 func TestLab(t *testing.T) {
@@ -74,7 +74,7 @@ func TestLab(t *testing.T) {
 		{"wrong token", l.testWrongToken},
 		{"tampered guard", l.testTamperedGuard},
 	}
-	if os.Getenv("LAWBRIDGE_LAB_REBOOT") == "1" {
+	if os.Getenv("LAWOPS_LAB_REBOOT") == "1" {
 		scenarios = append(scenarios,
 			labScenario{"reboot", func(t *testing.T) { l.testReboot(t, false) }},
 			labScenario{"crash", func(t *testing.T) { l.testReboot(t, true) }})
@@ -536,7 +536,7 @@ const (
 	profileFile = "/etc/profile.d/zz-proxy.sh"
 	// privateName is allowed by the lab policy but resolves to a private
 	// address (labResolver), so the proxy must still refuse it.
-	privateName = "private.lawbridge-lab.test"
+	privateName = "private.lawops-lab.test"
 )
 
 type labVM struct {
@@ -547,13 +547,13 @@ type labVM struct {
 }
 
 func newLabVM(t *testing.T) *labVM {
-	addr := os.Getenv("LAWBRIDGE_LAB")
+	addr := os.Getenv("LAWOPS_LAB")
 	if addr == "" {
-		t.Skip("LAWBRIDGE_LAB is not set")
+		t.Skip("LAWOPS_LAB is not set")
 	}
-	pw := os.Getenv("LAWBRIDGE_LAB_SUDO_PASSWORD")
+	pw := os.Getenv("LAWOPS_LAB_SUDO_PASSWORD")
 	if pw == "" {
-		t.Fatal("LAWBRIDGE_LAB_SUDO_PASSWORD is not set")
+		t.Fatal("LAWOPS_LAB_SUDO_PASSWORD is not set")
 	}
 	target, err := sshx.ParseTarget(addr)
 	if err != nil {
@@ -569,8 +569,8 @@ func newLabVM(t *testing.T) *labVM {
 	l := &labVM{
 		cfg: sshx.Config{
 			Target:        target,
-			Auth:          sshx.AuthOptions{KeyFiles: []string{envOr("LAWBRIDGE_LAB_KEY", filepath.Join(testenv, "id_ed25519"))}},
-			HostKeys:      sshx.NewHostKeys(envOr("LAWBRIDGE_LAB_KNOWN_HOSTS", filepath.Join(testenv, "known_hosts"))),
+			Auth:          sshx.AuthOptions{KeyFiles: []string{envOr("LAWOPS_LAB_KEY", filepath.Join(testenv, "id_ed25519"))}},
+			HostKeys:      sshx.NewHostKeys(envOr("LAWOPS_LAB_KNOWN_HOSTS", filepath.Join(testenv, "known_hosts"))),
 			ClientVersion: "SSH-2.0-Go",
 		},
 		pw:     pw,
@@ -685,7 +685,7 @@ func (l *labVM) waitClean(t *testing.T, within time.Duration) time.Duration {
 	}
 }
 
-// noInternet checks that the server is as it was without LawBridge: no
+// noInternet checks that the server is as it was without LawOps: no
 // proxy for apt or new shells, and nothing reachable.
 func (l *labVM) noInternet(t *testing.T, when string) {
 	t.Helper()
@@ -729,7 +729,7 @@ for p in /etc/apt /etc/profile.d /etc/environment /etc/systemd/system /etc/sudoe
 done | grep -v ' /var/lib/proxy-guard/backup/' | sort
 echo '--- session files'
 find /run/proxy-guard -maxdepth 1 \( -name 'env.*' -o -name session -o -name 'handshake.*' \) 2>/dev/null | sort
-find /run/systemd/system /run/systemd/transient -name '*lawbridge*' 2>/dev/null | sort
+find /run/systemd/system /run/systemd/transient -name '*lawops*' 2>/dev/null | sort
 echo '--- nft'
 nft -s list ruleset 2>&1
 echo '--- iptables'

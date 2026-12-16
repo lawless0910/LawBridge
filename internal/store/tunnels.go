@@ -101,7 +101,7 @@ func (s *Tunnels) load() (tunnelDoc, error) {
 		return tunnelDoc{}, fmt.Errorf("%s is not valid JSON: %w", s.path, err)
 	}
 	if doc.Version > fileVersion {
-		return tunnelDoc{}, fmt.Errorf("%s was written by a newer LawBridge (version %d)", s.path, doc.Version)
+		return tunnelDoc{}, fmt.Errorf("%s was written by a newer LawOps (version %d)", s.path, doc.Version)
 	}
 	return doc, nil
 }

@@ -1,4 +1,4 @@
-// LawBridge desktop UI. Talks to Go through window.go.main.App (bound
+// LawOps desktop UI. Talks to Go through window.go.main.App (bound
 // methods returning Promises) and window.runtime events. No build step.
 (() => {
   'use strict';
@@ -5103,7 +5103,7 @@
     updateUptime();
     syncFiles();
     renderTools();
-    const title = tab ? `${s.title} — LawBridge` : 'LawBridge';
+    const title = tab ? `${s.title} — LawOps` : 'LawOps';
     if (title !== S.windowTitle) {
       S.windowTitle = title;
       rt().WindowSetTitle(title);
@@ -5289,7 +5289,7 @@
 
   async function init() {
     if (!window.go || !window.runtime || !window.Terminal || !window.FitAddon) {
-      document.body.textContent = 'LawBridge: không tải được thành phần giao diện.';
+      document.body.textContent = 'LawOps: không tải được thành phần giao diện.';
       return;
     }
     rt().EventsOn('tab:state', onTabState);

@@ -1,4 +1,4 @@
-// Package cli is the lawbridge command (spec 7.2): it installs the guard on
+// Package cli is the lawops command (spec 7.2): it installs the guard on
 // a server and gives the server internet access through this machine, from
 // a terminal. It shares its data folder with the desktop app.
 package cli
@@ -16,9 +16,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/lawless0910/LawBridge/internal/appdir"
-	"github.com/lawless0910/LawBridge/internal/buildinfo"
-	"github.com/lawless0910/LawBridge/internal/uplink"
+	"github.com/lawless0910/LawOps/internal/appdir"
+	"github.com/lawless0910/LawOps/internal/buildinfo"
+	"github.com/lawless0910/LawOps/internal/uplink"
 )
 
 // Exit codes.
@@ -53,7 +53,7 @@ type Env struct {
 func Main() int {
 	paths, err := appdir.Default()
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "lawbridge:", err)
+		fmt.Fprintln(os.Stderr, "lawops:", err)
 		return ExitError
 	}
 	sig := make(chan os.Signal, 4)
@@ -79,7 +79,7 @@ type command struct {
 func commands() []command {
 	return []command{
 		{"install", "<host> [--jump host]", "install the guard, its sudoers rule and boot sweep unit on a server", cmdInstall},
-		{"uninstall", "<host> [--jump host]", "sweep and remove everything lawbridge installed on a server", cmdUninstall},
+		{"uninstall", "<host> [--jump host]", "sweep and remove everything lawops installed on a server", cmdUninstall},
 		{"connect", "<host> [flags]", "give the server internet access through this machine until Ctrl+C", cmdConnect},
 		{"stop", "<host>", "end a running connect to a server", cmdStop},
 		{"status", "<host> [--jump host]", "show the guard's view of a server (session, leftovers)", cmdStatus},
@@ -119,13 +119,13 @@ func Run(args []string, e *Env) int {
 			return c.run(e, args[1:])
 		}
 	}
-	fmt.Fprintf(e.Stderr, "lawbridge: unknown command %q\n\n", args[0])
+	fmt.Fprintf(e.Stderr, "lawops: unknown command %q\n\n", args[0])
 	usage(e.Stderr)
 	return ExitUsage
 }
 
 func usage(w io.Writer) {
-	fmt.Fprintln(w, "Usage: lawbridge <command> [arguments]")
+	fmt.Fprintln(w, "Usage: lawops <command> [arguments]")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Commands:")
 	for _, c := range commands() {
@@ -133,11 +133,11 @@ func usage(w io.Writer) {
 	}
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "<host> is user@host[:port] or a Host alias from ~/.ssh/config.")
-	fmt.Fprintln(w, "Run lawbridge <command> -h for the flags of a command.")
+	fmt.Fprintln(w, "Run lawops <command> -h for the flags of a command.")
 }
 
 func cmdVersion(e *Env, _ []string) int {
-	fmt.Fprintf(e.Stdout, "lawbridge %s (%s, %s/%s)\n", buildinfo.Version, runtime.Version(), runtime.GOOS, runtime.GOARCH)
+	fmt.Fprintf(e.Stdout, "lawops %s (%s, %s/%s)\n", buildinfo.Version, runtime.Version(), runtime.GOOS, runtime.GOARCH)
 	return ExitOK
 }
 
@@ -146,13 +146,13 @@ func (e *Env) flags(name, args string) *flag.FlagSet {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	fs.SetOutput(e.Stderr)
 	fs.Usage = func() {
-		fmt.Fprintf(e.Stderr, "Usage: lawbridge %s %s\n", name, args)
+		fmt.Fprintf(e.Stderr, "Usage: lawops %s %s\n", name, args)
 		fs.PrintDefaults()
 	}
 	return fs
 }
 
-// parse parses flags anywhere among the arguments (lawbridge connect node1
+// parse parses flags anywhere among the arguments (lawops connect node1
 // --ttl 1h) and returns the others. done is set when the command should
 // return code at once (-h, or a mistake already reported).
 func parse(fs *flag.FlagSet, args []string, want int) (pos []string, code int, done bool) {
@@ -203,6 +203,6 @@ func (e *Env) note(format string, a ...any) {
 }
 
 func (e *Env) fail(format string, a ...any) int {
-	fmt.Fprintf(e.Stderr, "lawbridge: "+format+"\n", a...)
+	fmt.Fprintf(e.Stderr, "lawops: "+format+"\n", a...)
 	return ExitError
 }

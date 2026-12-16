@@ -10,17 +10,17 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lawless0910/LawBridge/internal/audit"
-	"github.com/lawless0910/LawBridge/internal/config"
-	"github.com/lawless0910/LawBridge/internal/sshx"
-	"github.com/lawless0910/LawBridge/internal/uplink"
+	"github.com/lawless0910/LawOps/internal/audit"
+	"github.com/lawless0910/LawOps/internal/config"
+	"github.com/lawless0910/LawOps/internal/sshx"
+	"github.com/lawless0910/LawOps/internal/uplink"
 )
 
 // stopWait is how long ending a session waits for the guard's verdict.
 const stopWait = uplink.DefaultStopTimeout
 
 // restartModules restart a service when applied, so they need consent
-// (spec 8.5): LawBridge never restarts a container runtime on its own.
+// (spec 8.5): LawOps never restarts a container runtime on its own.
 var restartModules = []string{"docker", "containerd"}
 
 var knownModules = []string{"shell", "apt", "dnf", "yum", "podman", "docker", "containerd"}
@@ -58,23 +58,23 @@ func cmdConnect(e *Env, args []string) int {
 		f.apply = splitList(*apply)
 		for _, m := range f.apply {
 			if !slices.Contains(knownModules, m) {
-				fmt.Fprintf(e.Stderr, "lawbridge: unknown module %q (known: %s)\n", m, strings.Join(knownModules, ", "))
+				fmt.Fprintf(e.Stderr, "lawops: unknown module %q (known: %s)\n", m, strings.Join(knownModules, ", "))
 				return ExitUsage
 			}
 			if slices.Contains(restartModules, m) && !f.restartOK {
-				fmt.Fprintf(e.Stderr, "lawbridge: the %s module restarts %s on the server; add --yes-restart-docker if that is fine now\n", m, m)
+				fmt.Fprintf(e.Stderr, "lawops: the %s module restarts %s on the server; add --yes-restart-docker if that is fine now\n", m, m)
 				return ExitUsage
 			}
 		}
 	}
 	if f.ttl != 0 && (f.ttl < time.Minute || f.ttl > 24*time.Hour) {
-		fmt.Fprintln(e.Stderr, "lawbridge: --ttl must be between 1m and 24h")
+		fmt.Fprintln(e.Stderr, "lawops: --ttl must be between 1m and 24h")
 		return ExitUsage
 	}
 	if *idle != "" {
 		d, err := time.ParseDuration(*idle)
 		if err != nil || d < 0 {
-			fmt.Fprintf(e.Stderr, "lawbridge: bad --idle %q (examples: 30m, 2h, 0)\n", *idle)
+			fmt.Fprintf(e.Stderr, "lawops: bad --idle %q (examples: 30m, 2h, 0)\n", *idle)
 			return ExitUsage
 		}
 		f.idle, f.idleSet = d, true
@@ -89,7 +89,7 @@ func (e *Env) connect(host string, f connectFlags) int {
 	}
 	sink := audit.Discard
 	if w, err := audit.Open(e.Paths.Audit, 0, 0); err != nil {
-		e.note("lawbridge: warning: no audit log: %v", err)
+		e.note("lawops: warning: no audit log: %v", err)
 	} else {
 		defer w.Close()
 		sink = w
@@ -111,7 +111,7 @@ func (e *Env) connect(host string, f connectFlags) int {
 
 	ctl, err := startControl(e.Paths.Run, t.String(), sess.ID)
 	if err != nil {
-		e.note("lawbridge: warning: %v; end this session with Ctrl+C", err)
+		e.note("lawops: warning: %v; end this session with Ctrl+C", err)
 	} else {
 		defer ctl.close()
 		if e.Started != nil {
@@ -137,12 +137,12 @@ func (e *Env) connect(host string, f connectFlags) int {
 			replies = append(replies, reply)
 			if !stopping {
 				stopping = true
-				e.note("Stopping (asked by lawbridge stop)…")
+				e.note("Stopping (asked by lawops stop)…")
 				go sess.Stop()
 			}
 		case <-e.Interrupt:
 			if stopping {
-				e.note("Leaving without waiting. The guard puts %s back on its own within about 20 seconds; check with: lawbridge status %s", t.Host, t)
+				e.note("Leaving without waiting. The guard puts %s back on its own within about 20 seconds; check with: lawops status %s", t.Host, t)
 				return ExitError
 			}
 			stopping = true
@@ -161,11 +161,11 @@ func (e *Env) startSession(ctx context.Context, c *sshx.Client, t sshx.Target, a
 	if !g.Usable() {
 		switch {
 		case !g.Present:
-			return nil, nil, fmt.Errorf("proxy-guard is not installed on %s. Run: lawbridge install %s", t.Host, t)
+			return nil, nil, fmt.Errorf("proxy-guard is not installed on %s. Run: lawops install %s", t.Host, t)
 		case g.Problem != "":
-			return nil, nil, fmt.Errorf("the proxy-guard on %s cannot be used: %s. Run: lawbridge install %s", t.Host, g.Problem, t)
+			return nil, nil, fmt.Errorf("the proxy-guard on %s cannot be used: %s. Run: lawops install %s", t.Host, g.Problem, t)
 		}
-		return nil, nil, fmt.Errorf("sudo on %s does not let %s run proxy-guard. Run: lawbridge install %s", t.Host, t.User, t)
+		return nil, nil, fmt.Errorf("sudo on %s does not let %s run proxy-guard. Run: lawops install %s", t.Host, t.User, t)
 	}
 	distro := config.ParseOSRelease(g.OSRelease)
 
@@ -251,7 +251,7 @@ func (e *Env) printReady(t sshx.Target, s *uplink.Session, domains, explicit []s
 	}
 	fmt.Fprintf(w, "  applied: %s\n", applied)
 	fmt.Fprintf(w, "  allowed: %s\n", strings.Join(domains, ", "))
-	ends := "at Ctrl+C, lawbridge stop " + t.String() + ", or if this connection drops"
+	ends := "at Ctrl+C, lawops stop " + t.String() + ", or if this connection drops"
 	if idle := s.IdleTimeout(); idle > 0 {
 		ends = fmt.Sprintf("after %v without a request, %s", idle, ends)
 	}
@@ -301,12 +301,12 @@ func (e *Env) printEnd(t sshx.Target, r uplink.Result, shell bool) int {
 		fmt.Fprintf(w, "Internet is off for %s (%s). The server is back to how it was.\n", t, why)
 	case strings.HasPrefix(r.Reverted, "partial"):
 		fmt.Fprintf(w, "Internet is off for %s (%s), but the guard could not undo everything: %s.\n"+
-			"The next session cleans up first; or run: lawbridge sweep %s\n",
+			"The next session cleans up first; or run: lawops sweep %s\n",
 			t, why, strings.TrimSpace(strings.TrimPrefix(r.Reverted, "partial")), t)
 		code = ExitError
 	default:
 		fmt.Fprintf(w, "Internet is off for %s (%s). The guard did not confirm the revert; it puts the server back "+
-			"on its own within about 20 seconds. Check with: lawbridge status %s\n", t, why, t)
+			"on its own within about 20 seconds. Check with: lawops status %s\n", t, why, t)
 		code = ExitError
 	}
 	switch r.Reason {

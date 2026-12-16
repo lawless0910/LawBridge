@@ -1,9 +1,9 @@
-// Command lawbridge-gui is the LawBridge desktop app: a window with saved
+// Command lawops-gui is the LawOps desktop app: a window with saved
 // servers and tabbed SSH terminals (Wails + xterm.js).
 //
 // Build with the Wails production tags, e.g. on Windows:
 //
-//	go build -tags desktop,production -ldflags "-H windowsgui" -o LawBridge.exe ./cmd/lawbridge-gui
+//	go build -tags desktop,production -ldflags "-H windowsgui" -o LawOps.exe ./cmd/lawops-gui
 //
 // scripts/build.ps1 does this for every target.
 package main
@@ -18,7 +18,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/lawless0910/LawBridge/internal/appdir"
+	"github.com/lawless0910/LawOps/internal/appdir"
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
@@ -48,7 +48,7 @@ func main() {
 	}
 	app := newApp(paths)
 	err = wails.Run(&options.App{
-		Title:            "LawBridge",
+		Title:            "LawOps",
 		Width:            1280,
 		Height:           800,
 		MinWidth:         720,
@@ -76,7 +76,7 @@ func main() {
 // fatal records a startup error next to the app's data: a GUI-subsystem
 // binary has no console to print to.
 func fatal(p appPaths, err error) {
-	logError(p, fmt.Errorf("LawBridge failed to start: %w", err))
+	logError(p, fmt.Errorf("LawOps failed to start: %w", err))
 	os.Exit(1)
 }
 

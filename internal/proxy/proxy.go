@@ -28,8 +28,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/lawless0910/LawBridge/internal/audit"
-	"github.com/lawless0910/LawBridge/internal/proxy/policy"
+	"github.com/lawless0910/LawOps/internal/audit"
+	"github.com/lawless0910/LawOps/internal/proxy/policy"
 )
 
 // AuthUser is the fixed proxy username; the per-session token is the password.
@@ -357,7 +357,7 @@ func (s *Server) refuse(c net.Conn, ev audit.Event, start time.Time, err error) 
 	case errors.As(err, &d):
 		ev.Event, ev.Reason = audit.Deny, d.Reason
 		s.cfg.Audit.Log(ev)
-		writeStatus(c, http.StatusForbidden, "denied by lawbridge policy: "+d.Reason, nil)
+		writeStatus(c, http.StatusForbidden, "denied by proxy policy: "+d.Reason, nil)
 	case errors.As(err, &ue):
 		ev.Event, ev.Reason = audit.Request, ue.Error()
 		s.cfg.Audit.Log(ev)

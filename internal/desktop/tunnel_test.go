@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lawless0910/LawBridge/internal/sshtest"
+	"github.com/lawless0910/LawOps/internal/sshtest"
 )
 
 // echoServer answers each line with "echo: " and the line.

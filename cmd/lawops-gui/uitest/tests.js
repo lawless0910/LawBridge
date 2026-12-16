@@ -87,7 +87,7 @@
     eq($('status-key').textContent, 'ssh-ed25519 SHA256:abc', 'host key');
     ok(tab.isConnected, 'tab element replaced instead of updated');
     ok(tab.querySelector('.dot').classList.contains('connected'), 'connected dot');
-    eq(calls('WindowSetTitle').at(-1).args[0], 'alpha — LawBridge', 'window title');
+    eq(calls('WindowSetTitle').at(-1).args[0], 'alpha — LawOps', 'window title');
   });
 
   test('keystrokes reach Go one call at a time, in order', async () => {

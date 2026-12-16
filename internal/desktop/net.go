@@ -11,8 +11,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/lawless0910/LawBridge/internal/netcfg"
-	"github.com/lawless0910/LawBridge/internal/sshx"
+	"github.com/lawless0910/LawOps/internal/netcfg"
+	"github.com/lawless0910/LawOps/internal/sshx"
 )
 
 // The network tool. It runs on a root shell: sh through sudo on the

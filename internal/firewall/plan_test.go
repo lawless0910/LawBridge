@@ -223,7 +223,7 @@ func TestPlanNftNone(t *testing.T) {
 		t.Fatal(cmds(p))
 	}
 	for _, c := range p.Commands {
-		if strings.Contains(strings.ToLower(c), "lawbridge") {
+		if lc := strings.ToLower(c); strings.Contains(lc, "lawops") || strings.Contains(lc, "lawbridge") {
 			t.Fatal("the app's name on a server")
 		}
 	}

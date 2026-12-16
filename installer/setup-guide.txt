@@ -1,8 +1,8 @@
-LawBridge - terminal SSH cho Windows
+LawOps - terminal SSH cho Windows
 Phiên bản {version}
 ========================================================================
 
-Thư mục này là bộ cài LawBridge. Để cài chỉ cần một file:
+Thư mục này là bộ cài LawOps. Để cài chỉ cần một file:
 
     {setup}
 
@@ -14,10 +14,10 @@ này (hoặc riêng file .exe) sang máy cần dùng rồi làm theo các bướ
 
   - Windows 10 hoặc 11, 64-bit.
   - Microsoft Edge WebView2 Runtime: có sẵn trên Windows 11 và Windows 10
-    đã cập nhật. Nếu máy thiếu, LawBridge sẽ đề nghị tải về khi mở (cần
+    đã cập nhật. Nếu máy thiếu, LawOps sẽ đề nghị tải về khi mở (cần
     Internet).
   - Không cần quyền quản trị (admin) nếu chỉ cài cho bạn.
-  - Không cần cài OpenSSH hay PuTTY: SSH có sẵn trong LawBridge.
+  - Không cần cài OpenSSH hay PuTTY: SSH có sẵn trong LawOps.
 
 
 2. CÀI ĐẶT
@@ -31,9 +31,9 @@ này (hoặc riêng file .exe) sang máy cần dùng rồi làm theo các bướ
      admin). "Cài đặt cho tất cả người dùng" thì cần quyền admin.
   4) Bấm "Tiếp theo" qua các bước, chọn có "Tạo lối tắt trên màn hình nền"
      hay không, bấm "Cài đặt" rồi "Hoàn thành". Để nguyên dấu chọn
-     "Chạy LawBridge" thì app mở ngay.
+     "Chạy LawOps" thì app mở ngay.
 
-  Những lần sau, mở LawBridge từ menu Start hoặc lối tắt trên màn hình nền.
+  Những lần sau, mở LawOps từ menu Start hoặc lối tắt trên màn hình nền.
 
 
 3. KẾT NỐI TỚI SERVER
@@ -44,30 +44,30 @@ này (hoặc riêng file .exe) sang máy cần dùng rồi làm theo các bướ
     fingerprint (dấu vân tay) host key của server. So nó với fingerprint
     thật của server (lệnh để xem có ghi ngay trong hộp đó, hoặc hỏi người
     quản trị server); khớp thì bấm "Tin tưởng và kết nối".
-  - Nếu sau này server đưa ra host key khác, LawBridge chặn kết nối và hiện
+  - Nếu sau này server đưa ra host key khác, LawOps chặn kết nối và hiện
     CẢNH BÁO. Đừng tìm cách vượt qua: hỏi người quản trị server xem server
     có vừa được cài lại không.
-  - Đăng nhập: LawBridge thử SSH key trước (mục 4). Nếu server không nhận
+  - Đăng nhập: LawOps thử SSH key trước (mục 4). Nếu server không nhận
     key, hộp "Đăng nhập" hiện ra để gõ mật khẩu. Mật khẩu chỉ dùng cho lần
-    đăng nhập đó, LawBridge không bao giờ lưu.
+    đăng nhập đó, LawOps không bao giờ lưu.
   - Phiên bị ngắt: nhấn Enter trong tab đó để kết nối lại.
 
 
 4. SSH KEY
 
-  - Không chọn key: LawBridge thử các key trong ssh-agent của Windows (dịch
+  - Không chọn key: LawOps thử các key trong ssh-agent của Windows (dịch
     vụ "OpenSSH Authentication Agent", nếu đang chạy), rồi các file
     id_ed25519, id_ecdsa, id_rsa trong thư mục %UserProfile%\.ssh.
   - Chọn key cho kết nối nhanh: bấm nút hình chìa khoá cạnh ô "Kết nối
     nhanh" (hoặc nút "SSH key" ở màn hình chào) rồi chọn file key. Tên key
-    hiện ngay dưới ô nhập. LawBridge nhớ key này cả khi tắt mở lại, cho tới
+    hiện ngay dưới ô nhập. LawOps nhớ key này cả khi tắt mở lại, cho tới
     khi bạn bấm dấu × trên nhãn đó.
   - Mỗi server đã lưu có thể dùng một key riêng (mục 5).
-  - Key có passphrase: LawBridge hỏi passphrase khi kết nối, không lưu lại.
+  - Key có passphrase: LawOps hỏi passphrase khi kết nối, không lưu lại.
   - Key PuTTY (.ppk) chưa dùng được: mở PuTTYgen, Load file .ppk, chọn
-    Conversions > Export OpenSSH key, rồi chọn file vừa xuất trong LawBridge.
+    Conversions > Export OpenSSH key, rồi chọn file vừa xuất trong LawOps.
   - File %UserProfile%\.ssh\config (nếu có) được dùng như OpenSSH: gõ tên
-    Host trong đó (vd: node1) vào ô kết nối nhanh, LawBridge lấy HostName,
+    Host trong đó (vd: node1) vào ô kết nối nhanh, LawOps lấy HostName,
     User, Port, IdentityFile và ProxyJump từ file này.
 
 
@@ -89,7 +89,7 @@ này (hoặc riêng file .exe) sang máy cần dùng rồi làm theo các bướ
     tab kết nối lại với thông tin mới. Tab mở từ server đã lưu thì mặc định
     lưu luôn thay đổi vào server đó; bỏ dấu "Lưu luôn vào server" để chỉ đổi
     tab này. Mật khẩu không lưu ở đâu: khi kết nối lại, server cần mật khẩu
-    thì LawBridge hỏi, gõ mật khẩu mới vào đó.
+    thì LawOps hỏi, gõ mật khẩu mới vào đó.
 
 
 6. DÙNG TERMINAL
@@ -97,7 +97,7 @@ này (hoặc riêng file .exe) sang máy cần dùng rồi làm theo các bướ
   - Bôi đen để copy, chuột phải để paste.
   - Ctrl+C: copy nếu đang bôi đen, nếu không thì dừng lệnh đang chạy trên
     server như bình thường. Ctrl+V: paste.
-  - Dán đoạn nhiều dòng: LawBridge hỏi lại trước khi gửi (trừ khi shell
+  - Dán đoạn nhiều dòng: LawOps hỏi lại trước khi gửi (trừ khi shell
     trên server bật bracketed paste).
   - Phím tắt: Ctrl+Shift+T kết nối mới, Ctrl+Shift+W đóng tab, Ctrl+Tab
     chuyển tab, Ctrl+= / Ctrl+- phóng to / thu nhỏ chữ, Ctrl+Shift+B ẩn/hiện
@@ -109,7 +109,7 @@ này (hoặc riêng file .exe) sang máy cần dùng rồi làm theo các bướ
     máy cùng lúc; mỗi ô có ô tick "Gõ chung", và có thanh màu vàng ở trên.
     Bấm vào ô nào để gõ ở máy đó. Tắt bằng nút "Tắt" hoặc Ctrl+Shift+M. Cẩn thận: lệnh sẽ
     chạy trên tất cả các máy đã chọn.
-  - Thoát LawBridge khi còn phiên SSH đang mở: app hỏi lại, vì thoát sẽ đóng
+  - Thoát LawOps khi còn phiên SSH đang mở: app hỏi lại, vì thoát sẽ đóng
     tất cả các phiên.
 
 
@@ -123,7 +123,7 @@ này (hoặc riêng file .exe) sang máy cần dùng rồi làm theo các bướ
   - Bấm đúp vào thư mục để mở, Backspace để lên thư mục cha, hoặc gõ đường
     dẫn vào ô phía trên rồi Enter. Ctrl/Shift + bấm để chọn nhiều mục.
   - Tải lên: nút mũi tên lên, hoặc kéo thả file/thư mục từ Windows Explorer
-    vào bảng file. File trùng tên trên server: LawBridge hỏi trước khi ghi đè.
+    vào bảng file. File trùng tên trên server: LawOps hỏi trước khi ghi đè.
   - Tải về: chọn file/thư mục rồi bấm nút mũi tên xuống (hoặc bấm đúp vào
     file), chọn thư mục trên máy. Tên đã có trên máy thì thêm " (1)".
   - Chuột phải: đổi tên (F2), xoá (Delete), tạo thư mục, tạo file trống,
@@ -134,8 +134,8 @@ này (hoặc riêng file .exe) sang máy cần dùng rồi làm theo các bướ
     SFTP (dòng "Subsystem sftp" trong sshd_config, có sẵn trên hầu hết các
     bản Linux).
   - Mở thư mục, tải lên hay sửa file mà user không có quyền (ví dụ /root,
-    /etc): LawBridge chuyển sang quyền root qua sudo rồi làm lại. sudo cần
-    mật khẩu thì LawBridge hỏi mật khẩu của user đăng nhập (dùng một lần,
+    /etc): LawOps chuyển sang quyền root qua sudo rồi làm lại. sudo cần
+    mật khẩu thì LawOps hỏi mật khẩu của user đăng nhập (dùng một lần,
     không lưu); sudo không cần mật khẩu thì chuyển luôn, không hỏi.
   - Nút "root" trên đầu bảng file sáng lên khi đang dùng quyền root; bấm vào
     để quay về user thường (hoặc bật root trước khi cần). File và thư mục tạo
@@ -145,7 +145,7 @@ này (hoặc riêng file .exe) sang máy cần dùng rồi làm theo các bướ
 
   - Bấm tab "Công cụ" ở đầu cột bên trái rồi chọn "Cấu hình mạng". Công cụ
     chạy trên server của tab đang chọn và cần sudo: sudo cần mật khẩu thì
-    LawBridge hỏi một lần khi mở (không lưu lại).
+    LawOps hỏi một lần khi mở (không lưu lại).
   - Bên trái là các card mạng của server: card nào đang giữ kết nối SSH có
     nhãn "SSH"; card chưa có trong file cấu hình có nhãn "chưa cấu hình".
     Bấm vào một card để xem và sửa: DHCP hoặc IP tĩnh (IPv4, IPv6), gateway,
@@ -171,7 +171,7 @@ này (hoặc riêng file .exe) sang máy cần dùng rồi làm theo các bướ
   - File netplan được ghi theo dạng YAML nhiều dòng chuẩn; định nghĩa viết
     trên một dòng ({...}) được chuyển sang dạng đó khi sửa, mục rỗng như
     "vlans: {}" được bỏ.
-  - Bấm "Xem trước & áp dụng": LawBridge hiện đúng những dòng sẽ đổi trong
+  - Bấm "Xem trước & áp dụng": LawOps hiện đúng những dòng sẽ đổi trong
     file cấu hình (hoặc lệnh nmcli sẽ chạy) và các lệnh sẽ chạy; đồng ý thì
     áp dụng ngay. Đổi đụng tới card đang giữ SSH thì có cảnh báo đỏ: cấu
     hình sai sẽ làm mất kết nối, khi đó phải vào console của máy để sửa.
@@ -190,7 +190,7 @@ này (hoặc riêng file .exe) sang máy cần dùng rồi làm theo các bướ
     wicked, nếu cấu hình mới bị chính công cụ của server báo lỗi thì file cũ
     được trả lại, không áp dụng gì (network-scripts: kiểm tra cú pháp file).
   - Vài điểm riêng: với systemd-networkd, file chung (ví dụ trong
-    /usr/lib/systemd/network) không bị sửa, LawBridge tạo bản riêng trong
+    /usr/lib/systemd/network) không bị sửa, LawOps tạo bản riêng trong
     /etc/systemd/network; phải tạo lại bond/VLAN (đổi chế độ...) thì
     systemd-networkd được khởi động lại. Với wicked, DNS là của cả máy
     (NETCONFIG_DNS_STATIC_SERVERS trong /etc/sysconfig/network/config) nên
@@ -227,7 +227,7 @@ này (hoặc riêng file .exe) sang máy cần dùng rồi làm theo các bướ
 10. SERVICE & LOG (tab "Công cụ")
 
   - Chọn "Service & log": danh sách service  của server (cả service
-    đã cài mà chưa chạy). Cần sudo: sudo cần mật khẩu thì LawBridge hỏi một
+    đã cài mà chưa chạy). Cần sudo: sudo cần mật khẩu thì LawOps hỏi một
     lần khi mở (không lưu lại). Ô tìm kiếm tìm theo tên và mô tả; ô lọc chọn
     đang chạy, lỗi, đã dừng hoặc tự bật khi khởi động.
   - Bấm một service để xem trạng thái, PID, RAM, số lần tự khởi động lại,
@@ -264,13 +264,13 @@ này (hoặc riêng file .exe) sang máy cần dùng rồi làm theo các bướ
     đang kết nối), rồi chọn "Chạy lệnh trên nhiều server". Danh sách bên
     trái có mọi tab đang kết nối; tick server nào thì chạy trên server đó.
   - Gõ lệnh hoặc dán cả script vào ô lớn, bấm "Chạy" (hoặc Ctrl+Enter).
-    Chạy trên từ 2 server trở lên, hoặc bằng sudo, LawBridge hỏi lại một lần
+    Chạy trên từ 2 server trở lên, hoặc bằng sudo, LawOps hỏi lại một lần
     trước khi chạy.
   - Script chạy bằng bash nếu server có, không thì sh. Lệnh không đọc được
     bàn phím: lệnh nào hỏi Y/n thì thêm -y (apt-get -y, dnf -y...), nếu
     không nó sẽ tự huỷ.
   - Tick "Chạy bằng sudo" để chạy bằng quyền root. sudo cần mật khẩu thì
-    LawBridge hỏi một lần cho cả lượt chạy, dùng chung cho mọi server đã
+    LawOps hỏi một lần cho cả lượt chạy, dùng chung cho mọi server đã
     chọn, rồi bỏ đi (không lưu). Gõ sai thì được hỏi lại. Server nào có mật
     khẩu khác thì chỉ server đó báo lỗi. Server chỉ có doas, không có sudo,
     chưa chạy được bằng quyền root.
@@ -301,7 +301,7 @@ này (hoặc riêng file .exe) sang máy cần dùng rồi làm theo các bướ
       2. Chọn disk đó, bấm "Quét lại dung lượng" để server nhận dung lượng
          mới (disk virtio tự nhận: bấm nút đọc lại). Danh sách hiện chỗ
          trống ở cuối disk và sau phân vùng.
-      3. Chọn LV, phân vùng hoặc PV cần nới, bấm "Nới rộng...". LawBridge
+      3. Chọn LV, phân vùng hoặc PV cần nới, bấm "Nới rộng...". LawOps
          lập kế hoạch: nới phân vùng vào chỗ trống phía sau (growpart), nới
          PV (pvresize), nới LV (lvextend), rồi nới filesystem (resize2fs cho
          ext2/3/4, xfs_growfs cho XFS, btrfs). Với LV có thể chọn dùng hết
@@ -310,7 +310,7 @@ này (hoặc riêng file .exe) sang máy cần dùng rồi làm theo các bướ
          kết quả từng lệnh; lệnh nào lỗi thì dừng ở đó. Filesystem được nới
          khi đang mount, không cần dừng dịch vụ. Nên có bản sao lưu hoặc
          snapshot máy ảo trước khi đụng tới ổ đĩa.
-  - Nếu ổ đĩa trên server đổi giữa lúc lập kế hoạch và lúc chạy, LawBridge
+  - Nếu ổ đĩa trên server đổi giữa lúc lập kế hoạch và lúc chạy, LawOps
     không chạy gì và bảo lập lại kế hoạch.
   - "Tìm disk mới" quét lại các cổng SCSI để thấy disk vừa gắn thêm vào
     máy ảo.
@@ -318,7 +318,7 @@ này (hoặc riêng file .exe) sang máy cần dùng rồi làm theo các bướ
     mount, thin LV, LV RAID/snapshot, RAID phần mềm, ổ mã hoá LUKS, phân
     vùng logical trong bảng MBR. Công cụ nói rõ lý do và việc cần làm tay.
   - Thiếu lệnh trên server (growpart, resize2fs, xfs_growfs...) thì
-    LawBridge nói gói cần cài: cloud-guest-utils (Debian/Ubuntu),
+    LawOps nói gói cần cài: cloud-guest-utils (Debian/Ubuntu),
     cloud-utils-growpart (RHEL/Rocky/Alma/Oracle/CentOS/Fedora, Alpine),
     growpart (SUSE); trên Alpine resize2fs và xfs_growfs nằm trong
     e2fsprogs-extra và xfsprogs-extra. Server không ra được Internet thì
@@ -330,7 +330,7 @@ này (hoặc riêng file .exe) sang máy cần dùng rồi làm theo các bướ
 
 13. TƯỜNG LỬA (tab "Công cụ")
 
-  - Chọn "Tường lửa": LawBridge tự nhận ra cái đang quản lý tường lửa của
+  - Chọn "Tường lửa": LawOps tự nhận ra cái đang quản lý tường lửa của
     server: ufw (Ubuntu/Debian), firewalld (RHEL/Rocky/Alma/Oracle,
     Fedora, SUSE), hoặc bảng nftables / iptables viết tay. Cần sudo như
     các công cụ khác (hỏi mật khẩu một lần khi mở, không lưu).
@@ -343,7 +343,7 @@ này (hoặc riêng file .exe) sang máy cần dùng rồi làm theo các bướ
     chặn một IP/dải IP (có thể chỉ tới một cổng), xoá một quy tắc, bật/tắt
     tường lửa, đổi chính sách mặc định (cho phép, chặn, từ chối).
   - Mọi thay đổi đều hiện trước các lệnh sẽ chạy; bấm "Áp dụng" mới chạy.
-  - LawBridge KHÔNG BAO GIỜ làm thay đổi chặn chính kết nối SSH đang dùng
+  - LawOps KHÔNG BAO GIỜ làm thay đổi chặn chính kết nối SSH đang dùng
     (IP máy bạn và cổng SSH): những thay đổi đó bị từ chối kèm lý do. Khi
     bật tường lửa hoặc chuyển sang "chặn" mặc định, nó tự thêm quy tắc cho
     phép cổng SSH trước.
@@ -353,8 +353,8 @@ này (hoặc riêng file .exe) sang máy cần dùng rồi làm theo các bướ
     như cũ và bạn kết nối lại được. "Hoàn tác ngay" quay về luôn. Bản chụp
     nằm trong /run (mất khi khởi động lại) và chỉ root đọc được.
   - Lưu sau khi khởi động lại: ufw và firewalld tự lưu (với firewalld,
-    LawBridge đổi cả cấu hình đang chạy lẫn cấu hình permanent). Với
-    nftables/iptables viết tay, khi bấm "Giữ thay đổi" LawBridge ghi quy
+    LawOps đổi cả cấu hình đang chạy lẫn cấu hình permanent). Với
+    nftables/iptables viết tay, khi bấm "Giữ thay đổi" LawOps ghi quy
     tắc vào file mà bản Linux đó nạp lúc khởi động: /etc/nftables.d/ (được
     include từ /etc/nftables.conf), /etc/sysconfig/iptables (RHEL/CentOS),
     /etc/iptables/rules.v4 (Debian/Ubuntu có iptables-persistent),
@@ -364,7 +364,7 @@ này (hoặc riêng file .exe) sang máy cần dùng rồi làm theo các bướ
     riêng (hoặc quy tắc iptables nếu không có nft) cho phép kết nối đã có,
     loopback, ICMP và SSH, rồi chặn phần còn lại.
   - Nếu tường lửa trên server đổi giữa lúc xem trước và lúc áp dụng,
-    LawBridge không chạy gì và tải lại.
+    LawOps không chạy gì và tải lại.
   - Chạy trên Ubuntu, Debian, RHEL/Rocky/Alma/Oracle 7-9, CentOS 7, Fedora,
     openSUSE/SLES, Alpine.
 
@@ -419,7 +419,7 @@ này (hoặc riêng file .exe) sang máy cần dùng rồi làm theo các bướ
     máy chủ giờ riêng. Các dòng máy chủ cũ được tắt bằng dấu # (có đánh
     dấu) và bật lại khi bấm "Về mặc định"; file cũ lưu kèm đuôi .bak.
   - "Chỉnh giờ server theo máy này": đặt giờ server bằng giờ máy đang chạy
-    LawBridge, dùng khi server không tới được máy chủ NTP nào.
+    LawOps, dùng khi server không tới được máy chủ NTP nào.
   - Server chưa cài dịch vụ đồng bộ giờ: cài gói chrony (apt/dnf/zypper
     install chrony, apk add chrony) rồi bấm đọc lại; server không ra
     Internet thì bật Internet cho server (mục 18) trước.
@@ -491,12 +491,12 @@ này (hoặc riêng file .exe) sang máy cần dùng rồi làm theo các bướ
 18. CHO SERVER DÙNG INTERNET QUA MÁY NÀY
 
   Server không ra được Internet (ví dụ "apt update" bị treo) có thể tạm
-  dùng Internet của máy đang chạy LawBridge, qua chính phiên SSH đang mở.
+  dùng Internet của máy đang chạy LawOps, qua chính phiên SSH đang mở.
 
   - Bật: ở tab SSH tới server đó, bấm "Internet: tắt" trên thanh trạng
     thái dưới cùng, hoặc chuột phải vào tab và chọn "Bật Internet cho
     server".
-  - Lần đầu với mỗi server, LawBridge đề nghị cài proxy-guard lên
+  - Lần đầu với mỗi server, LawOps đề nghị cài proxy-guard lên
     server và hỏi mật khẩu sudo (hoặc doas, trên máy không có sudo như
     Alpine) một lần. Mật khẩu không được lưu. User trên server phải có
     quyền sudo hoặc doas.
@@ -537,7 +537,7 @@ này (hoặc riêng file .exe) sang máy cần dùng rồi làm theo các bướ
 19. DỮ LIỆU, CẬP NHẬT, GỠ CÀI ĐẶT
 
   - Danh sách server và các host key đã tin tưởng nằm trong
-    %AppData%\lawbridge (nút "Thư mục dữ liệu" ở góc dưới bên trái của app
+    %AppData%\lawops (nút "Thư mục dữ liệu" ở góc dưới bên trái của app
     mở thư mục này). Chép file sessions.json trong đó sang máy khác là có
     cùng danh sách server; server nào dùng SSH key thì máy kia cũng cần có
     file key đó ở đúng đường dẫn cũ.
@@ -545,10 +545,10 @@ này (hoặc riêng file .exe) sang máy cần dùng rồi làm theo các bướ
     Internet cho server) và audit.jsonl (nhật ký các lần bật Internet và
     các request đi qua), scripts.json (script đã lưu của công cụ chạy lệnh),
     tunnels.json (SSH tunnel đã lưu).
-  - Cập nhật: chạy bộ cài của bản mới. Nếu hiện "LawBridge đã được phát hiện
-    đang chạy", đóng LawBridge rồi bấm OK. Dữ liệu giữ nguyên.
-  - Gỡ cài đặt: Settings (Cài đặt) > Apps (Ứng dụng) > LawBridge >
-    Uninstall (Gỡ cài đặt). Dữ liệu trong %AppData%\lawbridge vẫn được giữ;
+  - Cập nhật: chạy bộ cài của bản mới. Nếu hiện "LawOps đã được phát hiện
+    đang chạy", đóng LawOps rồi bấm OK. Dữ liệu giữ nguyên.
+  - Gỡ cài đặt: Settings (Cài đặt) > Apps (Ứng dụng) > LawOps >
+    Uninstall (Gỡ cài đặt). Dữ liệu trong %AppData%\lawops vẫn được giữ;
     xoá thư mục đó nếu muốn xoá sạch.
 
 

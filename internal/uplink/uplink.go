@@ -28,10 +28,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/lawless0910/LawBridge/guard"
-	"github.com/lawless0910/LawBridge/internal/audit"
-	"github.com/lawless0910/LawBridge/internal/proxy"
-	"github.com/lawless0910/LawBridge/internal/proxy/policy"
+	"github.com/lawless0910/LawOps/guard"
+	"github.com/lawless0910/LawOps/internal/audit"
+	"github.com/lawless0910/LawOps/internal/proxy"
+	"github.com/lawless0910/LawOps/internal/proxy/policy"
 	"golang.org/x/crypto/ssh"
 )
 

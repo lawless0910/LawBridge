@@ -7,10 +7,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lawless0910/LawBridge/internal/audit"
-	"github.com/lawless0910/LawBridge/internal/config"
-	"github.com/lawless0910/LawBridge/internal/sshx"
-	"github.com/lawless0910/LawBridge/internal/uplink"
+	"github.com/lawless0910/LawOps/internal/audit"
+	"github.com/lawless0910/LawOps/internal/config"
+	"github.com/lawless0910/LawOps/internal/sshx"
+	"github.com/lawless0910/LawOps/internal/uplink"
 )
 
 // Internet states of a tab (TabState.Internet.State).
@@ -61,7 +61,7 @@ var errNoTab = errors.New("tab chưa kết nối tới server")
 // to the terminal and the tab state.
 func (m *Manager) InternetOn(id string) error {
 	if m.opts.Uplink == nil {
-		return errors.New("bản LawBridge này không bật tính năng Internet")
+		return errors.New("bản LawOps này không bật tính năng Internet")
 	}
 	t, err := m.get(id)
 	if err != nil {
@@ -233,9 +233,9 @@ func (t *tab) startInternet(ctx context.Context, client *sshx.Client, gen int) (
 		Audit:     uo.Audit,
 		OnMessage: func(msg uplink.Message) {
 			if msg.Kind == "WARN" {
-				t.print(gen, "\r\n"+yellow("[lawbridge] "+msg.Module+": "+msg.Text))
+				t.print(gen, "\r\n"+yellow("[lawops] "+msg.Module+": "+msg.Text))
 			} else if !strings.HasPrefix(msg.Text, "ending: ") {
-				t.print(gen, "\r\n"+dim("[lawbridge] "+msg.Text))
+				t.print(gen, "\r\n"+dim("[lawops] "+msg.Text))
 			}
 		},
 	}
@@ -261,11 +261,11 @@ func (t *tab) installGuard(ctx context.Context, client *sshx.Client, gen int, g 
 	switch {
 	case g.Problem != "":
 		pr.Title = "Cài lại proxy-guard?"
-		pr.Message = "proxy-guard trên " + t.target.Host + " không dùng được: " + g.Problem + ". Cài lại bản của LawBridge này?"
+		pr.Message = "proxy-guard trên " + t.target.Host + " không dùng được: " + g.Problem + ". Cài lại bản của LawOps này?"
 	case g.Present && !g.Allowed:
 		pr.Message = "Server đã có proxy-guard nhưng chưa cho phép user " + t.target.User + " dùng. Cài cho user này?"
 	default:
-		pr.Message = "Để " + t.target.Host + " dùng Internet qua máy này, LawBridge cần cài proxy-guard: " +
+		pr.Message = "Để " + t.target.Host + " dùng Internet qua máy này, LawOps cần cài proxy-guard: " +
 			"script chạy bằng root, cấu hình proxy trong lúc phiên mở và trả server về như cũ khi phiên kết thúc."
 	}
 	a, err := t.m.prompts.ask(ctx, pr)
@@ -292,7 +292,7 @@ func (t *tab) sudoPassword(ctx context.Context, confirm string) uplink.PasswordF
 			Kind:    PromptSecret,
 			Title:   "Mật khẩu sudo",
 			Message: "sudo trên " + t.target.String() + " cần mật khẩu của " + t.target.User + ".",
-			Note:    "Mật khẩu chỉ dùng cho lệnh này, LawBridge không lưu lại.",
+			Note:    "Mật khẩu chỉ dùng cho lệnh này, LawOps không lưu lại.",
 			Fields:  []PromptField{{Label: "Mật khẩu sudo", Secret: true}},
 			Confirm: confirm,
 		}
@@ -425,9 +425,9 @@ func describeUplinkError(err error, target sshx.Target) string {
 		case "no_systemd":
 			return "server cần systemd 239 trở lên (chế độ legacy chưa được hỗ trợ)."
 		case "no_firewall":
-			return "server không có nft hoặc iptables (owner match) nên không bảo vệ được cổng proxy; LawBridge không bật."
+			return "server không có nft hoặc iptables (owner match) nên không bảo vệ được cổng proxy; LawOps không bật."
 		case "exposed":
-			return "sshd trên server mở cổng forward ra ngoài 127.0.0.1 (GatewayPorts=yes?). LawBridge không bật để proxy không lộ ra mạng."
+			return "sshd trên server mở cổng forward ra ngoài 127.0.0.1 (GatewayPorts=yes?). LawOps không bật để proxy không lộ ra mạng."
 		case "no_forward":
 			return "guard không thấy cổng forward trên 127.0.0.1 của server."
 		case "firewall":

@@ -7,8 +7,8 @@ import (
 	"net"
 	"strings"
 
-	"github.com/lawless0910/LawBridge/internal/sshx"
-	"github.com/lawless0910/LawBridge/internal/uplink"
+	"github.com/lawless0910/LawOps/internal/sshx"
+	"github.com/lawless0910/LawOps/internal/uplink"
 )
 
 // describe explains an error for the person at the terminal.
@@ -30,7 +30,7 @@ func describe(err error, t sshx.Target) string {
 		return fmt.Sprintf("WARNING: the host key of %s has CHANGED.\n"+
 			"The server presented %s %s, which does not match the key recorded at %s.\n"+
 			"Someone may be intercepting the connection, or the server was reinstalled.\n"+
-			"LawBridge will not connect. If the new key is expected, check it with the\n"+
+			"LawOps will not connect. If the new key is expected, check it with the\n"+
 			"server's administrator and delete the old line(s) from that file.",
 			hk.Host, hk.KeyType, hk.Fingerprint, strings.Join(hk.KnownIn, ", "))
 	case errors.Is(err, sshx.ErrHostKeyRejected):
@@ -41,7 +41,7 @@ func describe(err error, t sshx.Target) string {
 		return "login as " + t.User + " on " + t.Host + " failed: " + ae.Err.Error()
 	case errors.Is(err, uplink.ErrNotInstalled):
 		return "proxy-guard is not installed on " + t.Host + " for " + t.User +
-			" (sudo would not run it without a password). Run: lawbridge install " + t.String()
+			" (sudo would not run it without a password). Run: lawops install " + t.String()
 	case errors.As(err, &ge):
 		switch ge.Code {
 		case "busy":

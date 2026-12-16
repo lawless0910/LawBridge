@@ -1,6 +1,6 @@
-# LawBridge — dùng máy chạy app làm cổng internet tạm thời cho server Linux qua SSH
+# LawOps — dùng máy chạy app làm cổng internet tạm thời cho server Linux qua SSH
 
-> Spec v0.1 — 2026-12-10. Binary: `lawbridge`.
+> Spec v0.1 — 2026-12-10. Binary: `lawops`.
 
 ---
 
@@ -67,7 +67,7 @@ Yêu cầu:
 
 ## 3. Thuật ngữ
 
-- **App**: binary `lawbridge` chạy trên laptop.
+- **App**: binary `lawops` chạy trên laptop.
 - **Guard**: script `proxy-guard` cài sẵn trên server, chạy bằng root.
 - **Phiên (session)**: khoảng thời gian từ lúc guard apply cấu hình đến lúc revert. Mỗi phiên có `session_id` ngẫu nhiên.
 - **Profile**: một tập allowlist domain/port phía app (ví dụ `ubuntu`, `ceph`, `pypi`).
@@ -81,7 +81,7 @@ Yêu cầu:
     ▲  (chỉ domain trong allowlist)
     │
 ┌───┴─────────────────────────── Laptop ──────────────────────────────┐
-│ lawbridge (Go, 1 binary)                                               │
+│ lawops (Go, 1 binary)                                               │
 │  ├─ SSH client (x/crypto/ssh)                                       │
 │  ├─ Proxy engine: HTTP proxy (CONNECT + GET/HEAD), Basic auth token │
 │  ├─ Policy: allowlist domain/port, chặn IP private, giới hạn        │
@@ -108,7 +108,7 @@ Không có port lắng nghe nào mở ra mạng cluster.
 
 ## 5. Vòng đời một phiên
 
-Lệnh `lawbridge connect <host>` chạy các bước sau:
+Lệnh `lawops connect <host>` chạy các bước sau:
 
 1. **Chuẩn bị.** Đọc config. Sinh `session_id` (16 ký tự hex) và `token` (32 ký tự `[A-Za-z0-9]`, lấy từ `crypto/rand`).
 2. **SSH vào host.**
@@ -131,7 +131,7 @@ Lệnh `lawbridge connect <host>` chạy các bước sau:
    - shell exit;
    - Ctrl-C (ở chế độ `--no-shell`);
    - hết TTL hoặc idle timeout;
-   - người dùng chạy `lawbridge stop <host>`.
+   - người dùng chạy `lawops stop <host>`.
 
    Khi đó app gửi `stop`, chờ `REVERTED ok` (timeout 60s), in kết quả rồi đóng SSH.
 10. **Không nhận được `REVERTED ok`** thì app cảnh báo rõ ràng. Lần connect sau, guard sẽ tự sweep trước khi apply và báo lại kết quả.
@@ -147,7 +147,7 @@ Lệnh `lawbridge connect <host>` chạy các bước sau:
 | Tiến trình guard bị `kill -9` | — | systemd chạy `ExecStopPost=proxy-guard revert` |
 | Quên ngắt | — | `RuntimeMaxSec` = TTL (mặc định 8h); phía app có idle timeout (mặc định 30 phút không có request) |
 | Server reboot giữa phiên | listener mất | state trong `/run` tự mất; file trong `/etc` được `proxy-sweep.service` dọn lúc boot theo manifest |
-| Phiên trước còn để lại rác | — | `proxy-guard start` luôn sweep trước khi apply; `lawbridge sweep <host>` để chạy tay |
+| Phiên trước còn để lại rác | — | `proxy-guard start` luôn sweep trước khi apply; `lawops sweep <host>` để chạy tay |
 
 Mọi đường revert PHẢI idempotent. Sau `stop`, guard tự revert, rồi `ExecStopPost` chạy revert thêm một lần nữa; lần thứ hai phải là no-op.
 
@@ -165,16 +165,16 @@ Mọi đường revert PHẢI idempotent. Sau `stop`, guard tự revert, rồi `
 ### 7.2 CLI
 
 ```
-lawbridge install   <host> [--jump host]      # cài guard, sudoers, unit sweep (cần sudo đầy đủ đúng 1 lần)
-lawbridge uninstall <host>
-lawbridge connect   <host> [--profile ubuntu,ceph] [--apply shell,apt,dnf,podman,docker]
+lawops install   <host> [--jump host]      # cài guard, sudoers, unit sweep (cần sudo đầy đủ đúng 1 lần)
+lawops uninstall <host>
+lawops connect   <host> [--profile ubuntu,ceph] [--apply shell,apt,dnf,podman,docker]
                         [--ttl 8h] [--idle 30m] [--no-shell] [--jump host]
                         [--yes-restart-docker]
-lawbridge stop      <host>
-lawbridge status    <host>                     # gọi proxy-guard status
-lawbridge sweep     <host>                     # dọn rác của phiên cũ
-lawbridge log       [--host h] [--since 1h]    # xem audit log phía laptop
-lawbridge profiles                             # liệt kê profile
+lawops stop      <host>
+lawops status    <host>                     # gọi proxy-guard status
+lawops sweep     <host>                     # dọn rác của phiên cũ
+lawops log       [--host h] [--since 1h]    # xem audit log phía laptop
+lawops profiles                             # liệt kê profile
 ```
 
 - `--apply` mặc định: `shell`, trình quản lý gói tự chọn theo distro (`apt` / `dnf` / `yum`), và `podman` nếu có.
@@ -183,7 +183,7 @@ lawbridge profiles                             # liệt kê profile
 
 ### 7.3 Lớp SSH
 
-- **Host key** PHẢI được kiểm tra với `~/.config/lawbridge/known_hosts`, fallback sang `~/.ssh/known_hosts`.
+- **Host key** PHẢI được kiểm tra với `~/.config/lawops/known_hosts`, fallback sang `~/.ssh/known_hosts`.
   - Lần đầu gặp host: hiển thị fingerprint SHA256 và bắt người dùng gõ `yes`.
   - Host key lệch: từ chối kết nối. Không có cờ nào để bỏ qua bước này.
 - **Auth:** thử ssh-agent (`SSH_AUTH_SOCK`) trước, rồi đến IdentityFile (hỏi passphrase nếu cần). Hỗ trợ key FIDO2 thông qua agent.
@@ -217,7 +217,7 @@ lawbridge profiles                             # liệt kê profile
 - Timeout dial 15s; kết nối idle quá 5 phút thì đóng.
 - Idle timeout của phiên: không có request nào trong khoảng `--idle` → stop phiên.
 
-### 7.5 Config `~/.config/lawbridge/config.yaml` (mode 0600)
+### 7.5 Config `~/.config/lawops/config.yaml` (mode 0600)
 
 ```yaml
 defaults:
@@ -238,16 +238,16 @@ profiles:
   pypi:      { domains: ["pypi.org", "files.pythonhosted.org"] }
 hosts:
   node1:
-    guard_sha256: "..."        # ghi tự động bởi `lawbridge install`
+    guard_sha256: "..."        # ghi tự động bởi `lawops install`
     profiles: [ceph]
 allow_cidrs: []                # chỉ dùng cho ngoại lệ có chủ đích
 ```
 
-Danh sách domain trên chỉ là mẫu, cần kiểm chứng lại (mục 15). Từ M4 có lệnh `lawbridge learn`: đọc các request bị deny trong log và gợi ý domain để thêm vào profile.
+Danh sách domain trên chỉ là mẫu, cần kiểm chứng lại (mục 15). Từ M4 có lệnh `lawops learn`: đọc các request bị deny trong log và gợi ý domain để thêm vào profile.
 
 ### 7.6 Audit log phía laptop
 
-- File JSON Lines `~/.local/state/lawbridge/audit.jsonl`, mode 0600.
+- File JSON Lines `~/.local/state/lawops/audit.jsonl`, mode 0600.
 - Các trường: `ts, host, session_id, event, method, target, resolved_ip, bytes_up, bytes_down, duration_ms, reason`.
 - `event` nhận một trong: `session_start | request | deny | auth_fail | session_end | revert_result`.
 - Xoay vòng theo kích thước, ví dụ 50MB × 5 file.
@@ -256,9 +256,9 @@ Danh sách domain trên chỉ là mẫu, cần kiểm chứng lại (mục 15). 
 
 ## 8. proxy-guard (server)
 
-**Tên trên server (yêu cầu của người dùng, 2026-12-14):** không file, thư mục, unit, bảng firewall, tag log, user proxy hay chuỗi phiên bản SSH nào trên server được chứa tên app; dùng tên chung `proxy-guard` / `proxy`. Chuỗi phiên bản SSH là `SSH-2.0-Go`. Bản cũ (tên `lawbridge-*`) được `install.sh` / `uninstall.sh` dọn: guard cũ sweep trước (từ chối nếu phiên của nó đang chạy), rồi xoá file của nó; app báo guard cũ là "cần cài lại".
+**Tên trên server (yêu cầu của người dùng, 2026-12-14):** không file, thư mục, unit, bảng firewall, tag log, user proxy hay chuỗi phiên bản SSH nào trên server được chứa tên app; dùng tên chung `proxy-guard` / `proxy`. Chuỗi phiên bản SSH là `SSH-2.0-Go`. Bản cũ (tên `lawops-*`) được `install.sh` / `uninstall.sh` dọn: guard cũ sweep trước (từ chối nếu phiên của nó đang chạy), rồi xoá file của nó; app báo guard cũ là "cần cài lại".
 
-### 8.1 File được cài bởi `lawbridge install`
+### 8.1 File được cài bởi `lawops install`
 
 | Path | Owner / mode | Nội dung |
 |---|---|---|
@@ -385,7 +385,7 @@ Mỗi module có 4 hàm: `detect` (module có áp dụng được trên máy nà
 **`firewall`** — luôn bật, không tắt được.
 - Apply, nếu có nft: tạo table riêng `inet proxy_guard` với chain hook `output`, rule:
   `oif "lo" tcp dport <port> meta skuid != { <uids> } reject`
-- Apply, nếu không có nft: dùng iptables, tạo chain `LAWBRIDGE` và rule `-A OUTPUT -o lo -p tcp --dport <port> -j LAWBRIDGE`. Trong chain: `RETURN` cho từng `-m owner --uid-owner <uid>`, cuối cùng `REJECT`.
+- Apply, nếu không có nft: dùng iptables, tạo chain `LAWOPS` và rule `-A OUTPUT -o lo -p tcp --dport <port> -j LAWOPS`. Trong chain: `RETURN` cho từng `-m owner --uid-owner <uid>`, cuối cùng `REJECT`.
 - Không có cả nft lẫn iptables → trả `ERR` và không mở phiên (fail-closed).
 - Revert: `nft delete table inet proxy_guard`, hoặc gỡ rule jump rồi xoá chain.
 
@@ -490,7 +490,7 @@ session|module|action|path|orig_mode|written_sha256|backup_path
 
 **Oracle Linux / RHEL / Rocky / Alma 8–9**
 - SELinux enforcing: chạy `restorecon` sau mỗi lần tạo hoặc sửa file trong `/etc`; kiểm chứng sshd có bind được port ngẫu nhiên không (mục 15).
-- firewalld dùng backend nftables. Table riêng của lawbridge không do firewalld quản lý, nhưng vẫn PHẢI có self-heal.
+- firewalld dùng backend nftables. Table riêng của lawops không do firewalld quản lý, nhưng vẫn PHẢI có self-heal.
 - cephadm mặc định dùng podman.
 
 **EL7 / OL7**
@@ -553,8 +553,8 @@ session|module|action|path|orig_mode|written_sha256|backup_path
 ## 12. Cấu trúc repo đề xuất
 
 ```
-lawbridge/
-├─ cmd/lawbridge/main.go
+lawops/
+├─ cmd/lawops/main.go
 ├─ internal/
 │  ├─ cli/            # parse lệnh
 │  ├─ config/         # config.yaml, known_hosts riêng
@@ -592,13 +592,13 @@ lawbridge/
 **M3 — Vận hành**
 - `docker`/`containerd` kèm các rào chắn.
 - ProxyJump, đọc `~/.ssh/config`.
-- Idle timeout, rate limit, `lawbridge log`.
+- Idle timeout, rate limit, `lawops log`.
 - Legacy mode cho EL7.
 
 **M4 — Sau**
-- Fan-out nhiều node bằng một lệnh: `lawbridge fleet connect -i inventory` (mỗi node một phiên riêng qua ProxyJump).
-- `lawbridge learn`.
-- GUI. *(Làm sớm theo yêu cầu của chủ dự án ngày 2026-12-11: app desktop Windows (`cmd/lawbridge-gui`, Wails v2 + xterm.js), gồm danh sách server và tab terminal SSH; phát hành dạng thư mục portable và bộ cài Inno Setup (mặc định cài cho người dùng hiện tại, không cần quyền admin). Đăng nhập bằng key, ssh-agent hoặc mật khẩu gõ mỗi lần; mật khẩu không bao giờ được lưu. Chức năng uplink chưa có trong GUI.)*
+- Fan-out nhiều node bằng một lệnh: `lawops fleet connect -i inventory` (mỗi node một phiên riêng qua ProxyJump).
+- `lawops learn`.
+- GUI. *(Làm sớm theo yêu cầu của chủ dự án ngày 2026-12-11: app desktop Windows (`cmd/lawops-gui`, Wails v2 + xterm.js), gồm danh sách server và tab terminal SSH; phát hành dạng thư mục portable và bộ cài Inno Setup (mặc định cài cho người dùng hiện tại, không cần quyền admin). Đăng nhập bằng key, ssh-agent hoặc mật khẩu gõ mỗi lần; mật khẩu không bao giờ được lưu. Chức năng uplink chưa có trong GUI.)*
 - Cache pull-through (apt/rpm/registry) trên laptop.
 - Transparent mode (tun2socks), chỉ bật khi người dùng chọn.
 - SUSE/zypper.

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/lawless0910/LawBridge/internal/sshx"
+	"github.com/lawless0910/LawOps/internal/sshx"
 )
 
 func TestResolve(t *testing.T) {

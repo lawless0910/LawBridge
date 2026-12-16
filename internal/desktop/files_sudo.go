@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/lawless0910/LawBridge/internal/uplink"
+	"github.com/lawless0910/LawOps/internal/uplink"
 	"github.com/pkg/sftp"
 	"golang.org/x/crypto/ssh"
 )

@@ -17,9 +17,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lawless0910/LawBridge/internal/sshtest"
-	"github.com/lawless0910/LawBridge/internal/sshx"
-	"github.com/lawless0910/LawBridge/internal/store"
+	"github.com/lawless0910/LawOps/internal/sshtest"
+	"github.com/lawless0910/LawOps/internal/sshx"
+	"github.com/lawless0910/LawOps/internal/store"
 	"golang.org/x/crypto/ssh"
 )
 

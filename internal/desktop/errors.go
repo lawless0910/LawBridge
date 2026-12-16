@@ -10,7 +10,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/lawless0910/LawBridge/internal/sshx"
+	"github.com/lawless0910/LawOps/internal/sshx"
 	"golang.org/x/crypto/ssh"
 )
 
@@ -29,7 +29,7 @@ func describeError(err error, t sshx.Target) string {
 	lower := strings.ToLower(err.Error())
 	switch {
 	case errors.As(err, &changed):
-		return fmt.Sprintf("CẢNH BÁO: host key của %s đã thay đổi, LawBridge từ chối kết nối.\n"+
+		return fmt.Sprintf("CẢNH BÁO: host key của %s đã thay đổi, LawOps từ chối kết nối.\n"+
 			"  Server đang đưa ra: %s %s\n"+
 			"  Key đã lưu tại:     %s\n"+
 			"Có thể đang có tấn công man-in-the-middle, hoặc server vừa được cài lại.\n"+
@@ -44,7 +44,7 @@ func describeError(err error, t sshx.Target) string {
 	case errors.As(err, &keyErr):
 		switch {
 		case errors.Is(keyErr, sshx.ErrPuTTYKey):
-			return fmt.Sprintf("Key %s là định dạng PuTTY (.ppk), LawBridge chưa đọc được.\n"+
+			return fmt.Sprintf("Key %s là định dạng PuTTY (.ppk), LawOps chưa đọc được.\n"+
 				"Mở PuTTYgen → Load key → Conversions → Export OpenSSH key, rồi chọn file vừa xuất.", keyErr.Path)
 		case errors.Is(keyErr, fs.ErrNotExist):
 			return fmt.Sprintf("Không tìm thấy file key %s.", keyErr.Path)

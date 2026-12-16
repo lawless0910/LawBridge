@@ -13,8 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lawless0910/LawBridge/internal/sshtest"
-	"github.com/lawless0910/LawBridge/internal/sysinfo"
+	"github.com/lawless0910/LawOps/internal/sshtest"
+	"github.com/lawless0910/LawOps/internal/sysinfo"
 )
 
 // fakeRunHost runs the run tool's commands with the local sh (Git Bash on

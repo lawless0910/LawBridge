@@ -30,15 +30,15 @@ func TestHoldAppMutex(t *testing.T) {
 }
 
 func TestAppMutexMatchesInstaller(t *testing.T) {
-	iss, err := os.ReadFile("../../installer/LawBridge.iss")
+	iss, err := os.ReadFile("../../installer/LawOps.iss")
 	if err != nil {
 		t.Fatal(err)
 	}
 	m := regexp.MustCompile(`(?m)^AppMutex=(.*?)\r?$`).FindSubmatch(iss)
 	if m == nil {
-		t.Fatal("no AppMutex line in LawBridge.iss")
+		t.Fatal("no AppMutex line in LawOps.iss")
 	}
-	if got, want := string(m[1]), strings.Join(appMutexNames, ","); got != want {
-		t.Errorf("LawBridge.iss has AppMutex=%s, the app creates %s", got, want)
+	if got, want := string(m[1]), strings.Join(append(appMutexNames, oldAppMutexNames...), ","); got != want {
+		t.Errorf("LawOps.iss has AppMutex=%s, the app creates %s", got, want)
 	}
 }

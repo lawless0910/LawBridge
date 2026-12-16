@@ -1,4 +1,4 @@
-// Package sshx is LawBridge's SSH client layer: target parsing, host key
+// Package sshx is LawOps's SSH client layer: target parsing, host key
 // verification against known_hosts, authentication (key files, ssh-agent,
 // password / keyboard-interactive through a Prompter), keepalive and PTY
 // shells. It never requests agent forwarding, X11 or any other forwarding.

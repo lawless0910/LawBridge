@@ -1,4 +1,4 @@
-// Package desktop is the UI-independent core of the LawBridge desktop app:
+// Package desktop is the UI-independent core of the LawOps desktop app:
 // terminal tabs backed by SSH shells, prompts routed to the UI, and output
 // flow control. The Wails layer only adapts it to the webview.
 //
@@ -22,11 +22,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/lawless0910/LawBridge/internal/netcfg"
-	"github.com/lawless0910/LawBridge/internal/sshhost"
-	"github.com/lawless0910/LawBridge/internal/sshx"
-	"github.com/lawless0910/LawBridge/internal/store"
-	"github.com/lawless0910/LawBridge/internal/uplink"
+	"github.com/lawless0910/LawOps/internal/netcfg"
+	"github.com/lawless0910/LawOps/internal/sshhost"
+	"github.com/lawless0910/LawOps/internal/sshx"
+	"github.com/lawless0910/LawOps/internal/store"
+	"github.com/lawless0910/LawOps/internal/uplink"
 	"github.com/pkg/sftp"
 	"golang.org/x/crypto/ssh"
 )

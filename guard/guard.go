@@ -1,4 +1,4 @@
-// Package guard embeds the server-side files of LawBridge: the
+// Package guard embeds the server-side files of LawOps: the
 // proxy-guard script, the boot sweep unit and the scripts that install
 // and remove them (docs/SPEC.md, section 8).
 package guard
