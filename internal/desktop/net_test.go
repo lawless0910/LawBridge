@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"bufio"
+	"errors"
 	"io"
 	"os"
 	"regexp"
@@ -82,7 +83,12 @@ func (f *fakeRootShell) exec(e *sshtest.Exec) uint32 {
 }
 
 func TestNetTool(t *testing.T) {
+	// Captured on the lab VM; kept out of git (*.out), so a fresh clone
+	// skips this test.
 	gather, err := os.ReadFile("../netcfg/testdata/ubuntu-lab.out")
+	if errors.Is(err, os.ErrNotExist) {
+		t.Skip("no lab capture (internal/netcfg/testdata/ubuntu-lab.out)")
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
