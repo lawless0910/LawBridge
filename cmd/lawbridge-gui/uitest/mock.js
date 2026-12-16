@@ -53,6 +53,23 @@
     states: {}, // tab id -> last tab:state emitted
     scripts: [{ id: 'sc1', name: 'disk', body: 'df -h /', sudo: false }],
     logMore: [], // what the next SvcLog with a cursor returns
+    disk: { // what DiskOpen returns: a VM disk with / on LVM, grown in the hypervisor
+      os: 'ubuntu debian', lvm: true, version: 'v1', mdstat: '', tools: ['growpart', 'resize2fs', 'pvresize', 'lvextend'],
+      blocks: [
+        { name: 'sda', path: '/dev/sda', kind: 'disk', size: 40 * 2 ** 30, holders: ['sda1', 'sda2', 'sda3'], ro: false, rotational: false, model: 'QEMU HARDDISK', rescan: 'scsi', pt_type: 'gpt', free_end: 10 * 2 ** 30 },
+        { name: 'sda1', path: '/dev/sda1', kind: 'part', size: 512 * 2 ** 20, parent: 'sda', number: 1, start: 2 ** 20, fs_type: 'vfat', mounts: ['/boot/efi'], fs_size: 511 * 2 ** 20, fs_used: 6 * 2 ** 20, fs_avail: 505 * 2 ** 20 },
+        { name: 'sda2', path: '/dev/sda2', kind: 'part', size: 2 ** 30, parent: 'sda', number: 2, start: 513 * 2 ** 20, fs_type: 'ext4', uuid: 'b00t', mounts: ['/boot'], fs_size: 0.9 * 2 ** 30, fs_used: 0.2 * 2 ** 30, fs_avail: 0.7 * 2 ** 30 },
+        { name: 'sda3', path: '/dev/sda3', kind: 'part', size: 28.5 * 2 ** 30, parent: 'sda', number: 3, start: 1537 * 2 ** 20, fs_type: 'LVM2_member', vg: 'ubuntu-vg', holders: ['dm-0'], free_after: 10 * 2 ** 30 },
+        { name: 'loop0', path: '/dev/loop0', kind: 'loop', size: 64 * 2 ** 20, ro: true, fs_type: 'squashfs', mounts: ['/snap/core22/1'], rescan: 'loop' },
+        { name: 'dm-0', path: '/dev/mapper/ubuntu--vg-ubuntu--lv', kind: 'lvm', size: 28.5 * 2 ** 30, slaves: ['sda3'], dm_name: 'ubuntu--vg-ubuntu--lv', dm_type: 'LVM', vg: 'ubuntu-vg', lv: 'ubuntu-lv',
+          fs_type: 'ext4', uuid: 'r00t', mounts: ['/'], fs_size: 28 * 2 ** 30, fs_used: 25.75 * 2 ** 30, fs_avail: 2.25 * 2 ** 30 },
+      ],
+      vgs: [{ name: 'ubuntu-vg', size: 28.5 * 2 ** 30, free: 0, extent: 4 * 2 ** 20, attr: 'wz--n-',
+        pvs: [{ block: 'sda3', path: '/dev/sda3', vg: 'ubuntu-vg', size: 28.5 * 2 ** 30, free: 0, dev_size: 28.5 * 2 ** 30 + 2 ** 20, pe_start: 2 ** 20 }],
+        lvs: [{ name: 'ubuntu-lv', vg: 'ubuntu-vg', size: 28.5 * 2 ** 30, attr: '-wi-ao----', segtype: 'linear', block: 'dm-0' }] }],
+      fstab: [{ spec: '/dev/disk/by-uuid/r00t', mount: '/', type: 'ext4', options: 'defaults' }, { spec: 'UUID=b00t', mount: '/boot', type: 'ext4', options: 'defaults' }],
+    },
+    diskFailAt: -1, // the step DiskStep fails
     fs: {
       '/home/me': [
         { name: 'logs', dir: true, link: false, size: 0, mode: 'drwxr-xr-x', mtime: 1765000000000 },
@@ -281,6 +298,34 @@
       record('DeleteScript', id);
       T.scripts = T.scripts.filter((x) => x.id !== id);
     },
+    DiskOpen: async (id) => {
+      record('DiskOpen', id);
+      return JSON.parse(JSON.stringify(T.disk));
+    },
+    DiskRescan: async (id, name) => {
+      record('DiskRescan', id, name);
+      const b = T.disk.blocks.find((x) => x.name === name);
+      if (b) b.size += 10 * 2 ** 30;
+      return JSON.parse(JSON.stringify(T.disk));
+    },
+    DiskPlan: async (id, target, mib) => {
+      record('DiskPlan', id, target, mib);
+      if (target !== 'dm-0') throw new Error('/dev/' + target + ': không còn chỗ trống để nới');
+      const lv = 'ubuntu-vg/ubuntu-lv';
+      const steps = mib ? [] : [{ kind: 'growpart', title: 'Nới phân vùng /dev/sda3', cmd: 'growpart /dev/sda 3' }, { kind: 'pvresize', title: 'Nới PV /dev/sda3', cmd: 'pvresize /dev/sda3' }];
+      steps.push({ kind: 'lvextend', title: 'Nới LV', cmd: mib ? `lvextend -L +${mib}m ${lv}` : 'lvextend -l +100%FREE ' + lv },
+        { kind: 'growfs', title: 'Nới filesystem ext4 (/)', cmd: 'resize2fs /dev/mapper/ubuntu--vg-ubuntu--lv' });
+      T.diskPlan = { id: 'p' + (++n), target, what: 'LV ' + lv, steps, notes: mib ? [] : ['VG còn trống 0 B: nới PV trước.'], size: 28.5 * 2 ** 30,
+        gain: mib ? mib * 2 ** 20 : 10 * 2 ** 30, max: 10 * 2 ** 30, amount: true, version: 'v1' };
+      return JSON.parse(JSON.stringify(T.diskPlan));
+    },
+    DiskStep: async (id, plan, i) => {
+      record('DiskStep', id, plan, i);
+      await sleep(5);
+      if (i === T.diskFailAt) return { ok: false, output: 'Insufficient free space', last: true };
+      return { ok: true, output: 'done ' + T.diskPlan.steps[i].kind, last: i === T.diskPlan.steps.length - 1 };
+    },
+    DiskClose: async (...a) => record('DiskClose', ...a),
     SaveText: async (name, text) => {
       record('SaveText', name, text);
       return 'C:\\Users\\me\\Downloads\\' + name;

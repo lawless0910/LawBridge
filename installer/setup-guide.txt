@@ -26,7 +26,7 @@ này (hoặc riêng file .exe) sang máy cần dùng rồi làm theo các bướ
   2) Nếu Windows hiện "Windows protected your PC" (Windows đã bảo vệ PC
      của bạn): bộ cài chưa được ký số. Chỉ khi file đến từ nguồn bạn tin
      tưởng, bấm "More info" (Thông tin thêm) rồi "Run anyway" (Vẫn chạy).
-     Muốn kiểm tra file, xem mục 14.
+     Muốn kiểm tra file, xem mục 15.
   3) Hộp "Chọn chế độ cài đặt": bấm "Chỉ cài đặt cho tôi" (không cần quyền
      admin). "Cài đặt cho tất cả người dùng" thì cần quyền admin.
   4) Bấm "Tiếp theo" qua các bước, chọn có "Tạo lối tắt trên màn hình nền"
@@ -285,11 +285,50 @@ này (hoặc riêng file .exe) sang máy cần dùng rồi làm theo các bướ
     kết quả mọi server ra một file .txt.
   - Script hay dùng: bấm "Lưu script" và đặt tên (lưu cả lựa chọn sudo).
     Script đã lưu nằm ở danh sách dưới bên trái, bấm để nạp lại, nút thùng
-    rác để xoá. Chúng nằm trong file scripts.json ở thư mục dữ liệu (mục 13),
+    rác để xoá. Chúng nằm trong file scripts.json ở thư mục dữ liệu (mục 14),
     chỉ trên máy này.
 
 
-12. CHO SERVER DÙNG INTERNET QUA MÁY NÀY
+12. Ổ ĐĨA & LVM (tab "Công cụ")
+
+  - Chọn "Ổ đĩa & LVM": các disk, phân vùng, LVM (VG, LV, PV), RAID phần
+    mềm, filesystem, chỗ mount, dung lượng đã dùng và /etc/fstab. Cần sudo
+    như công cụ Service & log (hỏi mật khẩu một lần khi mở, không lưu).
+  - Công cụ chỉ NỚI RỘNG, không tạo, format, mount, xoá hay thu nhỏ gì.
+  - Nới rộng ổ đầy (ví dụ "/" trên LVM sau khi tăng dung lượng disk ở máy
+    ảo):
+      1. Tăng dung lượng disk ở VMware, Proxmox, cloud...
+      2. Chọn disk đó, bấm "Quét lại dung lượng" để server nhận dung lượng
+         mới (disk virtio tự nhận: bấm nút đọc lại). Danh sách hiện chỗ
+         trống ở cuối disk và sau phân vùng.
+      3. Chọn LV, phân vùng hoặc PV cần nới, bấm "Nới rộng...". LawBridge
+         lập kế hoạch: nới phân vùng vào chỗ trống phía sau (growpart), nới
+         PV (pvresize), nới LV (lvextend), rồi nới filesystem (resize2fs cho
+         ext2/3/4, xfs_growfs cho XFS, btrfs). Với LV có thể chọn dùng hết
+         chỗ trống hoặc chỉ thêm một số GB.
+      4. Đọc các lệnh sẽ chạy rồi bấm "Chạy". Các lệnh chạy lần lượt, hiện
+         kết quả từng lệnh; lệnh nào lỗi thì dừng ở đó. Filesystem được nới
+         khi đang mount, không cần dừng dịch vụ. Nên có bản sao lưu hoặc
+         snapshot máy ảo trước khi đụng tới ổ đĩa.
+  - Nếu ổ đĩa trên server đổi giữa lúc lập kế hoạch và lúc chạy, LawBridge
+    không chạy gì và bảo lập lại kế hoạch.
+  - "Tìm disk mới" quét lại các cổng SCSI để thấy disk vừa gắn thêm vào
+    máy ảo.
+  - Không tự nới: swap (cần swapoff, mkswap, swapon), filesystem chưa
+    mount, thin LV, LV RAID/snapshot, RAID phần mềm, ổ mã hoá LUKS, phân
+    vùng logical trong bảng MBR. Công cụ nói rõ lý do và việc cần làm tay.
+  - Thiếu lệnh trên server (growpart, resize2fs, xfs_growfs...) thì
+    LawBridge nói gói cần cài: cloud-guest-utils (Debian/Ubuntu),
+    cloud-utils-growpart (RHEL/Rocky/Alma/Oracle/CentOS/Fedora, Alpine),
+    growpart (SUSE); trên Alpine resize2fs và xfs_growfs nằm trong
+    e2fsprogs-extra và xfsprogs-extra. Server không ra được Internet thì
+    bật Internet cho server (mục 13) để cài.
+  - Chạy trên các bản Linux phổ biến (Ubuntu, Debian, RHEL/Rocky/Alma/
+    Oracle 7-9, CentOS 7, Fedora, openSUSE/SLES, Alpine), có hay không có
+    systemd, GNU hay BusyBox.
+
+
+13. CHO SERVER DÙNG INTERNET QUA MÁY NÀY
 
   Server không ra được Internet (ví dụ "apt update" bị treo) có thể tạm
   dùng Internet của máy đang chạy LawBridge, qua chính phiên SSH đang mở.
@@ -316,7 +355,7 @@ này (hoặc riêng file .exe) sang máy cần dùng rồi làm theo các bướ
   - Chỉ đi được tới các domain được phép. Mặc định đó là kho gói của distro
     (Ubuntu, Debian, Devuan, RHEL, Oracle Linux, Rocky, Alma, CentOS,
     Fedora, openSUSE, SLES, Alpine), theo distro của server. Muốn thêm domain, sửa file
-    config.yaml trong thư mục dữ liệu (mục 13).
+    config.yaml trong thư mục dữ liệu (mục 14).
   - Oracle Linux chạy trên Oracle Cloud (OCI) lấy gói từ máy chủ yum của
     vùng đó (dạng yum.<vùng>.oci.oraclecloud.com), không phải yum.oracle.com:
     thêm đúng tên đó vào profile "ol" trong config.yaml.
@@ -335,7 +374,7 @@ này (hoặc riêng file .exe) sang máy cần dùng rồi làm theo các bướ
     proxy-guard khỏi server…".
 
 
-13. DỮ LIỆU, CẬP NHẬT, GỠ CÀI ĐẶT
+14. DỮ LIỆU, CẬP NHẬT, GỠ CÀI ĐẶT
 
   - Danh sách server và các host key đã tin tưởng nằm trong
     %AppData%\lawbridge (nút "Thư mục dữ liệu" ở góc dưới bên trái của app
@@ -352,7 +391,7 @@ này (hoặc riêng file .exe) sang máy cần dùng rồi làm theo các bướ
     xoá thư mục đó nếu muốn xoá sạch.
 
 
-14. KIỂM TRA FILE BỘ CÀI (không bắt buộc)
+15. KIỂM TRA FILE BỘ CÀI (không bắt buộc)
 
   Mở PowerShell trong thư mục này rồi chạy:
 

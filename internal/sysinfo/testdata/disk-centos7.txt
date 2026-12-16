@@ -1,0 +1,134 @@
+@@os
+centos rhel fedora 
+@@blk
+dm-0	254:0	dm	2170880				0	0	0		ubvg-data	LVM-PcSllbqy02jScarNh4wT1Qt00x1t3brC7C3lqTGmkbp04bFx2hELsq622ryoOVLz				loop2p2,		
+dm-1	254:1	dm	860160				0	0	0		ubvg-x	LVM-PcSllbqy02jScarNh4wT1Qt00x1t3brCwJGx2m7GOjD1ik89TDeZaJ6zoaFzpxpb				loop2p2,		
+dm-2	254:2	dm	614400				0	0	0		rkvg-data	LVM-yba5m4EHx87Sgw6X2Bc5fLJggsqsezAn0XtQtBl7YFdqZ0SKFQntxjtDvZEFnLWP				loop3p2,		
+dm-3	254:3	dm	1163264				0	0	0		rkvg-x	LVM-yba5m4EHx87Sgw6X2Bc5fLJggsqsezAnJmeOvJoRZg2JG7pbSBHkUwYg701jS7xU				loop3p2,		
+dm-4	254:4	dm	409600				0	0	0		c7vg-data	LVM-uOyEH9Vw2V4gVnOD43muQWupHlh9YPkLo2h2KzFFvZwk1ZFcRfNl23zm6uNgfqE9				loop4p2,		
+dm-5	254:5	dm	655360				0	0	0		c7vg-x	LVM-uOyEH9Vw2V4gVnOD43muQWupHlh9YPkLEbGxLgp6Hrab23z9m0dHq2jupwW0oIeb				loop4p2,		
+dm-6	254:6	dm	409600				0	0	0		alvg-data	LVM-X34vMP0N47RQxEGwH1xQVfgWhd1i7U8G5JCgbo9eRdI6i80zXkCVsZC4Qeegfg12				loop5p2,		
+dm-7	254:7	dm	1368064				0	0	0		alvg-x	LVM-X34vMP0N47RQxEGwH1xQVfgWhd1i7U8GGne63FA1nVMv2XmjEjposYwvC297wn38				loop5p2,		
+dm-8	254:8	dm	1122304				0	0	0		dbvg-data	LVM-qkZMgOGo8KBkDLuQ7gFIFLNHxUkxOzYsed7R2YpnZEYtPE93MkTghF9WAf4EuCcI				loop6p2,		
+dm-9	254:9	dm	655360				0	0	0		dbvg-x	LVM-qkZMgOGo8KBkDLuQ7gFIFLNHxUkxOzYszEeoNjEACM778pAiQkHxZi8UF7xgfBep				loop6p2,		
+loop0	7:0	loop	1528456				1	0	1	loop								
+loop1	7:1	loop	1476476				1	0	1	loop								
+loop2	7:2	loop	4194304				0	0	0	loop							gpt	
+loop2p1	259:2	part	307200	loop2	1	2048	0											
+loop2p2	259:3	part	3885023	loop2	2	309248	0											
+loop3	7:3	loop	2097152				0	0	0	loop							gpt	
+loop3p1	259:4	part	307200	loop3	1	2048	0											
+loop3p2	259:5	part	1787871	loop3	2	309248	0											
+loop4	7:4	loop	2097152				0	0	0	loop							gpt	
+loop4p1	259:6	part	307200	loop4	1	2048	0											
+loop4p2	259:7	part	1433600	loop4	2	309248	0											
+loop5	7:5	loop	2097152				0	0	0	loop							gpt	
+loop5p1	259:8	part	307200	loop5	1	2048	0											
+loop5p2	259:9	part	1787871	loop5	2	309248	0											
+loop6	7:6	loop	2097152				0	0	0	loop							gpt	
+loop6p1	259:10	part	307200	loop6	1	2048	0											
+loop6p2	259:11	part	1787871	loop6	2	309248	0											
+sda	8:0	disk	730960				1	0	1	scsi								Virtual Disk
+sdb	8:16	disk	326464				1	0	1	scsi								Virtual Disk
+sdc	8:32	disk	8388616				0	0	1	scsi								Virtual Disk
+sdd	8:48	disk	2147483648				0	0	1	scsi								Virtual Disk
+sde	8:64	disk	288854				0	0	1	scsi								Virtual Disk
+@@blkid
+/dev/loop0: UUID="2026-06-26-13-09-01-00" LABEL="wsl-cli-bundle" TYPE="iso9660" 
+/dev/loop1: UUID="2026-06-26-13-07-51-00" LABEL="ISOIMAGE" TYPE="iso9660" 
+/dev/loop2: PTTYPE="gpt" 
+/dev/loop2p1: UUID="29b054d3-9f86-4b5b-91fc-60ae0b8ee867" TYPE="ext4" PARTUUID="9efc988e-edf6-41b8-b8cf-fa90d1c1693f" 
+/dev/loop2p2: UUID="WTD8Ia-LVwO-vZsm-ysl6-sLCU-scwE-lckK7r" TYPE="LVM2_member" PARTUUID="9b4b277b-2ccc-4077-8737-fdf16eace4ae" 
+/dev/loop3: PTTYPE="gpt" 
+/dev/loop3p1: UUID="7de14f3f-f840-468e-b9e7-61758cb1fe1a" TYPE="ext4" PARTLABEL="a" PARTUUID="b8401230-7403-462f-b6fd-89591c270491" 
+/dev/loop3p2: UUID="9A09lt-Jm2J-ghmZ-JLAM-ZcLs-2Ap8-LxSrlj" TYPE="LVM2_member" PARTLABEL="b" PARTUUID="a3b38311-64c2-4c84-b412-331aff173f67" 
+/dev/loop4: PTTYPE="gpt" 
+/dev/loop4p1: UUID="61516bb3-631a-499c-998f-489d87e03277" TYPE="ext4" PARTLABEL="a" PARTUUID="b584ec52-9e85-425e-a9ae-82c5bd5fae1b" 
+/dev/loop4p2: UUID="2s9Yx9-1CrB-aoz6-PxDl-AUlz-EhYy-A9s45s" TYPE="LVM2_member" PARTLABEL="b" PARTUUID="eb71e5e9-3caa-4983-9a13-992a6b987cb3" 
+/dev/loop5: PTTYPE="gpt" 
+/dev/loop5p1: UUID="46aa789a-ece4-4d6f-8c5e-78a0b073d42f" TYPE="ext4" PARTLABEL="a" PARTUUID="ece541a0-685f-4e9c-b3d7-ad6788db88bc" 
+/dev/loop5p2: UUID="xl1ePw-P78j-mcEk-bJ4W-0Xys-fWw3-v7vQ1u" TYPE="LVM2_member" PARTLABEL="b" PARTUUID="b6f87d2c-b92a-42f4-a3cc-f953eed5389f" 
+/dev/loop6: PTTYPE="gpt" 
+/dev/loop6p1: UUID="e532bf93-34d7-455a-97eb-da8c19fbd38d" TYPE="ext4" PARTLABEL="a" PARTUUID="8172b8ae-b574-41c1-9c23-e3434cf72ddc" 
+/dev/loop6p2: UUID="flSdf1-NY6W-FP8q-Tf9R-oBhb-Frec-xI5AnQ" TYPE="LVM2_member" PARTLABEL="b" PARTUUID="e9fc4fce-6f7c-4440-9ca3-a6f8ea355a79" 
+/dev/sda: TYPE="ext4" 
+/dev/sdb: TYPE="ext4" 
+/dev/sdc: UUID="64d16826-e6ba-4b03-87c1-95f5cb0b914f" TYPE="swap" 
+/dev/sdd: UUID="25acdd40-07ce-4429-aed3-ba231b938cc7" TYPE="ext4" 
+/dev/mapper/ubvg-data: UUID="f95134ca-9a41-4717-8d59-abd72c7d6863" TYPE="ext4" 
+/dev/sde: UUID="74ef4c71-5902-4195-856a-d36ec2da82e2" TYPE="ext4" 
+/dev/mapper/ubvg-x: UUID="9881f476-2555-4a0f-b4f0-51fbf91e6631" TYPE="xfs" 
+/dev/mapper/rkvg-data: UUID="5dc12c58-7161-40ec-9438-4a4d3643d600" TYPE="ext4" 
+/dev/mapper/rkvg-x: UUID="9ae05e21-53b6-47e7-8de9-85ff76ce4836" TYPE="xfs" 
+/dev/mapper/c7vg-data: UUID="e9dd2bea-950c-4963-b9ee-e1b83d9597f1" TYPE="ext4" 
+/dev/mapper/c7vg-x: UUID="e9a0e3a6-aed1-42a0-9ef6-c4c6bf7e97c2" TYPE="xfs" 
+/dev/mapper/alvg-data: UUID="31f24849-28e5-4d78-ad00-5b4fbd3e2ba2" TYPE="ext4" 
+/dev/mapper/alvg-x: UUID="4e5af542-ebd9-4694-a454-dfab168bd1e5" TYPE="xfs" 
+/dev/mapper/dbvg-data: UUID="3492aa65-0dff-45b2-90d0-48624a547add" TYPE="ext4" 
+/dev/mapper/dbvg-x: UUID="2c0b44ae-ea3d-406a-b38e-6b666f01aa0b" TYPE="xfs" 
+@@mountinfo
+555 398 0:91 / / rw,relatime - overlay overlay rw,lowerdir=/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/276/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/10/fs,upperdir=/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/277/fs,workdir=/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/277/work
+557 555 0:112 / /proc rw,nosuid,nodev,noexec,relatime - proc proc rw
+558 555 0:113 / /dev rw,nosuid - tmpfs tmpfs rw,size=65536k,mode=755
+559 558 0:114 / /dev/pts rw,nosuid,noexec,relatime - devpts devpts rw,gid=5,mode=620,ptmxmode=666
+560 555 0:115 / /sys rw,nosuid,nodev,noexec,relatime - sysfs sysfs rw
+561 560 0:25 / /sys/fs/cgroup rw,nosuid,nodev,noexec,relatime - cgroup2 cgroup rw
+562 558 0:110 / /dev/mqueue rw,nosuid,nodev,noexec,relatime - mqueue mqueue rw
+563 558 0:116 / /dev/shm rw,nosuid,nodev,noexec,relatime - tmpfs shm rw,size=65536k
+479 558 0:6 / /dev rw,relatime - devtmpfs devtmpfs rw,size=8114368k,nr_inodes=2028592,mode=755
+480 555 259:6 / /mnt/a rw,relatime - ext4 /dev/loop4p1 rw
+481 555 254:4 / /mnt/data rw,relatime - ext4 /dev/mapper/c7vg-data rw
+482 555 254:5 / /mnt/x rw,relatime - xfs /dev/mapper/c7vg-x rw,inode64,logbufs=8,logbsize=32k,noquota
+@@df
+Filesystem            1024-blocks      Used Available Capacity Mounted on
+overlay                1055762868  10531388 991528008       2% /
+devtmpfs                  8114368         0   8114368       0% /dev
+/dev/sdd               1055762868  10531388 991528008       2% /etc/hosts
+/dev/loop4p1               143104        14    132338       1% /mnt/a
+/dev/mapper/c7vg-data      192699        14    178349       1% /mnt/data
+/dev/mapper/c7vg-x         324260     16608    307652       6% /mnt/x
+@@fssize
+ext /dev/loop4p1 157286400
+ext /dev/mapper/c7vg-data 209715200
+ext /dev/sdd 1099511627776
+xfs /mnt/x 4096 81920
+@@swaps
+/dev/sdc
+@@pvs
+/dev/loop2p2|/dev/loop2p2|ubvg|1983905792|432013312|1989131776|1048576
+/dev/loop3p2|/dev/loop3p2|rkvg|910163968|0|915389952|1048576
+/dev/loop4p2|/dev/loop4p2|c7vg|729808896|184549376|734003200|1048576
+/dev/loop5p2|/dev/loop5p2|alvg|910163968|0|915389952|1048576
+/dev/loop6p2|/dev/loop6p2|dbvg|910163968|0|915389952|1048576
+@@vgs
+  alvg|910163968|0|4194304|wz--n-
+  c7vg|729808896|184549376|4194304|wz--n-
+  dbvg|910163968|0|4194304|wz--n-
+  rkvg|910163968|0|4194304|wz--n-
+  ubvg|1983905792|432013312|4194304|wz--n-
+@@lvs
+  data|alvg|209715200|-wi-ao----|linear|254|6
+  x|alvg|700448768|-wi-ao----|linear|254|7
+  data|c7vg|209715200|-wi-ao----|linear|254|4
+  x|c7vg|335544320|-wi-ao----|linear|254|5
+  data|dbvg|574619648|-wi-ao----|linear|254|8
+  data|dbvg|574619648|-wi-ao----|linear|254|8
+  x|dbvg|335544320|-wi-ao----|linear|254|9
+  data|rkvg|314572800|-wi-ao----|linear|254|2
+  data|rkvg|314572800|-wi-ao----|linear|254|2
+  x|rkvg|595591168|-wi-ao----|linear|254|3
+  x|rkvg|595591168|-wi-ao----|linear|254|3
+  data|ubvg|1111490560|-wi-ao----|linear|254|0
+  data|ubvg|1111490560|-wi-ao----|linear|254|0
+  x|ubvg|440401920|-wi-ao----|linear|254|1
+  x|ubvg|440401920|-wi-ao----|linear|254|1
+@@mdstat
+@@fstab
+@@tools
+growpart
+resize2fs
+xfs_growfs
+pvresize
+lvextend
+losetup
+@@end

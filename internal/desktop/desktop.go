@@ -178,6 +178,10 @@ type tab struct {
 	root    *rootShell
 	netSnap *netcfg.Snapshot
 
+	// The disk tool's grow plan (disk.go).
+	diskMu sync.Mutex
+	disk   *diskRun
+
 	flow flow
 }
 

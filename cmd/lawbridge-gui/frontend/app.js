@@ -1666,6 +1666,7 @@
     $('tool-health').disabled = !ok;
     $('tool-svc').disabled = !ok;
     $('tool-run').disabled = !connectedTabs().length;
+    $('tool-disk').disabled = !ok;
     $('tools-msg').hidden = ok;
     $('tools-msg').textContent = t ? 'Tab này chưa kết nối.' : 'Mở một tab SSH để dùng công cụ.';
   }
@@ -3183,6 +3184,534 @@
     $('net-dialog').addEventListener('cancel', closeNetAsk);
   }
 
+  // ------------------------------------------------------------------ disks
+  // Disks, partitions, LVM and RAID, on the root shell the other tools use
+  // (desktop/disk.go). Go reads the layout and works out every grow plan;
+  // here it is laid out, and a plan's steps run one at a time once the
+  // person has read them.
+  const DK = { tab: null, data: null, sel: '', busy: false, grow: null };
+  const DK_KIND = { disk: 'Disk', part: 'Phân vùng', loop: 'Loop', lvm: 'LV', dm: 'Device-mapper', md: 'RAID' };
+
+  const dkL = (v) => v || [];
+  const dkBlock = (name) => dkL(DK.data && DK.data.blocks).find((b) => b.name === name);
+  const dkVG = (name) => dkL(DK.data && DK.data.vgs).find((v) => v.name === name);
+  // Loop devices that hold only snaps and disc images clutter the list.
+  const dkHidden = (b) => b.kind === 'loop' && (b.ro || /^(squashfs|iso9660)$/.test(b.fs_type || '')) && !dkL(b.holders).length;
+  const dkParts = (d) => dkL(DK.data.blocks).filter((b) => b.kind === 'part' && b.parent === d.name).sort((a, b) => a.number - b.number);
+  // What a device can grow: the planner says why not when it cannot.
+  const dkGrowable = (b) => !b.ro && (b.kind === 'lvm' || b.kind === 'part' || !!b.vg ||
+    ((b.kind === 'disk' || b.kind === 'loop') && !!b.fs_type && !dkL(b.holders).length));
+
+  function diskStatus(text, err) {
+    $('disk-status').textContent = text;
+    $('disk-status').classList.toggle('err', !!err);
+  }
+
+  async function openDisk() {
+    const tab = S.tabs.get(S.active);
+    if (!isConnected(tab)) return;
+    Object.assign(DK, { tab, data: null, sel: '', busy: false, grow: null });
+    $('disk-sub').textContent = tab.state.target;
+    diskStatus('');
+    $('disk-list').replaceChildren();
+    $('disk-main').replaceChildren(h('div', { class: 'net-empty', text: 'Đang đọc…' }));
+    const d = $('disk-dialog');
+    d.returnValue = '';
+    d.showModal();
+    $('disk-list').focus();
+    closed(d).then(() => {
+      if (DK.tab === tab) DK.tab = null;
+      api().DiskClose(tab.id);
+    });
+    await loadDisk();
+  }
+
+  // loadDisk reads the layout, through how() when given (a rescan).
+  async function loadDisk(how, doing) {
+    const tab = DK.tab;
+    if (!tab || DK.busy) return null;
+    DK.busy = true;
+    $('disk-reload').disabled = $('disk-scan').disabled = true;
+    diskStatus(doing || 'Đang đọc…');
+    try {
+      const x = await (how ? how() : api().DiskOpen(tab.id));
+      if (DK.tab !== tab) return null;
+      DK.data = x;
+      if (!diskKnown(DK.sel)) DK.sel = '';
+      if (!DK.sel) DK.sel = diskFirst();
+      renderDisk();
+      diskStatus('');
+      return x;
+    } catch (e) {
+      if (DK.tab !== tab) return null;
+      if (!DK.data && /^đã huỷ$/i.test(errText(e))) {
+        $('disk-dialog').close();
+        return null;
+      }
+      diskStatus(errText(e), true);
+      if (!DK.data) $('disk-main').replaceChildren(h('div', { class: 'net-empty', text: errText(e) }));
+      return null;
+    } finally {
+      DK.busy = false;
+      if (DK.tab === tab) $('disk-reload').disabled = $('disk-scan').disabled = false;
+    }
+  }
+
+  function diskKnown(key) {
+    if (!key || !DK.data) return false;
+    const [k, n] = [key.slice(0, key.indexOf(':')), key.slice(key.indexOf(':') + 1)];
+    if (k === 'b') return !!dkBlock(n);
+    if (k === 'vg') return !!dkVG(n);
+    if (key === 'x:mdstat') return !!DK.data.mdstat;
+    return key === 'x:fstab';
+  }
+
+  // The disk holding / first, else the first disk.
+  function diskFirst() {
+    const top = diskTops();
+    const root = dkL(DK.data.blocks).find((b) => dkL(b.mounts).includes('/'));
+    return 'b:' + ((root && root.name) || (top[0] && top[0].name) || '');
+  }
+
+  // The list's top level: disks, RAID, loops worth showing, and
+  // device-mapper devices that are not LVs.
+  const diskTops = () => dkL(DK.data.blocks).filter((b) => (b.kind === 'disk' || b.kind === 'md' || b.kind === 'dm' || b.kind === 'loop') && !dkHidden(b));
+
+  function blockSub(b) {
+    if (b.vg && b.kind !== 'lvm') return 'PV · VG ' + b.vg;
+    const used = dkL(b.holders).map(dkBlock).filter((x) => x && x.kind !== 'part');
+    if (used.length && !b.fs_type) return 'dùng cho ' + used.map((x) => x.dm_name || x.name).join(', ');
+    const out = [];
+    if (b.swap) out.push('swap đang dùng');
+    else if (b.fs_type) out.push(b.fs_type);
+    if (dkL(b.mounts).length) out.push(b.mounts[0]);
+    if (!out.length && (b.kind === 'disk' || b.kind === 'loop' || b.kind === 'md')) {
+      const n = dkParts(b).length;
+      if (n) out.push(n + ' phân vùng');
+    }
+    return out.join(' · ') || 'trống';
+  }
+
+  function diskRow(key, name, size, sub, depth, tags) {
+    const sel = key === DK.sel;
+    return h('button', {
+      type: 'button', class: 'net-item dk-item' + (sel ? ' sel' : '') + (depth ? ' dk-child' : ''), role: 'option',
+      'data-key': key, 'aria-selected': sel ? 'true' : 'false', onclick: () => selectDisk(key),
+    },
+    h('span', { class: 'net-name', text: name }),
+    h('span', { class: 'dk-size', text: size }),
+    h('span', { class: 'net-ips', text: sub }),
+    tags && tags.length ? h('span', { class: 'net-tags' }, tags.map(([t, c]) => h('span', { class: 'net-tag ' + (c || ''), text: t }))) : null);
+  }
+
+  function useTag(b) {
+    if (!b.fs_size || !b.mounts) return null;
+    const p = usedPct({ used: b.fs_used, avail: b.fs_avail });
+    return p >= 80 ? [p + '% đầy', p >= 90 ? 'bad' : 'ssh'] : null;
+  }
+
+  function renderDiskList() {
+    const x = DK.data;
+    if (!x) return;
+    const rows = [h('div', { class: 'dk-group', text: 'Ổ đĩa' })];
+    const tops = diskTops();
+    for (const d of tops) {
+      const tags = [];
+      if (d.ro) tags.push(['chỉ đọc']);
+      if (d.kind === 'md' && d.md_degraded > 0) tags.push(['thiếu đĩa', 'bad']);
+      if (d.free_end > 0) tags.push(['trống ' + fmtSize(d.free_end), 'new']);
+      const u = useTag(d);
+      if (u) tags.push(u);
+      rows.push(diskRow('b:' + d.name, d.name, fmtSize(d.size), [DK_KIND[d.kind], blockSub(d)].filter(Boolean).join(' · '), 0, tags));
+      for (const p of dkParts(d)) {
+        const pt = [];
+        if (p.free_after > 0) pt.push(['phía sau trống ' + fmtSize(p.free_after), 'new']);
+        const pu = useTag(p);
+        if (pu) pt.push(pu);
+        rows.push(diskRow('b:' + p.name, p.name, fmtSize(p.size), blockSub(p), 1, pt));
+      }
+    }
+    if (!tops.length) rows.push(h('div', { class: 'net-empty', text: 'Không thấy disk nào.' }));
+    if (dkL(x.vgs).length) {
+      rows.push(h('div', { class: 'dk-group', text: 'LVM' }));
+      for (const vg of x.vgs) {
+        rows.push(diskRow('vg:' + vg.name, vg.name, fmtSize(vg.size), `VG · trống ${fmtSize(vg.free)} · ${dkL(vg.pvs).length} PV`, 0,
+          vg.free > 0 ? [['trống ' + fmtSize(vg.free), 'new']] : null));
+        for (const lv of dkL(vg.lvs)) {
+          const b = lv.block ? dkBlock(lv.block) : null;
+          if (!b) {
+            rows.push(h('div', { class: 'dk-off', text: `${lv.name} · ${fmtSize(lv.size)} · chưa bật (inactive)` }));
+            continue;
+          }
+          const u = useTag(b);
+          rows.push(diskRow('b:' + b.name, lv.name, fmtSize(lv.size), blockSub(b), 1, u ? [u] : null));
+        }
+      }
+    }
+    rows.push(h('div', { class: 'dk-group', text: 'Khác' }));
+    rows.push(diskRow('x:fstab', '/etc/fstab', '', `${dkL(x.fstab).length} dòng`, 0));
+    if (x.mdstat) rows.push(diskRow('x:mdstat', '/proc/mdstat', '', 'RAID phần mềm', 0));
+    $('disk-list').replaceChildren(...rows);
+  }
+
+  function selectDisk(key) {
+    DK.sel = key;
+    renderDisk();
+  }
+
+  function renderDisk() {
+    renderDiskList();
+    renderDiskMain();
+  }
+
+  const dkTable = (heads, rows) => h('table', { class: 'hl-table' },
+    h('thead', null, h('tr', null, heads.map((t) => h('th', { text: t })))), h('tbody', null, rows));
+  const dkKV = (pairs) => h('table', { class: 'hl-table dk-kv' }, h('tbody', null,
+    pairs.filter((p) => p && p[1] !== '' && p[1] != null).map(([k, v, cls]) => h('tr', null, h('td', { class: 'dim', text: k }), h('td', { class: cls || '', text: v })))));
+
+  function fsUse(b) {
+    if (!b.fs_size) return null;
+    const p = usedPct({ used: b.fs_used, avail: b.fs_avail });
+    const level = lvl(p, 80, 90);
+    return h('div', { class: 'dk-use' }, meter(p, level),
+      h('span', { class: level === 'ok' ? 'dim' : level, text: `${p}% · đã dùng ${fmtSize(b.fs_used)} / ${fmtSize(b.fs_size)} · còn ${fmtSize(b.fs_avail)}` }));
+  }
+
+  // fstabFor finds b's lines in /etc/fstab, by UUID, label or path.
+  function fstabFor(b) {
+    const names = new Set([b.path, '/dev/' + b.name]);
+    if (b.uuid) ['UUID=', '/dev/disk/by-uuid/'].forEach((p) => names.add(p + b.uuid));
+    if (b.label) ['LABEL=', '/dev/disk/by-label/'].forEach((p) => names.add(p + b.label));
+    if (b.dm_name) names.add('/dev/disk/by-id/dm-name-' + b.dm_name);
+    if (b.vg && b.lv) {
+      names.add(`/dev/${b.vg}/${b.lv}`);
+      names.add(`/dev/mapper/${b.vg.replace(/-/g, '--')}-${b.lv.replace(/-/g, '--')}`);
+    }
+    return dkL(DK.data.fstab).filter((e) => names.has(e.spec));
+  }
+
+  function renderDiskMain() {
+    const main = $('disk-main');
+    const x = DK.data;
+    if (!x) return;
+    const key = DK.sel;
+    let view;
+    if (key.startsWith('b:')) view = blockView(dkBlock(key.slice(2)));
+    else if (key.startsWith('vg:')) view = vgView(dkVG(key.slice(3)));
+    else if (key === 'x:fstab') {
+      view = [h('h3', { text: '/etc/fstab' }), h('p', { class: 'net-info', text: 'Các filesystem tự mount khi khởi động.' }),
+        dkL(x.fstab).length
+          ? dkTable(['Thiết bị', 'Mount', 'Loại', 'Tuỳ chọn'], x.fstab.map((e) => h('tr', null,
+            h('td', { class: 'mono', text: e.spec }), h('td', { class: 'mono', text: e.mount }), h('td', { class: 'dim', text: e.type }), h('td', { class: 'dim', text: e.options }))))
+          : h('p', { class: 'dim', text: 'File trống hoặc không đọc được.' })];
+    } else if (key === 'x:mdstat') {
+      view = [h('h3', { text: '/proc/mdstat' }), h('pre', { class: 'net-diff mono', text: x.mdstat })];
+    }
+    const notes = [];
+    if (!x.lvm && dkL(x.blocks).some((b) => b.kind === 'lvm' || b.fs_type === 'LVM2_member')) {
+      notes.push(h('div', { class: 'net-notes', text: 'Server chưa cài lvm2 nên không đọc được VG/LV.' }));
+    }
+    main.replaceChildren(...notes, ...(view || [h('div', { class: 'net-empty', text: 'Chọn một mục bên trái.' })]));
+  }
+
+  function blockView(b) {
+    if (!b) return null;
+    const head = h('h3', null, b.path, h('span', { class: 'net-tag', text: DK_KIND[b.kind] || b.kind }),
+      b.ro ? h('span', { class: 'net-tag', text: 'chỉ đọc' }) : null,
+      b.swap ? h('span', { class: 'net-tag ssh', text: 'swap đang dùng' }) : null);
+    const info = h('p', { class: 'net-info' },
+      h('span', { text: fmtSize(b.size) }),
+      b.model ? h('span', { text: b.model }) : null,
+      b.kind === 'disk' ? h('span', { text: b.rotational ? 'HDD' : 'SSD' }) : null,
+      b.pt_type ? h('span', { text: b.pt_type === 'dos' ? 'bảng phân vùng MBR' : 'bảng phân vùng GPT' }) : null,
+      b.kind === 'lvm' ? h('span', { text: `VG ${b.vg} · LV ${b.lv}` }) : null,
+      b.kind === 'dm' && b.dm_type ? h('span', { text: b.dm_type === 'CRYPT' ? 'mã hoá LUKS' : b.dm_type }) : null);
+    const acts = [];
+    if (dkGrowable(b)) {
+      acts.push(h('button', { class: 'btn btn-primary', type: 'button', id: 'disk-grow-open', onclick: () => openGrow(b.name) }, 'Nới rộng…'));
+    }
+    if (b.rescan) {
+      acts.push(h('button', { class: 'btn', type: 'button', id: 'disk-rescan', onclick: () => rescanDisk(b.name) }, 'Quét lại dung lượng'));
+    }
+    const out = [head, info];
+    if (acts.length) out.push(h('div', { class: 'svc-actions dk-acts' }, acts));
+    if (b.rescan) out.push(h('p', { class: 'net-hint dk-hint', text: 'Vừa tăng dung lượng disk này ở máy ảo (VMware, Proxmox, cloud…)? Bấm "Quét lại dung lượng" để server nhận dung lượng mới, rồi Nới rộng.' }));
+    else if (b.kind === 'disk') out.push(h('p', { class: 'net-hint dk-hint', text: 'Disk này tự cập nhật dung lượng khi máy ảo đổi cỡ: bấm Đọc lại. Nếu vẫn như cũ thì cần khởi động lại server.' }));
+
+    if (b.fs_type && b.fs_type !== 'LVM2_member') {
+      const tab = fstabFor(b);
+      out.push(h('h4', { text: 'Filesystem' }), dkKV([
+        ['Loại', b.swap ? 'swap (đang dùng)' : b.fs_type],
+        ['Nhãn', b.label || ''],
+        ['UUID', b.uuid || '', 'mono'],
+        ['Mount', dkL(b.mounts).join(', ') || 'chưa mount', 'mono'],
+        ['Trong fstab', tab.length ? tab.map((e) => `${e.mount} (${e.type}, ${e.options || 'defaults'})`).join('; ') : 'không có dòng nào'],
+      ]), fsUse(b));
+    }
+    if (b.kind === 'part') {
+      const d = dkBlock(b.parent);
+      out.push(h('h4', { text: 'Phân vùng' }), dkKV([
+        ['Disk', d ? `${d.path} (${fmtSize(d.size)})` : b.parent, 'mono'],
+        ['Số', String(b.number)],
+        ['Bắt đầu', fmtSize(b.start)],
+        ['Phía sau còn trống', b.free_after > 0 ? fmtSize(b.free_after) + ': nới vào được' : 'không'],
+      ]));
+    }
+    if (b.vg && b.kind !== 'lvm') {
+      const vg = dkVG(b.vg);
+      const pv = vg && dkL(vg.pvs).find((p) => p.block === b.name);
+      if (pv) {
+        const grow = pv.dev_size - pv.size - pv.pe_start >= vg.extent;
+        out.push(h('h4', { text: 'LVM' }), dkKV([
+          ['VG', vg.name, 'mono'],
+          ['Cỡ PV', fmtSize(pv.size)],
+          ['PV còn trống', fmtSize(pv.free)],
+          ['Thiết bị', fmtSize(pv.dev_size) + (grow ? ': lớn hơn PV, nới PV được' : '')],
+        ]), h('button', { class: 'btn btn-ghost dk-link', type: 'button', onclick: () => selectDisk('vg:' + vg.name) }, 'Xem VG ' + vg.name));
+      }
+    }
+    if (b.kind === 'lvm') {
+      const vg = dkVG(b.vg);
+      const lv = vg && dkL(vg.lvs).find((l) => l.name === b.lv);
+      out.push(h('h4', { text: 'LVM' }), dkKV([
+        ['VG', b.vg, 'mono'],
+        ['VG còn trống', vg ? fmtSize(vg.free) : ''],
+        ['Loại LV', lv ? lv.segtype : ''],
+        ['Thuộc tính', lv ? lv.attr : '', 'mono'],
+        ['Nằm trên', dkL(b.slaves).map((s) => (dkBlock(s) || { path: s }).path).join(', '), 'mono'],
+      ]), vg ? h('button', { class: 'btn btn-ghost dk-link', type: 'button', onclick: () => selectDisk('vg:' + vg.name) }, 'Xem VG ' + vg.name) : null);
+    }
+    if (b.kind === 'md') {
+      out.push(h('h4', { text: 'RAID' }), dkKV([
+        ['Mức', b.md_level || ''],
+        ['Trạng thái', b.md_state || ''],
+        ['Thiếu đĩa', b.md_degraded > 0 ? String(b.md_degraded) : 'không', b.md_degraded > 0 ? 'err' : ''],
+        ['Gồm', dkL(b.slaves).join(', '), 'mono'],
+      ]));
+    }
+    const parts = dkParts(b);
+    if (parts.length) {
+      const rows = parts.map((p) => h('tr', { class: 'dk-row', onclick: () => selectDisk('b:' + p.name) },
+        h('td', { class: 'num', text: p.number }),
+        h('td', { class: 'mono', text: p.name }),
+        h('td', { class: 'num', text: fmtSize(p.size) }),
+        h('td', { class: 'dim', text: blockSub(p) })));
+      if (b.free_end > 0) rows.push(h('tr', null, h('td'), h('td', { class: 'dim', text: 'chưa chia' }), h('td', { class: 'num', text: fmtSize(b.free_end) }), h('td', { class: 'dim', text: 'trống ở cuối disk' })));
+      out.push(h('h4', { text: 'Phân vùng' }), dkTable(['#', 'Tên', 'Cỡ', 'Dùng cho'], rows));
+    }
+    const users = dkL(b.holders).map(dkBlock).filter((x) => x && x.kind !== 'part');
+    if (users.length) {
+      out.push(h('h4', { text: 'Đang được dùng bởi' }), dkTable(['Thiết bị', 'Loại', 'Cỡ'], users.map((u) => h('tr', { class: 'dk-row', onclick: () => selectDisk('b:' + u.name) },
+        h('td', { class: 'mono', text: u.path }), h('td', { class: 'dim', text: DK_KIND[u.kind] || u.kind }), h('td', { class: 'num', text: fmtSize(u.size) })))));
+    }
+    return out;
+  }
+
+  function vgView(vg) {
+    if (!vg) return null;
+    const used = vg.size - vg.free;
+    const p = pct(used, vg.size);
+    return [
+      h('h3', null, 'VG ' + vg.name, h('span', { class: 'net-tag', text: 'LVM' })),
+      h('p', { class: 'net-info' }, h('span', { text: fmtSize(vg.size) }), h('span', { text: 'còn trống ' + fmtSize(vg.free) }), h('span', { text: 'extent ' + fmtSize(vg.extent) })),
+      h('div', { class: 'dk-use' }, meter(p, 'ok'), h('span', { class: 'dim', text: `${p}% đã cấp cho LV · ${fmtSize(used)} / ${fmtSize(vg.size)}` })),
+      h('p', { class: 'net-hint dk-hint', text: 'Muốn LV lớn hơn: chọn LV đó rồi bấm Nới rộng. Nếu VG hết chỗ, công cụ nới PV trước (khi disk bên dưới còn chỗ).' }),
+      h('h4', { text: 'Physical volume (PV)' }),
+      dkTable(['Thiết bị', 'Cỡ PV', 'Còn trống', 'Thiết bị thật'], dkL(vg.pvs).map((pv) => h('tr', { class: pv.block ? 'dk-row' : '', onclick: pv.block ? () => selectDisk('b:' + pv.block) : null },
+        h('td', { class: 'mono', text: pv.path }), h('td', { class: 'num', text: fmtSize(pv.size) }), h('td', { class: 'num', text: fmtSize(pv.free) }),
+        h('td', { class: 'num', text: fmtSize(pv.dev_size) })))),
+      h('h4', { text: 'Logical volume (LV)' }),
+      dkTable(['LV', 'Cỡ', 'Dùng cho'], dkL(vg.lvs).map((lv) => {
+        const b = lv.block ? dkBlock(lv.block) : null;
+        return h('tr', { class: b ? 'dk-row' : '', onclick: b ? () => selectDisk('b:' + b.name) : null },
+          h('td', { class: 'mono', text: lv.name }), h('td', { class: 'num', text: fmtSize(lv.size) }), h('td', { class: 'dim', text: b ? blockSub(b) : 'chưa bật (inactive)' }));
+      })),
+    ];
+  }
+
+  async function rescanDisk(name) {
+    const tab = DK.tab;
+    const before = dkBlock(name);
+    const x = await loadDisk(() => api().DiskRescan(tab.id, name), 'Đang quét lại dung lượng…');
+    const after = x && dkBlock(name);
+    if (!before || !after) return;
+    diskStatus(after.size !== before.size ? `${after.path}: ${fmtSize(before.size)} → ${fmtSize(after.size)}` : `${after.path} vẫn ${fmtSize(after.size)}: dung lượng chưa đổi.`);
+  }
+
+  async function scanNewDisks() {
+    const tab = DK.tab;
+    if (!tab || !DK.data) return;
+    const had = new Set(diskTops().map((b) => b.name));
+    const x = await loadDisk(() => api().DiskRescan(tab.id, ''), 'Đang tìm disk mới…');
+    if (!x) return;
+    const added = diskTops().filter((b) => !had.has(b.name)).map((b) => b.name);
+    diskStatus(added.length ? 'Thấy disk mới: ' + added.join(', ') : 'Không thấy disk mới.');
+  }
+
+  // ----------------------------------------------------------- grow dialog
+  function growStatus(text, err) {
+    $('disk-grow-status').textContent = text;
+    $('disk-grow-status').classList.toggle('err', !!err);
+  }
+
+  async function openGrow(name) {
+    const tab = DK.tab;
+    if (!tab) return;
+    const b = dkBlock(name);
+    const g = { name, plan: null, err: '', mode: 'all', gib: '', max: 0, amount: false, seq: 0, busy: false, running: false, done: false, cur: -1, results: [] };
+    DK.grow = g;
+    $('disk-grow-title').textContent = 'Nới rộng ' + (b ? b.path : name);
+    $('disk-grow-sub').textContent = tab.state.target;
+    growStatus('');
+    renderGrow();
+    const d = $('disk-grow');
+    d.returnValue = '';
+    d.showModal();
+    closed(d).then(() => { if (DK.grow === g) DK.grow = null; });
+    await planGrow();
+  }
+
+  async function planGrow() {
+    const g = DK.grow;
+    const tab = DK.tab;
+    if (!g || !tab || g.running || g.done) return;
+    let mib = 0;
+    if (g.mode === 'some') {
+      const v = parseFloat(String(g.gib).replace(',', '.'));
+      if (!(v > 0)) {
+        g.plan = null;
+        g.err = 'Nhập số GB muốn thêm.';
+        renderGrow();
+        return;
+      }
+      mib = Math.round(v * 1024);
+    }
+    const seq = ++g.seq;
+    g.busy = true;
+    growStatus('Đang lập kế hoạch…');
+    renderGrow();
+    try {
+      const p = await api().DiskPlan(tab.id, g.name, mib);
+      if (DK.grow !== g || seq !== g.seq) return;
+      g.plan = p;
+      g.err = '';
+      if (p.amount && !g.amount) Object.assign(g, { amount: true, max: p.max });
+    } catch (e) {
+      if (DK.grow !== g || seq !== g.seq) return;
+      g.plan = null;
+      g.err = errText(e);
+    } finally {
+      if (DK.grow === g && seq === g.seq) {
+        g.busy = false;
+        growStatus('');
+        renderGrow();
+      }
+    }
+  }
+
+  function renderGrow() {
+    const g = DK.grow;
+    if (!g) return;
+    const p = g.plan;
+    const locked = g.running || g.done;
+    const body = [];
+    if (g.amount) {
+      const pick = (mode) => () => {
+        g.mode = mode;
+        if (mode === 'all') planGrow();
+        else {
+          renderGrow();
+          $('disk-grow-gib').focus();
+        }
+      };
+      body.push(h('div', { class: 'dk-amount' },
+        h('label', null, h('input', { type: 'radio', name: 'dk-amt', value: 'all', checked: g.mode === 'all', disabled: locked, onchange: pick('all') }),
+          ` Toàn bộ chỗ trống (${fmtSize(g.max)})`),
+        h('label', null, h('input', { type: 'radio', name: 'dk-amt', value: 'some', checked: g.mode === 'some', disabled: locked, onchange: pick('some') }), ' Thêm ',
+          h('input', {
+            class: 'input dk-gib', id: 'disk-grow-gib', type: 'text', inputmode: 'decimal', value: g.gib, disabled: locked || g.mode !== 'some',
+            oninput: (e) => { g.gib = e.target.value; },
+            onchange: () => planGrow(),
+            onkeydown: (e) => { if (e.key === 'Enter') { e.preventDefault(); planGrow(); } },
+          }), ' GB')));
+    }
+    if (g.err) body.push(h('div', { class: 'net-warn', text: g.err }));
+    else if (!p) body.push(h('div', { class: 'net-empty', text: 'Đang lập kế hoạch…' }));
+    if (p && !g.err) {
+      body.push(h('p', { class: 'dk-sum' }, `${p.what}: ${fmtSize(p.size)} → khoảng `, h('b', { text: fmtSize(p.size + p.gain) }), ` (thêm ${fmtSize(p.gain)}).`));
+      for (const n of dkL(p.notes)) body.push(h('div', { class: 'net-notes dk-note', text: n }));
+      body.push(h('ol', { class: 'dk-steps' }, dkL(p.steps).map((s, i) => {
+        const r = g.results[i];
+        const state = r ? (r.ok ? 'ok' : 'fail') : g.running && i === g.cur ? 'run' : g.done ? 'skip' : '';
+        const mark = { ok: '✓', fail: '✗', run: '…', skip: '–' }[state] || String(i + 1);
+        return h('li', { class: 'dk-step ' + state },
+          h('span', { class: 'dk-mark', text: mark }),
+          h('div', { class: 'dk-step-b' },
+            h('div', { class: 'dk-step-t', text: s.title }),
+            h('code', { class: 'dk-cmd mono', text: s.cmd }),
+            r && r.output ? h('pre', { class: 'dk-out mono', text: r.output }) : null));
+      })));
+      if (!locked) {
+        body.push(h('p', { class: 'dk-safe', text: 'Các lệnh chạy bằng quyền root trên server, lần lượt từng lệnh; lệnh nào lỗi thì dừng ở đó. Không cần unmount, không xoá dữ liệu. Nên có bản sao lưu hoặc snapshot máy ảo trước khi đụng tới ổ đĩa.' }));
+      }
+    }
+    $('disk-grow-body').replaceChildren(...body);
+    const n = p && !g.err ? dkL(p.steps).length : 0;
+    const run = $('disk-grow-run');
+    run.textContent = g.done ? 'Đóng' : g.running ? 'Đang chạy…' : n ? `Chạy ${n} lệnh` : 'Thực hiện';
+    run.disabled = !g.done && (g.busy || g.running || !n);
+    $('disk-grow-cancel').hidden = g.done;
+    $('disk-grow-cancel').disabled = g.running;
+  }
+
+  async function runGrow() {
+    const g = DK.grow;
+    const tab = DK.tab;
+    if (!g || !tab) return;
+    if (g.done) {
+      $('disk-grow').close();
+      return;
+    }
+    const p = g.plan;
+    if (!p || g.running || g.busy) return;
+    g.running = true;
+    g.results = [];
+    let ok = true;
+    for (let i = 0; i < p.steps.length; i++) {
+      g.cur = i;
+      renderGrow();
+      growStatus(`Đang chạy lệnh ${i + 1}/${p.steps.length}…`);
+      let r;
+      try {
+        r = await api().DiskStep(tab.id, p.id, i);
+      } catch (e) {
+        r = { ok: false, output: errText(e), last: true };
+      }
+      if (DK.grow !== g) return;
+      g.results[i] = r;
+      if (!r.ok) {
+        ok = false;
+        break;
+      }
+    }
+    Object.assign(g, { running: false, done: true, cur: -1 });
+    renderGrow();
+    growStatus(ok ? 'Xong.' : 'Đã dừng ở lệnh lỗi; các lệnh trước đó đã chạy xong.', !ok);
+    const x = await loadDisk();
+    const b = x && dkBlock(g.name);
+    if (ok && b && DK.grow === g) growStatus(`Xong: ${b.path} giờ ${fmtSize(b.size)}${b.fs_size ? ', filesystem ' + fmtSize(b.fs_size) : ''}.`);
+  }
+
+  function bindDisk() {
+    $('tool-disk').addEventListener('click', openDisk);
+    $('disk-reload').addEventListener('click', () => loadDisk());
+    $('disk-scan').addEventListener('click', scanNewDisks);
+    $('disk-grow-run').addEventListener('click', runGrow);
+    // Running steps cannot be left half seen.
+    $('disk-grow').addEventListener('cancel', (e) => { if (DK.grow && DK.grow.running) e.preventDefault(); });
+    $('disk-dialog').addEventListener('cancel', (e) => { if (DK.grow && DK.grow.running) e.preventDefault(); });
+  }
+
   // ------------------------------------------------------------- status bar
   const STATE_TEXT = {
     connecting: (s) => `Đang kết nối tới ${s.target}…`,
@@ -3400,6 +3929,7 @@
     bindFiles();
     bindTools();
     bindRun();
+    bindDisk();
     toggleSidebar(pref('lb.sidebarHidden') === '1');
     renderTargetHistory();
     renderQuickKey();
