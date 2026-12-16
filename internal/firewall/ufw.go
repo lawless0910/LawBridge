@@ -77,7 +77,9 @@ func ufwPolicy(p string) string {
 // delete" as they are.
 var ufwSafeRE = regexp.MustCompile(`^[A-Za-z0-9 ./:,_'\-]+$`)
 
-func ufwSafe(args string) bool { return ufwSafeRE.MatchString(args) && len(args) < 300 }
+func ufwSafe(args string) bool {
+	return ufwSafeRE.MatchString(args) && len(args) < 300 && strings.Count(args, "'")%2 == 0
+}
 
 // ufwWords splits ufw's words, keeping 'quoted words' together.
 func ufwWords(s string) []string {
