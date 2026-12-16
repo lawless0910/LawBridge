@@ -26,7 +26,7 @@ này (hoặc riêng file .exe) sang máy cần dùng rồi làm theo các bướ
   2) Nếu Windows hiện "Windows protected your PC" (Windows đã bảo vệ PC
      của bạn): bộ cài chưa được ký số. Chỉ khi file đến từ nguồn bạn tin
      tưởng, bấm "More info" (Thông tin thêm) rồi "Run anyway" (Vẫn chạy).
-     Muốn kiểm tra file, xem mục 13.
+     Muốn kiểm tra file, xem mục 14.
   3) Hộp "Chọn chế độ cài đặt": bấm "Chỉ cài đặt cho tôi" (không cần quyền
      admin). "Cài đặt cho tất cả người dùng" thì cần quyền admin.
   4) Bấm "Tiếp theo" qua các bước, chọn có "Tạo lối tắt trên màn hình nền"
@@ -255,7 +255,41 @@ này (hoặc riêng file .exe) sang máy cần dùng rồi làm theo các bướ
     (script không có lệnh status) có đủ nút Start, Stop, Restart.
 
 
-11. CHO SERVER DÙNG INTERNET QUA MÁY NÀY
+11. CHẠY LỆNH TRÊN NHIỀU SERVER (tab "Công cụ")
+
+  Chạy cùng một lệnh hay script trên nhiều server cùng lúc, ví dụ kiểm tra
+  dung lượng ổ đĩa hay cập nhật gói trên cả cụm.
+
+  - Mở tab SSH tới các server cần chạy trước (công cụ chỉ chạy trên tab
+    đang kết nối), rồi chọn "Chạy lệnh trên nhiều server". Danh sách bên
+    trái có mọi tab đang kết nối; tick server nào thì chạy trên server đó.
+  - Gõ lệnh hoặc dán cả script vào ô lớn, bấm "Chạy" (hoặc Ctrl+Enter).
+    Chạy trên từ 2 server trở lên, hoặc bằng sudo, LawBridge hỏi lại một lần
+    trước khi chạy.
+  - Script chạy bằng bash nếu server có, không thì sh. Lệnh không đọc được
+    bàn phím: lệnh nào hỏi Y/n thì thêm -y (apt-get -y, dnf -y...), nếu
+    không nó sẽ tự huỷ.
+  - Tick "Chạy bằng sudo" để chạy bằng quyền root. sudo cần mật khẩu thì
+    LawBridge hỏi một lần cho cả lượt chạy, dùng chung cho mọi server đã
+    chọn, rồi bỏ đi (không lưu). Gõ sai thì được hỏi lại. Server nào có mật
+    khẩu khác thì chỉ server đó báo lỗi. Server chỉ có doas, không có sudo,
+    chưa chạy được bằng quyền root.
+  - Mỗi server một khung kết quả, hiện dần khi lệnh in ra: chấm vàng là
+    đang chạy, xanh là xong (mã thoát 0), đỏ là lỗi (có mã thoát) hoặc không
+    chạy được (ví dụ mất kết nối). Bấm vào tên server để thu gọn/mở khung.
+    Chạy trên hơn 3 server thì khung của server thành công tự thu gọn để
+    các server lỗi dễ thấy; tick "Chỉ hiện server lỗi" để ẩn hẳn chúng.
+  - Nút "Dừng" dừng lệnh trên mọi server còn đang chạy, kể cả các tiến
+    trình con nó đã mở. Đóng hộp thoại khi lệnh còn chạy cũng hỏi rồi dừng.
+  - Nút copy cạnh mỗi server chép kết quả của server đó; "Lưu kết quả" ghi
+    kết quả mọi server ra một file .txt.
+  - Script hay dùng: bấm "Lưu script" và đặt tên (lưu cả lựa chọn sudo).
+    Script đã lưu nằm ở danh sách dưới bên trái, bấm để nạp lại, nút thùng
+    rác để xoá. Chúng nằm trong file scripts.json ở thư mục dữ liệu (mục 13),
+    chỉ trên máy này.
+
+
+12. CHO SERVER DÙNG INTERNET QUA MÁY NÀY
 
   Server không ra được Internet (ví dụ "apt update" bị treo) có thể tạm
   dùng Internet của máy đang chạy LawBridge, qua chính phiên SSH đang mở.
@@ -282,7 +316,7 @@ này (hoặc riêng file .exe) sang máy cần dùng rồi làm theo các bướ
   - Chỉ đi được tới các domain được phép. Mặc định đó là kho gói của distro
     (Ubuntu, Debian, Devuan, RHEL, Oracle Linux, Rocky, Alma, CentOS,
     Fedora, openSUSE, SLES, Alpine), theo distro của server. Muốn thêm domain, sửa file
-    config.yaml trong thư mục dữ liệu (mục 12).
+    config.yaml trong thư mục dữ liệu (mục 13).
   - Oracle Linux chạy trên Oracle Cloud (OCI) lấy gói từ máy chủ yum của
     vùng đó (dạng yum.<vùng>.oci.oraclecloud.com), không phải yum.oracle.com:
     thêm đúng tên đó vào profile "ol" trong config.yaml.
@@ -301,7 +335,7 @@ này (hoặc riêng file .exe) sang máy cần dùng rồi làm theo các bướ
     proxy-guard khỏi server…".
 
 
-12. DỮ LIỆU, CẬP NHẬT, GỠ CÀI ĐẶT
+13. DỮ LIỆU, CẬP NHẬT, GỠ CÀI ĐẶT
 
   - Danh sách server và các host key đã tin tưởng nằm trong
     %AppData%\lawbridge (nút "Thư mục dữ liệu" ở góc dưới bên trái của app
@@ -310,7 +344,7 @@ này (hoặc riêng file .exe) sang máy cần dùng rồi làm theo các bướ
     file key đó ở đúng đường dẫn cũ.
   - Cũng trong thư mục đó: config.yaml (domain được phép, thời gian tự tắt
     Internet cho server) và audit.jsonl (nhật ký các lần bật Internet và
-    các request đi qua).
+    các request đi qua), scripts.json (script đã lưu của công cụ chạy lệnh).
   - Cập nhật: chạy bộ cài của bản mới. Nếu hiện "LawBridge đã được phát hiện
     đang chạy", đóng LawBridge rồi bấm OK. Dữ liệu giữ nguyên.
   - Gỡ cài đặt: Settings (Cài đặt) > Apps (Ứng dụng) > LawBridge >
@@ -318,7 +352,7 @@ này (hoặc riêng file .exe) sang máy cần dùng rồi làm theo các bướ
     xoá thư mục đó nếu muốn xoá sạch.
 
 
-13. KIỂM TRA FILE BỘ CÀI (không bắt buộc)
+14. KIỂM TRA FILE BỘ CÀI (không bắt buộc)
 
   Mở PowerShell trong thư mục này rồi chạy:
 
