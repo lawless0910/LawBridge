@@ -26,7 +26,7 @@ này (hoặc riêng file .exe) sang máy cần dùng rồi làm theo các bướ
   2) Nếu Windows hiện "Windows protected your PC" (Windows đã bảo vệ PC
      của bạn): bộ cài chưa được ký số. Chỉ khi file đến từ nguồn bạn tin
      tưởng, bấm "More info" (Thông tin thêm) rồi "Run anyway" (Vẫn chạy).
-     Muốn kiểm tra file, xem mục 15.
+     Muốn kiểm tra file, xem mục 20.
   3) Hộp "Chọn chế độ cài đặt": bấm "Chỉ cài đặt cho tôi" (không cần quyền
      admin). "Cài đặt cho tất cả người dùng" thì cần quyền admin.
   4) Bấm "Tiếp theo" qua các bước, chọn có "Tạo lối tắt trên màn hình nền"
@@ -285,7 +285,7 @@ này (hoặc riêng file .exe) sang máy cần dùng rồi làm theo các bướ
     kết quả mọi server ra một file .txt.
   - Script hay dùng: bấm "Lưu script" và đặt tên (lưu cả lựa chọn sudo).
     Script đã lưu nằm ở danh sách dưới bên trái, bấm để nạp lại, nút thùng
-    rác để xoá. Chúng nằm trong file scripts.json ở thư mục dữ liệu (mục 14),
+    rác để xoá. Chúng nằm trong file scripts.json ở thư mục dữ liệu (mục 19),
     chỉ trên máy này.
 
 
@@ -322,13 +322,13 @@ này (hoặc riêng file .exe) sang máy cần dùng rồi làm theo các bướ
     cloud-utils-growpart (RHEL/Rocky/Alma/Oracle/CentOS/Fedora, Alpine),
     growpart (SUSE); trên Alpine resize2fs và xfs_growfs nằm trong
     e2fsprogs-extra và xfsprogs-extra. Server không ra được Internet thì
-    bật Internet cho server (mục 13) để cài.
+    bật Internet cho server (mục 18) để cài.
   - Chạy trên các bản Linux phổ biến (Ubuntu, Debian, RHEL/Rocky/Alma/
     Oracle 7-9, CentOS 7, Fedora, openSUSE/SLES, Alpine), có hay không có
     systemd, GNU hay BusyBox.
 
 
-12b. TƯỜNG LỬA (tab "Công cụ")
+13. TƯỜNG LỬA (tab "Công cụ")
 
   - Chọn "Tường lửa": LawBridge tự nhận ra cái đang quản lý tường lửa của
     server: ufw (Ubuntu/Debian), firewalld (RHEL/Rocky/Alma/Oracle,
@@ -369,7 +369,126 @@ này (hoặc riêng file .exe) sang máy cần dùng rồi làm theo các bướ
     openSUSE/SLES, Alpine.
 
 
-13. CHO SERVER DÙNG INTERNET QUA MÁY NÀY
+14. KIỂM TRA MẠNG TỪ SERVER (tab "Công cụ")
+
+  Xem mạng như chính server thấy: server có tới được database, kho gói,
+  một trang web... hay không, và kẹt ở đâu.
+
+  - Chọn "Kiểm tra mạng từ server", chọn kiểu kiểm tra ở bên trái, nhập
+    tên máy/IP, cổng hoặc URL rồi bấm "Kiểm tra" (hoặc Enter):
+      Ping              server có ping tới máy đó không. Không ping được
+                        chưa chắc máy đã tắt: nhiều nơi chặn ICMP, hãy thử
+                        thêm cổng TCP.
+      Cổng TCP          mở, đóng (bị từ chối) hay không trả lời (thường do
+                        firewall). Nhập một cổng, nhiều cổng (80,443) hoặc
+                        dải cổng (8000-8010).
+      Phân giải tên     tên ra IP nào, server dùng máy chủ DNS nào; nhập IP
+                        để tra ngược.
+      Web               mã trả về, thời gian từng bước (DNS, kết nối, TLS),
+                        header, và chứng chỉ TLS: ai cấp, còn hạn bao lâu,
+                        có hợp lệ không.
+      Traceroute        các chặng mạng từ server tới máy đó.
+      Định tuyến        server đi qua card và gateway nào; để trống tên máy
+                        để chỉ xem bảng định tuyến.
+      Cổng đang mở      dịch vụ nào trên server đang chờ kết nối, ở cổng và
+                        địa chỉ nào. Tick "Bằng sudo" để thấy cả tên tiến
+                        trình (hỏi mật khẩu sudo nếu cần, không lưu).
+  - Kết quả hiện dần khi lệnh in ra; 20 lần kiểm tra gần nhất được giữ lại
+    trong hộp thoại cho tới khi đổi sang server khác. "Dừng" dừng lần đang
+    chạy.
+  - Chạy bằng user đang đăng nhập, không cài gì lên server. Server tối giản
+    hay BusyBox (Alpine) thiếu lệnh nào thì công cụ dùng lệnh thay thế có
+    sẵn (ví dụ không có nc thì thử bằng bash hoặc curl).
+
+
+15. TÊN MÁY & THỜI GIAN (tab "Công cụ")
+
+  - Chọn "Tên máy & thời gian": tên máy (hostname, tên đầy đủ, tên hiển
+    thị), múi giờ, giờ server so với máy này (nhanh/chậm bao nhiêu), dịch
+    vụ đồng bộ giờ (chrony, systemd-timesyncd, ntpd, openntpd, ntpd của
+    BusyBox), máy chủ NTP đang dùng và tình trạng đồng bộ. Cần sudo như các
+    công cụ khác (hỏi mật khẩu một lần khi mở, không lưu).
+  - Đổi hostname: có hiệu lực ngay; /etc/hosts được sửa để tên mới vẫn
+    phân giải được (bản cũ lưu ở /etc/hosts.bak). Dấu nhắc lệnh trong tab
+    chỉ đổi khi đăng nhập lại. Máy có cloud-init thì công cụ nhắc thêm
+    "preserve_hostname: true" để tên không bị đặt lại khi khởi động lại.
+    Trên node Proxmox VE công cụ KHÔNG đổi tên (sẽ làm hỏng node và cụm).
+  - Đặt múi giờ: gõ để tìm, ví dụ Asia/Ho_Chi_Minh.
+  - Bật/tắt đồng bộ giờ, "Đồng bộ ngay" (chỉnh giờ ngay theo máy chủ NTP).
+  - Máy chủ NTP riêng: dùng khi server không ra Internet mà trong mạng có
+    máy chủ giờ riêng. Các dòng máy chủ cũ được tắt bằng dấu # (có đánh
+    dấu) và bật lại khi bấm "Về mặc định"; file cũ lưu kèm đuôi .bak.
+  - "Chỉnh giờ server theo máy này": đặt giờ server bằng giờ máy đang chạy
+    LawBridge, dùng khi server không tới được máy chủ NTP nào.
+  - Server chưa cài dịch vụ đồng bộ giờ: cài gói chrony (apt/dnf/zypper
+    install chrony, apk add chrony) rồi bấm đọc lại; server không ra
+    Internet thì bật Internet cho server (mục 18) trước.
+  - Chạy trên các bản Linux phổ biến, có hay không có systemd, GNU hay
+    BusyBox.
+
+
+16. USER & SSH KEY (tab "Công cụ")
+
+  - Chọn "User & SSH key": danh sách user (mặc định ẩn user hệ thống, tick
+    "Hiện cả user hệ thống" để xem), tìm theo tên. Bấm một user để xem
+    UID/GID, home, shell, nhóm, mật khẩu (đã đặt, chưa đặt, bị khoá), quyền
+    sudo và từ đâu (nhóm sudo/wheel hay file trong /etc/sudoers.d), lần
+    đăng nhập gần nhất và các SSH key (loại, độ dài, fingerprint, ghi chú).
+    Cần sudo như các công cụ khác (hỏi mật khẩu một lần khi mở, không lưu).
+  - Cảnh báo những lỗi hay gặp khiến key không dùng được: ~/.ssh hoặc
+    authorized_keys để người khác ghi được (sshd bỏ qua key), dòng hỏng
+    trong authorized_keys.
+  - Thêm key: dán public key (nội dung file .pub) rồi bấm "Thêm key". Công
+    cụ từ chối private key và key RSA dưới 2048 bit. Xoá key: nút "Xoá" cạnh
+    key đó.
+  - Tạo user: tên đăng nhập, tên đầy đủ, shell, cho dùng sudo, public key
+    và mật khẩu (đều tuỳ chọn). Không đặt mật khẩu thì user chỉ đăng nhập
+    được bằng key.
+  - Đặt mật khẩu: gõ hai lần; có thể bắt đổi mật khẩu khi đăng nhập lần tới.
+    Mật khẩu chỉ được gửi tới server một lần (qua chpasswd), không lưu ở
+    đâu.
+  - Khoá user: chặn đăng nhập cả bằng mật khẩu lẫn bằng key. Mở khoá trả
+    lại như trước.
+  - Cho dùng / bỏ sudo: thêm vào nhóm sudo (Debian/Ubuntu) hoặc wheel
+    (RHEL...), hoặc tạo file trong /etc/sudoers.d (kiểm tra bằng visudo
+    trước khi dùng) nếu server không có nhóm đó.
+  - Xoá user: phải gõ lại tên user để xác nhận; tick "Xoá cả thư mục home"
+    nếu muốn xoá luôn dữ liệu.
+  - Để không tự khoá mình ngoài server, công cụ KHÔNG khoá, xoá hay bỏ sudo
+    của root và của chính user đang đăng nhập, không xoá key cuối cùng của
+    user đang đăng nhập, và không xoá user hệ thống.
+  - Chạy trên các bản Linux phổ biến, kể cả Alpine (BusyBox).
+
+
+17. SSH TUNNEL (tab "Công cụ")
+
+  Dùng dịch vụ nằm sau server (web quản trị, database...) từ máy này, đi
+  qua phiên SSH đang mở; không cần mở thêm cổng nào trên server.
+
+  - Chọn "SSH tunnel" ở tab SSH tới server đó. Có hai loại:
+      Chuyển cổng (-L)  một cổng trên máy này nối tới máy đích:cổng đích,
+                        đi qua server. Máy đích tính theo server thấy (ví
+                        dụ 127.0.0.1:5432 là database trên chính server).
+                        Rồi mở 127.0.0.1:<cổng máy này> trên máy này.
+      SOCKS proxy (-D)  một cổng trên máy này làm SOCKS proxy (SOCKS5,
+                        SOCKS4/4a): đặt trình duyệt hay ứng dụng dùng proxy
+                        127.0.0.1:<cổng>, chúng sẽ ra mạng từ server (tên
+                        miền cũng được phân giải ở server).
+  - Bấm "Bật tunnel". Phần "Đang chạy" hiện từng tunnel với số kết nối,
+    lượng dữ liệu và lỗi gần nhất; "Dừng" để tắt. Thanh trạng thái dưới
+    cùng hiện "Tunnel: <số>", bấm vào để mở hộp thoại này.
+  - Tick "Lưu cho server này" để lưu tunnel vào server đã lưu; tick thêm
+    "Tự bật mỗi khi kết nối" để tunnel tự bật mỗi lần mở tab tới server đó.
+    Tunnel đã lưu nằm trong file tunnels.json ở thư mục dữ liệu (mục 19);
+    xoá server thì tunnel của nó cũng bị xoá.
+  - Cổng chỉ mở trên 127.0.0.1 của máy này: máy khác trong mạng không dùng
+    được. Tunnel chạy tới khi đóng tab hoặc bấm Dừng; mất kết nối rồi nối
+    lại thì tunnel dùng kết nối mới.
+  - Server phải cho phép chuyển cổng (AllowTcpForwarding trong
+    sshd_config, mặc định là có).
+
+
+18. CHO SERVER DÙNG INTERNET QUA MÁY NÀY
 
   Server không ra được Internet (ví dụ "apt update" bị treo) có thể tạm
   dùng Internet của máy đang chạy LawBridge, qua chính phiên SSH đang mở.
@@ -396,7 +515,7 @@ này (hoặc riêng file .exe) sang máy cần dùng rồi làm theo các bướ
   - Chỉ đi được tới các domain được phép. Mặc định đó là kho gói của distro
     (Ubuntu, Debian, Devuan, RHEL, Oracle Linux, Rocky, Alma, CentOS,
     Fedora, openSUSE, SLES, Alpine), theo distro của server. Muốn thêm domain, sửa file
-    config.yaml trong thư mục dữ liệu (mục 14).
+    config.yaml trong thư mục dữ liệu (mục 19).
   - Oracle Linux chạy trên Oracle Cloud (OCI) lấy gói từ máy chủ yum của
     vùng đó (dạng yum.<vùng>.oci.oraclecloud.com), không phải yum.oracle.com:
     thêm đúng tên đó vào profile "ol" trong config.yaml.
@@ -415,7 +534,7 @@ này (hoặc riêng file .exe) sang máy cần dùng rồi làm theo các bướ
     proxy-guard khỏi server…".
 
 
-14. DỮ LIỆU, CẬP NHẬT, GỠ CÀI ĐẶT
+19. DỮ LIỆU, CẬP NHẬT, GỠ CÀI ĐẶT
 
   - Danh sách server và các host key đã tin tưởng nằm trong
     %AppData%\lawbridge (nút "Thư mục dữ liệu" ở góc dưới bên trái của app
@@ -424,7 +543,8 @@ này (hoặc riêng file .exe) sang máy cần dùng rồi làm theo các bướ
     file key đó ở đúng đường dẫn cũ.
   - Cũng trong thư mục đó: config.yaml (domain được phép, thời gian tự tắt
     Internet cho server) và audit.jsonl (nhật ký các lần bật Internet và
-    các request đi qua), scripts.json (script đã lưu của công cụ chạy lệnh).
+    các request đi qua), scripts.json (script đã lưu của công cụ chạy lệnh),
+    tunnels.json (SSH tunnel đã lưu).
   - Cập nhật: chạy bộ cài của bản mới. Nếu hiện "LawBridge đã được phát hiện
     đang chạy", đóng LawBridge rồi bấm OK. Dữ liệu giữ nguyên.
   - Gỡ cài đặt: Settings (Cài đặt) > Apps (Ứng dụng) > LawBridge >
@@ -432,7 +552,7 @@ này (hoặc riêng file .exe) sang máy cần dùng rồi làm theo các bướ
     xoá thư mục đó nếu muốn xoá sạch.
 
 
-15. KIỂM TRA FILE BỘ CÀI (không bắt buộc)
+20. KIỂM TRA FILE BỘ CÀI (không bắt buộc)
 
   Mở PowerShell trong thư mục này rồi chạy:
 
