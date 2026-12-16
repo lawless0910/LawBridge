@@ -141,6 +141,21 @@ này (hoặc riêng file .exe) sang máy cần dùng rồi làm theo các bướ
     để quay về user thường (hoặc bật root trước khi cần). File và thư mục tạo
     ra lúc đang dùng root thuộc về root.
 
+CÁC CÔNG CỤ (tab "Công cụ", mục 8 đến 17)
+
+  - Mỗi công cụ mở thành một cửa sổ nổi trong app, cho server của tab
+    đang chọn (tên server hiện dưới tiêu đề). Mở được nhiều công cụ cùng
+    lúc, terminal phía sau vẫn gõ được.
+  - Kéo thanh tiêu đề để di chuyển, kéo góc dưới bên phải để đổi cỡ, bấm
+    vào cửa sổ nào thì cửa sổ đó lên trên. Nút "–" thu nhỏ cửa sổ xuống
+    thanh trạng thái dưới cùng; các cửa sổ đang mở đều có tên ở đó, bấm
+    vào để mở lại hoặc thu nhỏ. Esc hoặc nút X đóng cửa sổ.
+  - Mỗi công cụ có một cửa sổ. Bấm một công cụ đang mở cho server khác thì
+    LawOps hỏi rồi chuyển cửa sổ đó sang server đang chọn. Đóng tab thì các
+    cửa sổ công cụ của server đó cũng đóng.
+  - Các công cụ trên cùng một server dùng chung một lần nhập mật khẩu sudo.
+
+
 8. CẤU HÌNH MẠNG CỦA SERVER (tab "Công cụ")
 
   - Bấm tab "Công cụ" ở đầu cột bên trái rồi chọn "Cấu hình mạng". Công cụ
