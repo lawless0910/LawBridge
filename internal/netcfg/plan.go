@@ -66,7 +66,7 @@ func (s *Snapshot) Plan(want []Iface) (*Plan, error) {
 	case IfUpDown:
 		var e *eniState
 		if e, err = readENI(s.Files); err == nil {
-			e.v2 = s.eni.v2
+			e.v2, e.query = s.eni.v2, s.eni.query
 			p, err = e.plan(s.Info.Ifaces, want)
 		}
 	case IfCfg:

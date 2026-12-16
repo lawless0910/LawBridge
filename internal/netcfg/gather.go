@@ -26,7 +26,7 @@ const GatherScript = `export LC_ALL=C
 find /tmp -maxdepth 1 -name 'netcfg.*' -mmin +10 -exec rm -rf {} + 2>/dev/null
 if printf x | base64 -w0 >/dev/null 2>&1; then b64() { base64 -w0; }; else b64() { base64 | tr -d '\n'; }; fi
 echo @@os
-( . /etc/os-release 2>/dev/null; echo "$PRETTY_NAME" )
+( . /etc/os-release 2>/dev/null; [ -n "$PRETTY_NAME" ] && echo "$PRETTY_NAME" || cat /etc/slackware-version /etc/gentoo-release 2>/dev/null | head -n1 )
 if ip -j link show lo 2>/dev/null | grep -q '^\[' && ip -j addr show lo 2>/dev/null | grep -q '^\['; then
 echo @@links
 ip -j -d link show 2>&1
@@ -59,7 +59,14 @@ for d in /sys/class/net/*; do
   echo "$n ${s:--1} $w $p"
 done
 echo @@tools
-for c in netplan nmcli ifup ifreload networkctl wicked; do command -v $c >/dev/null 2>&1 && echo $c; done
+for c in netplan nmcli ifup ifreload ifquery networkctl wicked netctl connmanctl dhcpcd; do command -v $c >/dev/null 2>&1 && echo $c; done
+for d in dhcpcd dhclient udhcpc connmand iwd; do grep -qsx "$d" /proc/[0-9]*/comm && echo "run-$d"; done
+[ -e /etc/init.d/net.lo ] && echo netifrc
+[ -f /etc/rc.d/rc.inet1.conf ] && echo rc.inet1
+ls /etc/netctl 2>/dev/null | grep -qv -e '^examples$' -e '^hooks$' -e '^interfaces$' && echo netctl-profiles
+for f in /etc/rc.local /etc/rc.d/rc.local; do
+  grep -v '^[[:space:]]*#' "$f" 2>/dev/null | grep -qE '(^|[;&|[:space:]])(ip[[:space:]]+(-[0-9a-z]+[[:space:]]+)*(a|ad|addr|address|l|li|link|r|ro|route)[[:space:]]|ifconfig[[:space:]]|route[[:space:]]+add)' && echo rc.local-net && break
+done
 systemctl is-active NetworkManager >/dev/null 2>&1 && echo nm-active
 [ -x /etc/sysconfig/network-scripts/ifup-eth ] && echo network-scripts
 systemctl is-active systemd-networkd >/dev/null 2>&1 && echo networkd-active
@@ -243,6 +250,7 @@ func (s *Snapshot) load() error {
 	case hasENI && s.Tools["ifup"]:
 		s.eni = eni
 		s.eni.v2 = s.Tools["ifreload"]
+		s.eni.query = s.Tools["ifquery"]
 		s.Info.Backend, s.Info.BackendName = IfUpDown, "ifupdown"
 		if s.eni.v2 {
 			s.Info.BackendName = "ifupdown2"
@@ -259,12 +267,69 @@ func (s *Snapshot) load() error {
 	case ndActive:
 		s.useNetworkd()
 	default:
-		s.Info.Notes = append(s.Info.Notes, "Không thấy netplan, NetworkManager hay ifupdown trên server: chỉ xem được, không sửa được.")
+		s.Info.Notes = append(s.Info.Notes, s.viewOnly(hasENI)...)
 	}
 	if s.Info.Ifaces == nil {
 		s.Info.Ifaces = []Iface{}
 	}
 	return nil
+}
+
+// viewOnly says why the tool cannot change this server's network: what
+// manages it there, and how to change it by hand. Nothing is left unsaid:
+// when nothing is recognised, that is said too.
+func (s *Snapshot) viewOnly(hasENI bool) []string {
+	os := s.Info.OS
+	if os == "" {
+		os = "không rõ bản Linux"
+	}
+	var found []string
+	add := func(t string) { found = append(found, t) }
+	if s.Tools["netifrc"] {
+		add("netifrc (Gentoo): cấu hình trong /etc/conf.d/net, áp dụng bằng /etc/init.d/net.<card> restart")
+	}
+	if s.Tools["rc.inet1"] {
+		add("rc.inet1 (Slackware): cấu hình trong /etc/rc.d/rc.inet1.conf, áp dụng bằng /etc/rc.d/rc.inet1 restart")
+	}
+	if s.Tools["netctl"] && s.Tools["netctl-profiles"] {
+		add("netctl (Arch): profile trong /etc/netctl, áp dụng bằng netctl restart <profile>")
+	}
+	if s.Tools["connmanctl"] || s.Tools["run-connmand"] {
+		add("ConnMan: sửa bằng connmanctl")
+	}
+	if hasENI && !s.Tools["ifup"] {
+		add("có /etc/network/interfaces nhưng server không có lệnh ifup (thiếu gói ifupdown)")
+	}
+	if s.ifcfgFiles(icRHELDir) && !s.Tools["network-scripts"] {
+		add("có file ifcfg trong " + icRHELDir + " nhưng không có network-scripts, NetworkManager cũng không chạy")
+	}
+	if s.ifcfgFiles(icSUSEDir) && !s.Tools["wicked"] {
+		add("có file ifcfg trong " + icSUSEDir + " nhưng không có wicked")
+	}
+	if s.Tools["nmcli"] && !s.Tools["nm-active"] {
+		add("NetworkManager đã cài nhưng không chạy (systemctl enable --now NetworkManager để dùng)")
+	}
+	if s.Tools["networkctl"] && !s.Tools["networkd-active"] && len(s.paths(ndEtc)) > 0 {
+		add("có file systemd-networkd trong " + ndEtc + " nhưng systemd-networkd không chạy")
+	}
+	if s.Tools["rc.local-net"] {
+		add("lệnh ip/ifconfig trong /etc/rc.local, chạy lúc khởi động: sửa thẳng file đó")
+	}
+	if s.Tools["run-dhcpcd"] || (s.Tools["dhcpcd"] && len(found) == 0) {
+		add("dhcpcd: cấu hình trong /etc/dhcpcd.conf, áp dụng bằng cách khởi động lại dịch vụ dhcpcd")
+	}
+	if s.Tools["run-dhclient"] || s.Tools["run-udhcpc"] {
+		add("một chương trình DHCP (dhclient/udhcpc) đang chạy nhưng không thấy chương trình nào quản lý nó")
+	}
+	const tail = " Công cụ sửa được: netplan, NetworkManager, systemd-networkd, ifupdown, network-scripts (ifcfg) và wicked."
+	if len(found) == 0 {
+		return []string{"Chỉ xem được: không nhận ra chương trình quản lý mạng nào trên server (" + os + "), nên bảng dưới là trạng thái hiện tại, không sửa được." + tail}
+	}
+	notes := []string{"Chỉ xem được: công cụ chưa sửa được cách server (" + os + ") quản lý mạng." + tail}
+	for _, f := range found {
+		notes = append(notes, "Thấy: "+f+".")
+	}
+	return notes
 }
 
 func (s *Snapshot) useIfcfg(suse bool) {
@@ -419,6 +484,16 @@ func firstLine(s string) string {
 func containsStr(list []string, s string) bool {
 	for _, x := range list {
 		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+// ifcfgFiles reports whether dir has ifcfg files for more than lo.
+func (s *Snapshot) ifcfgFiles(dir string) bool {
+	for _, p := range s.paths(dir + "ifcfg-") {
+		if p != dir+"ifcfg-lo" {
 			return true
 		}
 	}

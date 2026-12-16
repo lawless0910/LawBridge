@@ -447,7 +447,7 @@ func TestNetplanNewFile(t *testing.T) {
 	sameIfaces(t, reparse(t, s, p, npTools, npLinks).Info.Ifaces, want)
 }
 
-var eniTools = []string{"ifup"}
+var eniTools = []string{"ifup", "ifquery"}
 
 const eniDebian = `# This file describes the network interfaces available on your system
 source /etc/network/interfaces.d/*
@@ -542,7 +542,7 @@ source /etc/network/interfaces.d/*
 func TestENIProxmox(t *testing.T) {
 	links := []link{{name: "lo", kind: "lo"}, {name: "eno1", master: "bond0"}, {name: "eno2", master: "bond0"}, {name: "eno3"},
 		{name: "bond0", kind: "bond", master: "vmbr0"}, {name: "vmbr0", kind: "bridge", addrs: []string{"10.0.0.2/24"}}}
-	tools := []string{"ifup", "ifreload"}
+	tools := []string{"ifup", "ifreload", "ifquery"}
 	s := parse(t, gather(tools, links, map[string]string{eniMain: eniProxmox, "/etc/network/interfaces.d/sdn": "#version:1\n"}, ""))
 	if s.Info.BackendName != "ifupdown2" {
 		t.Fatal(s.Info.BackendName)
@@ -798,7 +798,7 @@ func TestENIBondModeAndShutdown(t *testing.T) {
 	}
 
 	// ifupdown2 makes a bond anew for its mode; a bridge changes in place.
-	tools := []string{"ifup", "ifreload"}
+	tools := []string{"ifup", "ifreload", "ifquery"}
 	links := []link{{name: "lo", kind: "lo"}, {name: "eno1", master: "bond0"}, {name: "eno2", master: "bond0"},
 		{name: "bond0", kind: "bond", master: "vmbr0"}, {name: "vmbr0", kind: "bridge", addrs: []string{"10.0.0.2/24"}}}
 	s = parse(t, gather(tools, links, map[string]string{eniMain: eniProxmox}, ""))
@@ -1521,4 +1521,47 @@ func TestIfcfgSUSE(t *testing.T) {
 	if !slices.Equal(p.Post, []string{"wicked ifreload eth1"}) {
 		t.Fatalf("post %q", p.Post)
 	}
+}
+
+func TestViewOnly(t *testing.T) {
+	for _, c := range []struct {
+		tools []string
+		files map[string]string
+		want  []string
+	}{
+		{nil, nil, []string{"không nhận ra chương trình quản lý mạng nào trên server (Test Linux)"}},
+		{[]string{"netifrc", "dhcpcd"}, nil, []string{"cách server (Test Linux) quản lý mạng", "Thấy: netifrc (Gentoo): cấu hình trong /etc/conf.d/net"}},
+		{[]string{"rc.inet1"}, nil, []string{"Thấy: rc.inet1 (Slackware)"}},
+		{[]string{"dhcpcd", "rc.local-net"}, nil, []string{"Thấy: lệnh ip/ifconfig trong /etc/rc.local"}},
+		{[]string{"dhcpcd", "run-dhcpcd"}, nil, []string{"Thấy: dhcpcd: cấu hình trong /etc/dhcpcd.conf"}},
+		{nil, map[string]string{eniMain: eniDebian}, []string{"không có lệnh ifup"}},
+		{[]string{"nmcli"}, map[string]string{icRHELDir + "ifcfg-eth0": "DEVICE=eth0\n"}, []string{"không có network-scripts", "NetworkManager đã cài nhưng không chạy"}},
+	} {
+		s := parse(t, gather(c.tools, eniLinks, c.files, ""))
+		if s.Info.Backend != "" || len(s.Info.Ifaces) != 0 {
+			t.Fatalf("%v: %s", c.tools, s.Info.Backend)
+		}
+		all := strings.Join(s.Info.Notes, "\n")
+		for _, w := range c.want {
+			if !strings.Contains(all, w) {
+				t.Errorf("%v: no %q in\n%s", c.tools, w, all)
+			}
+		}
+		if len(c.tools) == 2 && c.tools[0] == "netifrc" && strings.Contains(all, "dhcpcd.conf") {
+			t.Errorf("dhcpcd is only named when nothing else is found:\n%s", all)
+		}
+	}
+	// BusyBox ifup has no ifquery: the files are checked with ifup -n, and
+	// addresses get a netmask, which it needs.
+	s := parse(t, gather([]string{"ifup"}, eniLinks, map[string]string{eniMain: eniDebian}, ""))
+	want := clean(s.Info.Ifaces)
+	want[0].MTU = 9000
+	p, err := s.Plan(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(p.Verify, []string{"ifup -n -a >/dev/null"}) || !strings.Contains(string(p.Writes[0].Data), "\taddress 10.0.0.5\n\tnetmask 255.255.255.0\n") {
+		t.Fatalf("verify %q\n%s", p.Verify, p.Writes[0].Data)
+	}
+	sameIfaces(t, reparse(t, s, p, []string{"ifup"}, eniLinks).Info.Ifaces, want)
 }
