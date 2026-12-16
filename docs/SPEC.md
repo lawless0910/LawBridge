@@ -39,12 +39,17 @@ Yêu cầu:
 | 1 | Ubuntu 20.04 / 22.04 / 24.04, Debian 11 / 12 | apt |
 | 1 | Proxmox VE 7 / 8 | apt, có quy tắc riêng (mục 8.5, 9) |
 | 1 | Oracle Linux 8 / 9, RHEL 8 / 9, Rocky / AlmaLinux 8 / 9 | dnf, SELinux enforcing |
-| 2 (NÊN) | Oracle Linux 7, CentOS 7, RHEL 7 | yum, systemd 219 → chế độ legacy |
-| 3 (sau v1) | SUSE / openSUSE (zypper), Alpine, distro không có systemd | ngoài v1 |
+| 1 | Oracle Linux 7, CentOS 7, RHEL 7 | yum, systemd 219 → chế độ legacy |
+| 1 | Fedora | dnf |
+| 1 | openSUSE Leap 15 / SLES 15 | zypper (đọc proxy từ biến môi trường) |
+| 1 | Alpine 3.x | apk (đọc proxy từ biến môi trường), BusyBox, OpenRC, doas, không có bash |
+| 1 | Debian/Devuan chạy sysvinit, máy không có systemd | chế độ legacy |
+
+**Phạm vi (người dùng, 2026-12-16):** mọi tính năng phải chạy trên các bản Linux phổ biến ở bảng trên, có systemd hay không, GNU hay BusyBox. Distro ít dùng (Arch, Void, Gentoo, Slackware…) không làm riêng.
 
 - Nhận diện distro qua `/etc/os-release` (`ID`, `ID_LIKE`, `VERSION_ID`).
 - Proxmox: os-release ghi là Debian, nên nhận diện thêm qua `/usr/bin/pveversion` hoặc thư mục `/etc/pve`.
-- CPU: x86_64 và aarch64. Guard viết bằng bash nên không phụ thuộc kiến trúc.
+- CPU: x86_64 và aarch64. Guard viết bằng POSIX sh (chạy được trên dash, BusyBox ash, bash) nên không phụ thuộc kiến trúc.
 
 ### 2.2 Máy chạy app (client)
 
@@ -54,8 +59,9 @@ Yêu cầu:
 ### 2.3 Yêu cầu tối thiểu trên server
 
 - OpenSSH server cho phép TCP forwarding với user này (`AllowTcpForwarding yes` hoặc `remote`).
-- bash ≥ 4.2, coreutils, `flock`, `logger`, `ip` (iproute2), `sha256sum`, sudo.
-- Có `nft`, hoặc `iptables` kèm module `owner`.
+- `/bin/sh` POSIX (dash, BusyBox ash hoặc bash), `awk`, `sed`, `grep`, `flock` (util-linux hoặc BusyBox), `sha256sum`, `install`, `mktemp`; `ip` nếu có (để tính `no_proxy`), `logger` nếu có (để ghi log).
+- sudo, hoặc doas khi máy không có sudo (Alpine).
+- Có `nft`, hoặc `iptables` kèm module `owner`. Alpine mặc định không có cả hai: phải `apk add nftables` (hoặc `iptables`) trước, vì không có firewall thì không mở phiên (mục 10).
 
 ---
 
@@ -256,9 +262,12 @@ Danh sách domain trên chỉ là mẫu, cần kiểm chứng lại (mục 15). 
 
 | Path | Owner / mode | Nội dung |
 |---|---|---|
-| `/usr/local/sbin/proxy-guard` | root:root 0755 | script bash |
+| `/usr/local/sbin/proxy-guard` | root:root 0755 | script POSIX sh (`#!/bin/sh`) |
 | `/etc/sudoers.d/proxy-guard` | root:root 0440 | xem bên dưới; PHẢI qua `visudo -cf` trước khi đặt vào |
+| `/etc/doas.d/proxy-guard.conf` (hoặc block `# BEGIN/END proxy-guard` trong `/etc/doas.conf`) | root:root 0400 | chỉ khi máy không có sudo (Alpine): `permit nopass <user> as root cmd /usr/local/sbin/proxy-guard args start` (và `status`, `sweep`); PHẢI qua `doas -C` |
 | `/etc/systemd/system/proxy-sweep.service` | root:root 0644 | oneshot `proxy-guard sweep --boot`, `WantedBy=multi-user.target`, `Before=apt-daily.service dnf-makecache.service` |
+| `/etc/init.d/proxy-sweep` | root:root 0755 | thay cho unit trên máy OpenRC (Alpine): service `default` chạy `proxy-guard sweep --boot` |
+| `/etc/cron.d/proxy-sweep` | root:root 0644 | thay cho unit trên máy không có systemd lẫn OpenRC: `@reboot root proxy-guard sweep --boot` |
 | `/var/lib/proxy-guard/` | root:root 0700 | manifest và backup |
 
 Nội dung sudoers:
@@ -272,7 +281,8 @@ Defaults!/usr/local/sbin/proxy-guard !requiretty
 - `install` cần sudo đầy đủ đúng một lần: app mở PTY để người dùng gõ mật khẩu sudo nếu có.
 - Cài xong, app ghi `guard_sha256` vào config local.
 - `uninstall` chạy sweep trước, sau đó gỡ sạch mọi file ở bảng trên.
-- Máy không có systemd (legacy): thay unit sweep bằng một dòng `@reboot` trong `/etc/cron.d/proxy-sweep`.
+- Boot sweep: unit systemd nếu có systemd; service OpenRC nếu có `rc-update`; còn lại dòng `@reboot` trong `/etc/cron.d/proxy-sweep`. Không có cả ba (ví dụ container) thì `install` báo `NOTE`, và rác của lần reboot được dọn khi phiên kế tiếp bắt đầu.
+- sudo hay doas: có sudo thì dùng sudo; không có thì dùng doas. App chạy lệnh qua `sh -c 'if command -v sudo …; then exec sudo …; else exec doas …; fi'` nên server dùng loại nào cũng được, login shell là gì cũng được. doas đặt `DOAS_USER`; guard lấy UID từ đó thay cho `SUDO_UID`.
 
 ### 8.2 Subcommand
 
@@ -298,7 +308,7 @@ session=<16 hex>
 port=<20000-60999>
 token=<32 ký tự [A-Za-z0-9]>
 ttl=<số giây, 60..86400>
-apply=shell,apt,podman          # enum: shell,apt,dnf,yum,podman,docker,containerd
+apply=shell,apt,podman          # enum: shell,apt,dnf,yum,zypper,apk,podman,docker,containerd
 restart_ok=0|1                  # người dùng đã xác nhận cho restart docker/containerd
 client=<IP của laptop do app báo, chỉ dùng để ghi log>
 no_proxy_extra=<host/CIDR cách nhau bởi dấu phẩy, tuỳ chọn>
@@ -338,10 +348,13 @@ systemd-run --unit=proxy-session --pipe --wait --collect \
 
 stdin/stdout của unit được nối thẳng về kênh SSH.
 
-**legacy mode** (EL7 hoặc systemd quá cũ):
-- `session` chạy trực tiếp dưới sudo, với `trap revert EXIT HUP INT TERM`.
-- Spawn thêm một watcher tách rời (`setsid`) theo dõi PID của session. Session biến mất mà chưa có cờ `/run/proxy-guard/reverted` thì watcher chạy `revert`.
-- TTL cũng do watcher thực thi.
+**legacy mode** (systemd < 239 như EL7, hoặc không có systemd: OpenRC, sysvinit, container):
+- `session` chạy trực tiếp dưới sudo/doas (cùng tiến trình với `start`), với trap revert khi EXIT/HUP/INT/TERM.
+- Spawn thêm một watcher tách rời (`setsid proxy-guard watch <session> <pid> <expires>`, lệnh nội bộ, sudoers không cho gọi) theo dõi PID của session. Session biến mất mà chưa có cờ `/run/proxy-guard/reverted` thì watcher chờ lock rồi chạy `revert`.
+- TTL cũng do watcher thực thi: quá `expires` + 15 giây mà session còn sống thì TERM, 30 giây sau KILL, rồi revert.
+- Mọi tiến trình con của session đóng fd của lock, để lock được nhả ngay khi session chết.
+
+**Đọc heartbeat không cần `read -t`** (POSIX sh không có): một tiến trình con đọc stdin, mỗi `hb` tạo file `/run/proxy-guard/hb.<session>`, `stop`/EOF ghi `ctl.<session>`; vòng lặp chính mỗi giây xem hai file đó. Handshake cũng có watchdog 30 giây thay cho `read -t 30`.
 
 **Lock:** tiến trình `session` giữ `flock -n /run/proxy-guard/lock`. Nếu đã có phiên khác → trả `ERR busy session=<id> user=<u> since=<t>`.
 
@@ -397,6 +410,12 @@ Mỗi module có 4 hàm: `detect` (module có áp dụng được trên máy nà
 - Revert: xoá các block marker, trả lại mode gốc, chạy `restorecon`.
 
 **`yum`** — EL7/OL7. Giống `dnf` nhưng trên file `/etc/yum.conf`.
+
+**`zypper`** — SUSE / openSUSE; **`apk`** — Alpine.
+- Cả hai chỉ đọc proxy từ biến môi trường (`http_proxy`, `https_proxy`…), không có file cấu hình proxy riêng. `/etc/sysconfig/proxy` của SUSE bị mọi login shell `source`, nên không được ghi token vào đó.
+- Apply: không ghi file nào. Module cần `shell` đã apply (biến môi trường cho root và user); thiếu `shell` thì skip với lý do `needs-shell`. Host repo nội bộ (`/etc/zypp/repos.d/*.repo`, `/etc/apk/repositories`) được thêm vào `no_proxy`.
+- sudo và doas mặc định xoá biến môi trường, nên guard gửi WARN: chạy từ login shell root (`sudo -i`, `su -`) hoặc `sudo -E zypper|apk …`.
+- Revert: không có gì riêng (biến nằm trong file của module `shell`).
 
 **`podman`** — máy có podman.
 - Apply: ghi `/etc/containers/containers.conf.d/99-proxy.conf` với nội dung:
@@ -479,6 +498,19 @@ session|module|action|path|orig_mode|written_sha256|backup_path
 - Dùng yum; OpenSSH 7.4.
 - sudoers có thể bật `requiretty` (đã xử lý bằng `!requiretty` cho guard).
 - Thường dùng iptables thay vì nft.
+
+**SUSE / openSUSE**
+- zypper (libzypp/curl) dùng `http_proxy` từ môi trường khi `/etc/sysconfig/proxy` để `PROXY_ENABLED="no"` (đã kiểm chứng trên Leap 15.6).
+- sudoers mặc định không giữ biến proxy (`env_keep` không có chúng).
+
+**Alpine**
+- Không có bash: guard và mọi script phía server là POSIX sh, chạy trên BusyBox ash.
+- Thường có doas thay sudo; doas đọc `/etc/doas.d/*.conf`.
+- Không có nft lẫn iptables khi mới cài: phải `apk add nftables` trước khi mở phiên (fail-closed).
+- Init là OpenRC: boot sweep là service `/etc/init.d/proxy-sweep`.
+
+**Máy không có systemd (Debian/Devuan sysvinit, container)**
+- Chạy legacy mode (mục 8.4); boot sweep qua `/etc/cron.d` nếu có.
 
 ---
 

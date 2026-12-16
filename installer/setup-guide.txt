@@ -243,15 +243,24 @@ này (hoặc riêng file .exe) sang máy cần dùng rồi làm theo các bướ
     thái dưới cùng, hoặc chuột phải vào tab và chọn "Bật Internet cho
     server".
   - Lần đầu với mỗi server, LawBridge đề nghị cài proxy-guard lên
-    server và hỏi mật khẩu sudo một lần. Mật khẩu không được lưu. User
-    trên server phải có quyền sudo; server phải là Linux có systemd
-    (Ubuntu, Debian...).
-  - Bật xong, tab in ra các domain được phép và giờ tự tắt. "sudo apt
-    update" và "sudo apt install" dùng được ngay. Shell mở sau đó tự có
+    server và hỏi mật khẩu sudo (hoặc doas, trên máy không có sudo như
+    Alpine) một lần. Mật khẩu không được lưu. User trên server phải có
+    quyền sudo hoặc doas.
+  - Dùng được trên các bản Linux phổ biến: Ubuntu, Debian, Proxmox,
+    RHEL/Rocky/Alma/Oracle 7-9, CentOS 7, Fedora, openSUSE/SLES, Alpine;
+    có hay không có systemd. Server cần có nftables hoặc iptables (Alpine
+    mới cài không có: chạy "apk add nftables" trước), vì guard không mở
+    đường nếu không dựng được firewall.
+  - Bật xong, tab in ra các domain được phép và giờ tự tắt. Với apt (Ubuntu,
+    Debian), dnf và yum (RHEL...), "sudo apt/dnf/yum install" dùng được
+    ngay. zypper (SUSE) và apk (Alpine) chỉ đọc proxy từ biến môi trường,
+    mà sudo/doas xoá biến đó: chạy "sudo -E zypper ...", "sudo -E apk ..."
+    hoặc từ shell root đăng nhập ("sudo -i", "su -"). Shell mở sau đó tự có
     biến proxy cho curl, wget...; shell đang mở thì chạy:
         . /etc/profile.d/zz-proxy.sh
-  - Chỉ đi được tới các domain được phép. Mặc định đó là kho apt của
-    Ubuntu hoặc Debian, theo distro của server. Muốn thêm domain, sửa file
+  - Chỉ đi được tới các domain được phép. Mặc định đó là kho gói của distro
+    (Ubuntu, Debian, Devuan, RHEL và các bản tương tự, Fedora, openSUSE,
+    SLES, Alpine), theo distro của server. Muốn thêm domain, sửa file
     config.yaml trong thư mục dữ liệu (mục 12).
   - Tắt: bấm lại nút đó. Internet cũng tự tắt khi bạn đóng tab, khi mất
     kết nối, khi thoát app, sau 30 phút không dùng hoặc sau 8 giờ.
