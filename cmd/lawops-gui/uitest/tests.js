@@ -1374,12 +1374,12 @@
 
     // A portable copy is sent to the download page.
     const page = 'https://github.com/lawless0910/LawOps/releases/tag/v0.2.0';
-    T.update = { current: 'v0.1.0', latest: '0.2.0', newer: true, notes: '- Tunnel nhanh hơn\n- Sửa lỗi', page, installed: false, can_update: false };
+    T.update = { current: 'v0.1.0', latest: '0.2.0', newer: true, notes: '## Mới\n- **Tunnel** nhanh hơn\n- Sửa lỗi `ssh`', page, installed: false, can_update: false };
     $('version').click();
     await until(() => $('update-dialog').open, 'update dialog (portable)');
     ok($('version').classList.contains('has-update'), 'version label marked');
     eq($('update-sub').textContent, 'Bản 0.2.0, bạn đang dùng 0.1.0.', 'versions');
-    ok($('update-notes').textContent.includes('Tunnel nhanh hơn'), 'release notes shown');
+    eq($('update-notes').textContent, 'Mới\n- Tunnel nhanh hơn\n- Sửa lỗi ssh', 'release notes shown without Markdown marks');
     ok(/portable/.test($('update-warn').textContent), 'portable explained');
     eq($('update-go').textContent, 'Mở trang tải về', 'portable button');
     $('update-go').click();

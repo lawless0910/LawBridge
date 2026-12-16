@@ -5171,7 +5171,8 @@
   function openUpdate() {
     const info = UPD.info;
     $('update-sub').textContent = 'Bản ' + info.latest + ', bạn đang dùng ' + info.current.replace(/^v/, '') + '.';
-    $('update-notes').textContent = (info.notes || '').trim();
+    // Release text is Markdown; show it as plain text without the marks.
+    $('update-notes').textContent = (info.notes || '').replace(/\*\*|`/g, '').replace(/^#+\s*/gm, '').trim();
     const warn = $('update-warn');
     if (info.can_update) {
       const open = [...S.tabs.values()].filter(isConnected).length;
