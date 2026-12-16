@@ -39,6 +39,7 @@ func (m *Manager) TimeOpen(id string) (TimeInfo, error) {
 	if err != nil {
 		return TimeInfo{}, err
 	}
+	t.toolOpen("time")
 	return t.timeRead()
 }
 
@@ -110,4 +111,4 @@ func (m *Manager) TimeAction(id string, c TimeChange) (TimeResult, error) {
 }
 
 // TimeClose closes the tool's root shell.
-func (m *Manager) TimeClose(id string) { m.NetClose(id) }
+func (m *Manager) TimeClose(id string) { m.toolClose(id, "time") }

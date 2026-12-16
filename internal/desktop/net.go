@@ -141,6 +141,32 @@ func (t *tab) toolShell(ctx context.Context) (*rootShell, error) {
 	return r, nil
 }
 
+// toolOpen notes that a tool is open on this tab. Tools share the root
+// shell; it stays until the last of them closes (toolClose), so closing
+// one tool does not cut another one off.
+func (t *tab) toolOpen(name string) {
+	t.toolMu.Lock()
+	if t.tools == nil {
+		t.tools = map[string]bool{}
+	}
+	t.tools[name] = true
+	t.toolMu.Unlock()
+}
+
+// toolClose notes that a tool closed; the last one closes the root shell.
+func (m *Manager) toolClose(id, name string) {
+	t, err := m.get(id)
+	if err != nil {
+		return
+	}
+	t.toolMu.Lock()
+	delete(t.tools, name)
+	if len(t.tools) == 0 {
+		t.dropTool()
+	}
+	t.toolMu.Unlock()
+}
+
 // dropTool closes the root shell; toolMu is held.
 func (t *tab) dropTool() {
 	if t.root != nil {
@@ -187,6 +213,7 @@ func (m *Manager) NetOpen(id string) (netcfg.Info, error) {
 	if err != nil {
 		return netcfg.Info{}, err
 	}
+	t.toolOpen("net")
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	s, err := t.netRead(ctx)
@@ -272,11 +299,6 @@ func (m *Manager) NetApply(id string, want []netcfg.Iface, version string) (NetR
 	return res, nil
 }
 
-// NetClose closes the network tool's root shell.
-func (m *Manager) NetClose(id string) {
-	if t, err := m.get(id); err == nil {
-		t.toolMu.Lock()
-		t.dropTool()
-		t.toolMu.Unlock()
-	}
-}
+// NetClose closes the network tool (and the root shell if no other tool
+// is open).
+func (m *Manager) NetClose(id string) { m.toolClose(id, "net") }

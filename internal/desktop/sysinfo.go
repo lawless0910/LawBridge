@@ -85,6 +85,7 @@ func (m *Manager) SvcOpen(id string) (sysinfo.ServiceList, error) {
 	if err != nil {
 		return sysinfo.ServiceList{}, err
 	}
+	t.toolOpen("svc")
 	out, err := t.svcRun(3*time.Minute, sysinfo.ServicesScript)
 	if err != nil {
 		return sysinfo.ServiceList{}, err
@@ -162,4 +163,4 @@ func (m *Manager) SvcAction(id, action, unit string) (SvcResult, error) {
 }
 
 // SvcClose closes the services tool's root shell.
-func (m *Manager) SvcClose(id string) { m.NetClose(id) }
+func (m *Manager) SvcClose(id string) { m.toolClose(id, "svc") }

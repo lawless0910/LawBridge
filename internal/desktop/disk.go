@@ -61,6 +61,7 @@ func (m *Manager) DiskOpen(id string) (sysinfo.DiskLayout, error) {
 	if err != nil {
 		return sysinfo.DiskLayout{}, err
 	}
+	t.toolOpen("disk")
 	return t.diskRead()
 }
 
@@ -173,7 +174,7 @@ func (m *Manager) DiskStep(id, planID string, i int) (DiskStepResult, error) {
 
 // DiskClose closes the disk tool and its root shell.
 func (m *Manager) DiskClose(id string) {
-	m.NetClose(id) // first: a step still running ends with the shell
+	m.toolClose(id, "disk") // first: a running step ends with the shell, if no other tool uses it
 	if t, err := m.get(id); err == nil {
 		t.diskMu.Lock()
 		t.disk = nil

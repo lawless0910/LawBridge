@@ -136,6 +136,7 @@ func (m *Manager) FwOpen(id string) (FwView, error) {
 	if err != nil {
 		return FwView{}, err
 	}
+	t.toolOpen("fw")
 	s, err := t.fwRead()
 	if err != nil {
 		return FwView{}, err
@@ -391,7 +392,7 @@ func (m *Manager) FwRevert(id string) (FwKept, error) {
 // FwClose closes the firewall tool and its root shell. A change still
 // waiting is not kept: the server rolls it back at its deadline.
 func (m *Manager) FwClose(id string) {
-	m.NetClose(id)
+	m.toolClose(id, "fw")
 	if t, err := m.get(id); err == nil {
 		fwRuns.Delete(t)
 	}

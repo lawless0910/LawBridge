@@ -177,6 +177,7 @@ type tab struct {
 	toolMu  sync.Mutex
 	root    *rootShell
 	netSnap *netcfg.Snapshot
+	tools   map[string]bool // the tools open on this tab (toolOpen)
 
 	// The disk tool's grow plan (disk.go).
 	diskMu sync.Mutex

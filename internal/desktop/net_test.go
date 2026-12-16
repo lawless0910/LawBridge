@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/lawless0910/LawOps/internal/netcfg"
 	"github.com/lawless0910/LawOps/internal/sshtest"
@@ -183,4 +184,57 @@ func TestNetToolSudoRefused(t *testing.T) {
 	if _, err := m.NetOpen(st.ID); err != errSudoCancelled {
 		t.Fatalf("cancelled: %v", err)
 	}
+}
+
+// Tools open at the same time share the root shell: closing one keeps it
+// (no second sudo password); closing the last one closes it.
+func TestToolsShareTheRootShell(t *testing.T) {
+	f := &fakeRootShell{pw: "sudopw"}
+	srv := sshtest.Start(t, sshtest.Options{Password: "pw", Exec: f.exec})
+	m, ui, _ := setup(t, srv)
+	var mu sync.Mutex
+	asked := 0
+	ui.answer = func(p PromptRequest) (bool, []string) {
+		if p.Title == "Mật khẩu sudo" {
+			mu.Lock()
+			asked++
+			mu.Unlock()
+			return true, []string{"sudopw"}
+		}
+		return trustAndPassword("pw")(p)
+	}
+	st, _ := m.Connect(ConnectRequest{Target: quick(srv), Cols: 80, Rows: 24})
+	ui.waitState(st.ID, StateConnected)
+	tb, err := m.get(st.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func(what string) {
+		t.Helper()
+		if _, err := tb.svcRun(time.Minute, "true"); err != nil {
+			t.Fatal(what, err)
+		}
+	}
+	check := func(what string, shells, passwords int) {
+		t.Helper()
+		f.mu.Lock()
+		starts := f.starts
+		f.mu.Unlock()
+		mu.Lock()
+		defer mu.Unlock()
+		if starts != shells || asked != passwords {
+			t.Fatalf("%s: %d shells, asked %d times", what, starts, asked)
+		}
+	}
+	tb.toolOpen("svc")
+	tb.toolOpen("fw")
+	run("svc")
+	run("fw")
+	check("both open", 1, 1)
+	m.SvcClose(st.ID)
+	run("fw after svc closed")
+	check("one closed", 1, 1)
+	m.FwClose(st.ID)
+	run("after both closed")
+	check("both closed", 2, 2)
 }

@@ -28,6 +28,7 @@ func (m *Manager) UsersOpen(id string) (sysinfo.Users, error) {
 	if err != nil {
 		return sysinfo.Users{}, err
 	}
+	t.toolOpen("users")
 	return t.usersRead()
 }
 
@@ -129,4 +130,4 @@ func (t *tab) usersRun(script string) UserResult {
 }
 
 // UsersClose closes the tool's root shell.
-func (m *Manager) UsersClose(id string) { m.NetClose(id) }
+func (m *Manager) UsersClose(id string) { m.toolClose(id, "users") }
