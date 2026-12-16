@@ -245,6 +245,11 @@ func (a *App) RunStart(req desktop.RunRequest) (desktop.RunStarted, error) {
 	return a.mgr.RunStart(req)
 }
 
+// NetCheckStart runs a network check from a tab's server.
+func (a *App) NetCheckStart(id string, c sysinfo.NetCheck, sudo bool) (desktop.RunStarted, error) {
+	return a.mgr.NetCheckStart(id, c, sudo)
+}
+
 // RunStop stops a run.
 func (a *App) RunStop(id string) { a.mgr.RunStop(id) }
 

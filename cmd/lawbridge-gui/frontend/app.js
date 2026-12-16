@@ -1666,6 +1666,7 @@
     $('tool-health').disabled = !ok;
     $('tool-svc').disabled = !ok;
     $('tool-run').disabled = !connectedTabs().length;
+    $('tool-nc').disabled = !ok;
     $('tool-disk').disabled = !ok;
     $('tools-msg').hidden = ok;
     $('tools-msg').textContent = t ? 'Tab này chưa kết nối.' : 'Mở một tab SSH để dùng công cụ.';
@@ -2254,14 +2255,262 @@
     if (await confirmDialog('Bỏ các thay đổi?', 'Các thay đổi chưa áp dụng sẽ mất.', 'Bỏ thay đổi', true)) $('net-dialog').close();
   }
 
+  // -------------------------------------------------------- network checks
+  // Checks run from the active tab's server (sysinfo/netcheck.go), each as
+  // a run on that one server: the output streams in like the run tool's.
+  const NC_KINDS = [
+    { kind: 'ping', name: 'Ping', help: 'Server có tới được máy này không (ICMP). Không ping được chưa chắc máy đã tắt: nhiều nơi chặn ICMP, hãy thử thêm cổng TCP.', fields: ['host'] },
+    { kind: 'tcp', name: 'Cổng TCP', help: 'Server có kết nối được tới cổng này không: mở, đóng (bị từ chối) hay không trả lời (thường do firewall chặn).', fields: ['host', 'ports'] },
+    { kind: 'dns', name: 'Phân giải tên (DNS)', help: 'Server phân giải tên này ra IP nào, và đang dùng máy chủ DNS nào. Nhập IP để tra ngược.', fields: ['host'] },
+    { kind: 'http', name: 'Web (HTTP/HTTPS)', help: 'Mã trả về, thời gian từng bước (DNS, kết nối, TLS), header, và chứng chỉ TLS: ai cấp, hạn dùng, có hợp lệ không.', fields: ['url'] },
+    { kind: 'trace', name: 'Traceroute', help: 'Các chặng mạng từ server tới máy này, để thấy gói tin dừng ở đâu.', fields: ['host'] },
+    { kind: 'route', name: 'Định tuyến', help: 'Server đi tới máy này qua card và gateway nào, cùng bảng định tuyến. Để trống tên máy để chỉ xem bảng.', fields: ['host'] },
+    { kind: 'listen', name: 'Cổng đang mở trên server', help: 'Các dịch vụ trên server đang chờ kết nối, ở cổng nào, địa chỉ nào.', fields: ['sudo'] },
+  ];
+  const NC = { tab: null, kind: 'ping', id: '', starting: false, items: [] };
+  const NC_KEEP = 20;
+
+  function openNetCheck() {
+    const tab = S.tabs.get(S.active);
+    if (!isConnected(tab)) return;
+    if (NC.tab !== tab) {
+      NC.items = [];
+      for (const k of ['nc-host', 'nc-ports', 'nc-url']) $(k).value = '';
+    }
+    NC.tab = tab;
+    $('nc-sub').textContent = tab.state.target;
+    ncStatus('');
+    const d = $('nc-dialog');
+    d.returnValue = '';
+    d.showModal();
+    renderNetCheck();
+    renderNcResults();
+    focusNcField();
+  }
+
+  function ncStatus(text, err) {
+    $('nc-status').textContent = text;
+    $('nc-status').classList.toggle('err', !!err);
+  }
+
+  const ncKind = () => NC_KINDS.find((k) => k.kind === NC.kind);
+
+  function focusNcField() {
+    const f = ncKind().fields[0];
+    const el = f === 'sudo' ? $('nc-go') : $('nc-' + f);
+    el.focus();
+  }
+
+  function renderNetCheck() {
+    const k = ncKind();
+    $('nc-kinds').replaceChildren(...NC_KINDS.map((x) => h('button', {
+      class: 'net-item nc-kind' + (x.kind === NC.kind ? ' sel' : ''), type: 'button', role: 'option', 'data-kind': x.kind,
+      'aria-selected': x.kind === NC.kind ? 'true' : 'false',
+      onclick: () => { NC.kind = x.kind; renderNetCheck(); focusNcField(); },
+    }, h('span', { class: 'net-name', text: x.name }))));
+    $('nc-help').textContent = k.help;
+    $('nc-host-f').hidden = !k.fields.includes('host');
+    $('nc-ports-f').hidden = !k.fields.includes('ports');
+    $('nc-url-f').hidden = !k.fields.includes('url');
+    $('nc-sudo-f').hidden = !k.fields.includes('sudo');
+    $('nc-host-f').querySelector('span').textContent = NC.kind === 'route' ? 'Tên máy hoặc IP (không bắt buộc)' : NC.kind === 'dns' ? 'Tên miền hoặc IP' : 'Tên máy hoặc IP';
+    const busy = !!NC.id || NC.starting;
+    $('nc-go').hidden = busy;
+    $('nc-stop').hidden = !NC.id;
+  }
+
+  async function runNetCheck() {
+    if (NC.id || NC.starting || !NC.tab) return;
+    const k = ncKind();
+    const req = { kind: k.kind };
+    let label = k.name;
+    if (k.fields.includes('host')) {
+      req.target = $('nc-host').value.trim();
+      if (!req.target && k.kind !== 'route') {
+        ncStatus('Chưa nhập tên máy hoặc IP.', true);
+        $('nc-host').focus();
+        return;
+      }
+      if (req.target) label += ' ' + req.target;
+    }
+    if (k.fields.includes('ports')) {
+      req.ports = $('nc-ports').value.trim();
+      if (!req.ports) {
+        ncStatus('Chưa nhập cổng.', true);
+        $('nc-ports').focus();
+        return;
+      }
+      label += ' : ' + req.ports;
+    }
+    if (k.fields.includes('url')) {
+      req.url = $('nc-url').value.trim();
+      if (!req.url) {
+        ncStatus('Chưa nhập URL.', true);
+        $('nc-url').focus();
+        return;
+      }
+      label += ' ' + req.url;
+    }
+    const sudo = k.fields.includes('sudo') && $('nc-sudo').checked;
+    if (sudo) label += ' (sudo)';
+    const tab = NC.tab;
+    NC.starting = true;
+    ncStatus('Đang kiểm tra…');
+    renderNetCheck();
+    try {
+      await startOwnedRun(NC_EVENTS, () => api().NetCheckStart(tab.id, req, sudo), (r) => {
+        NC.starting = false;
+        NC.id = r.id;
+        const at = new Date().toLocaleTimeString('vi-VN', { hour12: false });
+        NC.items.unshift({ id: r.id, title: label, target: at, text: '', cut: false, end: null, open: true, el: null, pre: null });
+        for (const x of NC.items.slice(1)) x.open = false; // the newest in view
+        NC.items.length = Math.min(NC.items.length, NC_KEEP);
+        renderNetCheck();
+        renderNcResults();
+      });
+    } catch (e) {
+      NC.starting = false;
+      ncStatus(errText(e), true);
+      renderNetCheck();
+    }
+  }
+
+  const NC_EVENTS = {
+    out(run, tab, text) {
+      const x = NC.items.find((i) => i.id === run);
+      if (!x) return;
+      x.text += text;
+      if (x.text.length > RUN_KEEP) {
+        x.text = x.text.slice(x.text.length - RUN_KEEP);
+        x.cut = true;
+      }
+      paintItem(x);
+    },
+    end(run, tab, end) {
+      const x = NC.items.find((i) => i.id === run);
+      if (!x) return;
+      x.end = end;
+      paintItem(x);
+    },
+    done(run) {
+      if (NC.id !== run) return;
+      NC.id = '';
+      const x = NC.items.find((i) => i.id === run);
+      ncStatus(x && x.end ? (x.end.status === 'ok' ? 'Xong.' : resState(x).text) : '', x && x.end && x.end.status !== 'ok');
+      renderNetCheck();
+    },
+  };
+
+  function renderNcResults() {
+    $('nc-results').replaceChildren(...NC.items.map((x) => {
+      if (!x.el) {
+        x.pre = h('pre', { class: 'svc-pre run-out', tabindex: '0' });
+        x.state = h('span', { class: 'run-state' });
+        const toggle = () => { x.open = !x.open; paintItem(x, true); };
+        x.el = h('div', { class: 'run-res' },
+          h('div', { class: 'run-res-head', role: 'button', tabindex: '0', onclick: toggle,
+            onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } } },
+          h('span', { class: 'dot' }),
+          h('b', { class: 'nc-label', text: x.title }),
+          h('span', { class: 'run-tgt mono', text: x.target }),
+          x.state,
+          h('button', { class: 'btn btn-ghost run-copy', type: 'button', title: 'Copy kết quả', 'aria-label': 'Copy',
+            onclick: (e) => { e.stopPropagation(); copyRes(x); } }, icon('i-copy'))),
+          x.pre);
+      }
+      paintItem(x, true);
+      return x.el;
+    }));
+  }
+
+  // paintItem shows a result block (run tool or network check), at once or
+  // batched.
+  function paintItem(x, now) {
+    if (!x.el) return;
+    if (!now) {
+      if (!x.raf) x.raf = setTimeout(() => { x.raf = 0; paintItem(x, true); }, 60);
+      return;
+    }
+    const st = resState(x);
+    x.el.className = 'run-res ' + st.cls + (x.open ? '' : ' shut');
+    x.state.textContent = st.text;
+    const pre = x.pre;
+    const atEnd = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 4;
+    let text = plainText(x.text).replace(/^\n+/, '');
+    if (x.cut) text = '… (phần đầu đã bỏ bớt)\n' + text;
+    if (x.end && x.end.dropped) text += `\n… (${fmtSize(x.end.dropped)} output nữa không hiện)`;
+    if (!text && x.end) text = '(không in ra gì)';
+    pre.textContent = text;
+    if (atEnd) pre.scrollTop = pre.scrollHeight;
+  }
+
+  function bindNetCheck() {
+    $('tool-nc').addEventListener('click', openNetCheck);
+    $('nc-go').addEventListener('click', runNetCheck);
+    $('nc-stop').addEventListener('click', () => { if (NC.id) api().RunStop(NC.id); ncStatus('Đang dừng…'); });
+    for (const id of ['nc-host', 'nc-ports', 'nc-url']) {
+      $(id).addEventListener('keydown', (e) => {
+        if (e.key !== 'Enter') return;
+        e.preventDefault(); // not the form's first button, which closes it
+        runNetCheck();
+      });
+    }
+    $('nc-kinds').addEventListener('keydown', (e) => {
+      if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+      e.preventDefault();
+      const i = NC_KINDS.findIndex((k) => k.kind === NC.kind);
+      NC.kind = NC_KINDS[clamp(i + (e.key === 'ArrowDown' ? 1 : -1), 0, NC_KINDS.length - 1)].kind;
+      renderNetCheck();
+      $('nc-kinds').querySelector('.sel').focus();
+    });
+    // Closing stops a check still running: its output would go nowhere.
+    new MutationObserver(() => {
+      if (!$('nc-dialog').open && NC.id) api().RunStop(NC.id);
+    }).observe($('nc-dialog'), { attributes: true, attributeFilter: ['open'] });
+  }
+
   // ------------------------------------------------------------------- run
   // One command or script on several connected tabs' servers at once
   // (desktop/run.go). Output streams in as run:out events, one block per
   // server; run:end says how each ended, run:done that all have.
+  // Run events (run:out, run:end, run:done) go to whoever started the
+  // run: the run tool or the network checks. They can beat the start
+  // call's answer, so until it is known whose run they belong to they
+  // wait in early.
+  const RUNS = { owners: new Map(), starting: 0, early: [] };
+
+  function runEvent(kind, run, ...args) {
+    const o = RUNS.owners.get(run);
+    if (o) {
+      o[kind](run, ...args);
+      if (kind === 'done') RUNS.owners.delete(run);
+    } else if (RUNS.starting) {
+      RUNS.early.push([kind, run, args]);
+    }
+  }
+
+  // startOwnedRun calls start (RunStart, NetCheckStart), then setup with
+  // its answer, then gives owner the events that came meanwhile.
+  async function startOwnedRun(owner, start, setup) {
+    RUNS.starting++;
+    let r;
+    try {
+      r = await start();
+    } finally {
+      RUNS.starting--;
+      if (!r && !RUNS.starting) RUNS.early = [];
+    }
+    setup(r);
+    RUNS.owners.set(r.id, owner);
+    const mine = RUNS.early.filter((e) => e[1] === r.id);
+    RUNS.early = RUNS.starting ? RUNS.early.filter((e) => e[1] !== r.id) : [];
+    for (const [kind, run, args] of mine) runEvent(kind, run, ...args);
+    return r;
+  }
+
   const RN = {
     id: '', // the run going on, '' when none
     starting: false,
-    early: [], // events that came before RunStart returned
     picked: new Set(), // tab ids ticked
     res: new Map(), // tab id -> { title, target, text, end, open, el }
     order: [],
@@ -2414,32 +2663,27 @@
       if (!ok) return;
     }
     RN.starting = true;
-    RN.early = [];
     RN.res = new Map();
     RN.order = [];
     RN.begun = Date.now();
     runStatus('Đang chạy…');
     renderRunTargets();
-    let r;
     try {
-      r = await api().RunStart({ tabs: tabs.map((t) => t.id), script, sudo });
+      await startOwnedRun(RUN_EVENTS, () => api().RunStart({ tabs: tabs.map((t) => t.id), script, sudo }), (r) => {
+        RN.starting = false;
+        RN.id = r.id;
+        for (const t of r.targets || []) {
+          RN.res.set(t.tab, { title: t.title, target: t.target, text: '', cut: false, end: null, open: true, el: null, pre: null });
+          RN.order.push(t.tab);
+        }
+        renderRunTargets();
+        renderRunResults();
+      });
     } catch (e) {
       RN.starting = false;
       runStatus(errText(e), true);
       renderRunTargets();
-      return;
     }
-    RN.starting = false;
-    RN.id = r.id;
-    for (const t of r.targets || []) {
-      RN.res.set(t.tab, { title: t.title, target: t.target, text: '', cut: false, end: null, open: true, el: null, pre: null });
-      RN.order.push(t.tab);
-    }
-    renderRunTargets();
-    renderRunResults();
-    const early = RN.early;
-    RN.early = [];
-    for (const [name, args] of early) RUN_EVENTS[name](...args);
   }
 
   function stopRun() {
@@ -2449,10 +2693,7 @@
 
   const RUN_EVENTS = {
     out(run, tab, text) {
-      if (run !== RN.id) {
-        if (RN.starting) RN.early.push(['out', [run, tab, text]]);
-        return;
-      }
+      if (run !== RN.id) return;
       const x = RN.res.get(tab);
       if (!x) return;
       x.text += text;
@@ -2463,10 +2704,7 @@
       paintRes(tab);
     },
     end(run, tab, end) {
-      if (run !== RN.id) {
-        if (RN.starting) RN.early.push(['end', [run, tab, end]]);
-        return;
-      }
+      if (run !== RN.id) return;
       const x = RN.res.get(tab);
       if (!x) return;
       x.end = end;
@@ -2475,10 +2713,7 @@
       renderRunSum();
     },
     done(run) {
-      if (run !== RN.id) {
-        if (RN.starting) RN.early.push(['done', [run]]);
-        return;
-      }
+      if (run !== RN.id) return;
       RN.id = '';
       renderRunTargets();
       renderRunSum();
@@ -2595,9 +2830,9 @@
   }
 
   function bindRun() {
-    rt().EventsOn('run:out', RUN_EVENTS.out);
-    rt().EventsOn('run:end', RUN_EVENTS.end);
-    rt().EventsOn('run:done', RUN_EVENTS.done);
+    rt().EventsOn('run:out', (...a) => runEvent('out', ...a));
+    rt().EventsOn('run:end', (...a) => runEvent('end', ...a));
+    rt().EventsOn('run:done', (...a) => runEvent('done', ...a));
     $('tool-run').addEventListener('click', openRun);
     $('run-go').addEventListener('click', startRun);
     $('run-stop').addEventListener('click', stopRun);
@@ -3929,6 +4164,7 @@
     bindFiles();
     bindTools();
     bindRun();
+    bindNetCheck();
     bindDisk();
     toggleSidebar(pref('lb.sidebarHidden') === '1');
     renderTargetHistory();

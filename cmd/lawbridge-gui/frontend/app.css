@@ -653,3 +653,13 @@ input[type=number]::-webkit-inner-spin-button { opacity: .4; }
 .dk-cmd::before { content: "# "; color: var(--text-3); }
 .dk-out { margin: 6px 0 0; max-height: 160px; overflow: auto; padding: 6px 8px; background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius); font-size: 11.5px; color: var(--text-2); white-space: pre-wrap; }
 .dk-safe { margin: 12px 0 0; color: var(--text-3); font-size: 12px; }
+
+/* network checks */
+.nc-help { margin: 0; color: var(--text-2); font-size: 12.5px; line-height: 1.5; }
+.nc-fields { display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap; }
+.nc-fields .field { flex: 1 1 200px; min-width: 0; }
+.nc-fields .nc-ports { flex: 0 1 200px; }
+.nc-fields .svc-follow { height: 32px; }
+.net-item.nc-kind { grid-template-columns: minmax(0, 1fr); }
+.nc-kind .net-name { font-family: inherit; font-size: 13px; }
+.nc-label { overflow: hidden; text-overflow: ellipsis; min-width: 0; }

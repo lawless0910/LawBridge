@@ -976,6 +976,55 @@
     $('side-tab-servers').click();
   });
 
+  test('network checks run from the active tab\'s server and keep a history', async () => {
+    const first = $('tabs').children[0];
+    first.click();
+    const id = 'tab' + first.querySelector('.tab-title').textContent.slice(1);
+    $('side-tab-tools').click();
+    ok(!$('tool-nc').disabled, 'usable');
+    $('tool-nc').click();
+    await until(() => $('nc-dialog').open, 'dialog');
+    eq($('nc-kinds').children.length, 7, 'kinds');
+    ok(!$('nc-host-f').hidden && $('nc-ports-f').hidden && $('nc-url-f').hidden && $('nc-sudo-f').hidden, 'ping wants a host only');
+    ok(document.activeElement === $('nc-host'), 'focus in the host field');
+    $('nc-host').value = 'db01';
+    $('nc-host').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    await until(() => calls('NetCheckStart').length === 1, 'started by Enter');
+    ok($('nc-dialog').open, 'Enter did not close the dialog');
+    eq(calls('NetCheckStart')[0].args, [id, { kind: 'ping', target: 'db01' }, false], 'ping args');
+    const blocks = () => [...$('nc-results').children];
+    await until(() => blocks().length === 1 && blocks()[0].querySelector('pre').textContent === '== early\n', 'early output kept');
+    T.emit('run:out', 'nc1', id, '4 packets transmitted, 4 received\n');
+    T.emit('run:end', 'nc1', id, { status: 'ok', code: 0, ms: 3100 });
+    T.emit('run:done', 'nc1');
+    await until(() => blocks()[0].classList.contains('ok') && !$('nc-go').hidden, 'ping done');
+    ok(blocks()[0].textContent.includes('Ping db01'), 'labelled');
+
+    $('nc-kinds').querySelector('[data-kind="tcp"]').click();
+    ok(!$('nc-ports-f').hidden, 'tcp wants ports');
+    $('nc-go').click();
+    ok($('nc-status').classList.contains('err') && $('nc-status').textContent.includes('cổng'), 'ports asked for');
+    $('nc-ports').value = '22,443';
+    $('nc-go').click();
+    await until(() => calls('NetCheckStart').length === 2 && blocks().length === 2, 'tcp started');
+    eq(calls('NetCheckStart')[1].args[1], { kind: 'tcp', target: 'db01', ports: '22,443' }, 'tcp args');
+    ok(blocks()[0].textContent.includes('db01 : 22,443') && blocks()[1].classList.contains('shut'), 'newest on top, older folded');
+    T.emit('run:end', 'nc2', id, { status: 'failed', code: 1, ms: 5000 });
+    T.emit('run:done', 'nc2');
+    await until(() => blocks()[0].classList.contains('failed') && $('nc-status').classList.contains('err'), 'tcp failed');
+
+    $('nc-kinds').querySelector('[data-kind="listen"]').click();
+    ok($('nc-host-f').hidden && !$('nc-sudo-f').hidden, 'listen: sudo, no host');
+    $('nc-sudo').checked = true;
+    $('nc-go').click();
+    await until(() => calls('NetCheckStart').length === 3 && !$('nc-stop').hidden, 'listen running');
+    eq(calls('NetCheckStart')[2].args.slice(1), [{ kind: 'listen' }, true], 'listen with sudo');
+    $('nc-dialog').querySelector('button[value="close"]').click();
+    await until(() => !$('nc-dialog').open && calls('RunStop').some((c) => c.args[0] === 'nc3'), 'closing stops it');
+    T.emit('run:done', 'nc3');
+    $('side-tab-servers').click();
+  });
+
   test('Ctrl+Shift+W closes tabs, then the welcome screen returns', async () => {
     const ids = [];
     while ($('tabs').children.length) {

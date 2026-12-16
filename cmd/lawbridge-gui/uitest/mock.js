@@ -286,6 +286,12 @@
       return { id, targets: req.tabs.map((t) => ({ tab: t, title: tabs[t] ? tabs[t].title : t, target: tabs[t] ? tabs[t].target : '' })) };
     },
     RunStop: async (...a) => record('RunStop', ...a),
+    NetCheckStart: async (id, req, sudo) => {
+      record('NetCheckStart', id, req, sudo);
+      const run = 'nc' + T.calls.filter((c) => c.name === 'NetCheckStart').length;
+      T.emit('run:out', run, id, '\n== early\n');
+      return { id: run, targets: [{ tab: id, title: '', target: '' }] };
+    },
     ListScripts: async () => JSON.parse(JSON.stringify(T.scripts)),
     SaveScript: async (s) => {
       record('SaveScript', s);
