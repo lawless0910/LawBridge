@@ -822,6 +822,72 @@
     $('side-tab-servers').click();
   });
 
+  test('hostname and time tool shows the clock skew and makes checked changes', async () => {
+    const id = T.lastTab;
+    $('side-tab-tools').click();
+    ok(!$('tool-time').disabled, 'usable on a connected tab');
+    $('tool-time').click();
+    await until(() => $('time-dialog').open && $('tm-skew'), 'state');
+    eq(calls('TimeOpen')[0].args, [id], 'TimeOpen args');
+    const body = $('time-body');
+    ok($('tm-skew').textContent === 'chậm hơn máy này 5 phút' && $('tm-skew').classList.contains('warn'), 'skew: ' + $('tm-skew').textContent);
+    ok(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test($('tm-server').textContent), 'server clock ticks: ' + $('tm-server').textContent);
+    ok(body.textContent.includes('cloud-init') && body.textContent.includes('2.pool.ntp.org') && $('tm-ntp-state').textContent.includes('chưa đồng bộ'), 'warnings and NTP');
+
+    // Rename: checked here, asked, then done in Go.
+    $('tm-name').value = 'bad_name';
+    $('tm-rename').click();
+    ok($('time-status').classList.contains('err') && !calls('TimeAction').length, 'bad name refused here');
+    $('tm-name').value = 'app-02';
+    key($('tm-name'), { key: 'Enter' });
+    await until(() => $('confirm-dialog').open, 'asked');
+    ok($('confirm-title').textContent.includes('web01') && $('confirm-title').textContent.includes('app-02'), 'names in the question');
+    $('confirm-dialog').close('ok');
+    await until(() => body.querySelector('.hl-big').textContent === 'app-02', 'renamed');
+    eq(calls('TimeAction')[0].args, [id, { action: 'hostname', value: 'app-02' }], 'rename args');
+    ok($('time-dialog').open && $('tm-out').textContent === 'done hostname' && $('tm-name').value === '', 'result shown, field cleared');
+
+    // Time zone: quick button, then a typed one the server lacks.
+    [...body.querySelectorAll('.tm-quick button')].find((b) => b.textContent === 'Asia/Ho_Chi_Minh').click();
+    await until(() => calls('TimeAction').length === 2 && !$('time-reload').disabled, 'zone set');
+    eq(calls('TimeAction')[1].args[1], { action: 'timezone', value: 'Asia/Ho_Chi_Minh' }, 'zone args');
+    ok(body.textContent.includes('Asia/Ho_Chi_Minh'), 'new zone shown');
+    $('tm-zone').value = 'Mars/Base';
+    $('tm-setzone').click();
+    ok($('time-status').textContent.includes('Mars/Base') && calls('TimeAction').length === 2, 'unknown zone refused here');
+
+    // Clock from this computer.
+    $('tm-clock').click();
+    await until(() => $('confirm-dialog').open, 'clock asked');
+    ok($('confirm-message').textContent.includes('đồng bộ giờ đang chạy'), 'NTP warning');
+    $('confirm-dialog').close('ok');
+    await until(() => $('tm-skew').textContent === 'khớp với máy này', 'clock set');
+
+    // NTP servers, a failure, back to default, NTP off.
+    $('tm-ntp-servers').value = '10.0.0.1, time.corp';
+    $('tm-use-servers').click();
+    await until(() => $('tm-servers').textContent.includes('server 10.0.0.1'), 'servers set');
+    eq(calls('TimeAction').at(-1).args[1], { action: 'servers', servers: ['10.0.0.1', 'time.corp'] }, 'servers args');
+    $('tm-ntp-servers').value = 'bad';
+    key($('tm-ntp-servers'), { key: 'Enter' });
+    await until(() => $('time-status').classList.contains('err') && $('tm-out').textContent.includes('chrony'), 'failure shown');
+    ok($('tm-ntp-servers').value === 'bad', 'kept to fix');
+    $('tm-default-servers').click();
+    await until(() => $('tm-servers').textContent.includes('pool'), 'back to default');
+    eq(calls('TimeAction').at(-1).args[1], { action: 'servers', servers: [] }, 'default args');
+    $('tm-ntp').click();
+    await until(() => $('tm-ntp-state').textContent === 'đang tắt' && !$('tm-sync'), 'NTP off');
+    eq(calls('TimeAction').at(-1).args[1], { action: 'ntp', on: false }, 'ntp args');
+
+    // A Proxmox node cannot be renamed here.
+    T.time.pve = true;
+    $('time-reload').click();
+    await until(() => !$('tm-name') && $('time-body').textContent.includes('Proxmox'), 'Proxmox');
+    $('time-dialog').close();
+    await until(() => calls('TimeClose').length === 1, 'TimeClose');
+    $('side-tab-servers').click();
+  });
+
   test('a folder refused for lack of permission opens as root after sudo', async () => {
     const id = T.lastTab;
     $('side-tab-files').click();

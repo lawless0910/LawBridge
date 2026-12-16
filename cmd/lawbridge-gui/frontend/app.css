@@ -663,3 +663,21 @@ input[type=number]::-webkit-inner-spin-button { opacity: .4; }
 .net-item.nc-kind { grid-template-columns: minmax(0, 1fr); }
 .nc-kind .net-name { font-family: inherit; font-size: 13px; }
 .nc-label { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+
+/* hostname & time */
+.tm-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
+.tm-card { display: flex; flex-direction: column; gap: 8px; }
+.tm-card .hl-big { margin: 0; }
+.tm-card .hl-table td { white-space: pre-wrap; word-break: break-word; }
+.tm-card .hl-table td:first-child { width: 34%; white-space: nowrap; }
+.tm-wide { grid-column: 1 / -1; }
+.tm-line { display: flex; gap: 8px; align-items: center; }
+.tm-line .input { flex: 1; min-width: 0; }
+.tm-quick { display: flex; flex-wrap: wrap; gap: 6px; }
+.tm-hint { margin: 0; color: var(--text-3); font-size: 11.5px; }
+.tm-ok { color: var(--ok); }
+.tm-warn, .tm-card .warn { color: var(--warn); }
+.tm-err { color: var(--err); }
+.tm-detail summary { cursor: pointer; color: var(--text-3); font-size: 12px; }
+.tm-detail pre, .tm-out { margin: 6px 0 0; padding: 8px 10px; border-radius: var(--radius); background: var(--surface-3); font-size: 11.5px; white-space: pre-wrap; word-break: break-word; max-height: 240px; overflow: auto; }
+.tm-small { height: 26px; padding: 0 10px; font-size: 12px; border: 1px solid var(--border); }

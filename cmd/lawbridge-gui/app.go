@@ -283,6 +283,17 @@ func (a *App) DiskStep(id, planID string, i int) (desktop.DiskStepResult, error)
 // DiskClose closes the disk tool.
 func (a *App) DiskClose(id string) { a.mgr.DiskClose(id) }
 
+// TimeOpen opens the hostname and time tool.
+func (a *App) TimeOpen(id string) (desktop.TimeInfo, error) { return a.mgr.TimeOpen(id) }
+
+// TimeAction makes one hostname or time change and reads the state again.
+func (a *App) TimeAction(id string, c desktop.TimeChange) (desktop.TimeResult, error) {
+	return a.mgr.TimeAction(id, c)
+}
+
+// TimeClose closes the hostname and time tool.
+func (a *App) TimeClose(id string) { a.mgr.TimeClose(id) }
+
 // SaveText asks where to save text, such as a log, and writes it there.
 // It returns the path, or "" when the person cancelled.
 func (a *App) SaveText(name, text string) (string, error) {

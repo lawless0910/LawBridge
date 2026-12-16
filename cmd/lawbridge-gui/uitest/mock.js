@@ -53,6 +53,13 @@
     states: {}, // tab id -> last tab:state emitted
     scripts: [{ id: 'sc1', name: 'disk', body: 'df -h /', sudo: false }],
     logMore: [], // what the next SvcLog with a cursor returns
+    time: { // what TimeOpen returns: a server 5 minutes slow with chrony running
+      init: 'systemd', hostname: 'web01', static: 'web01', fqdn: 'web01.corp.local', hosts: ['127.0.1.1 web01.corp.local web01'],
+      timezone: 'Etc/UTC', now: Math.floor(Date.now() / 1000) - 300, local: '', skew: -300,
+      ntp_kind: 'chrony', ntp_service: 'chronyd', ntp_running: true, ntp_enabled: 'enabled', synced: 'no',
+      servers: ['/etc/chrony.conf: pool 2.pool.ntp.org iburst'], sync_detail: 'Leap status     : Not synchronised',
+      pve: false, cloud_init: 'cloudinit', zones: ['Asia/Ho_Chi_Minh', 'Asia/Tokyo', 'Etc/UTC', 'UTC'], tools: ['hostnamectl', 'timedatectl', 'chronyc'],
+    },
     disk: { // what DiskOpen returns: a VM disk with / on LVM, grown in the hypervisor
       os: 'ubuntu debian', lvm: true, version: 'v1', mdstat: '', tools: ['growpart', 'resize2fs', 'pvresize', 'lvextend'],
       blocks: [
@@ -332,6 +339,29 @@
       return { ok: true, output: 'done ' + T.diskPlan.steps[i].kind, last: i === T.diskPlan.steps.length - 1 };
     },
     DiskClose: async (...a) => record('DiskClose', ...a),
+    TimeOpen: async (id) => {
+      record('TimeOpen', id);
+      return JSON.parse(JSON.stringify(T.time));
+    },
+    TimeAction: async (id, c) => {
+      record('TimeAction', id, c);
+      await sleep(5);
+      const x = T.time;
+      if (c.action === 'hostname') {
+        if (x.pve) throw new Error('đây là node Proxmox VE');
+        x.hostname = x.static = c.value;
+        x.hosts = ['127.0.1.1 ' + c.value];
+      }
+      if (c.action === 'timezone') x.timezone = c.value;
+      if (c.action === 'ntp') x.ntp_running = c.on;
+      if (c.action === 'clock') x.skew = 0;
+      if (c.action === 'servers') {
+        if (c.servers.includes('bad')) return { ok: false, output: 'Không thấy file cấu hình chrony.', state: JSON.parse(JSON.stringify(x)) };
+        x.servers = c.servers.length ? c.servers.map((s) => '/etc/chrony.conf: server ' + s + ' iburst') : ['/etc/chrony.conf: pool 2.pool.ntp.org iburst'];
+      }
+      return { ok: true, output: 'done ' + c.action, state: JSON.parse(JSON.stringify(x)) };
+    },
+    TimeClose: async (...a) => record('TimeClose', ...a),
     SaveText: async (name, text) => {
       record('SaveText', name, text);
       return 'C:\\Users\\me\\Downloads\\' + name;

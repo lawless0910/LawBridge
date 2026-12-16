@@ -1668,6 +1668,7 @@
     $('tool-run').disabled = !connectedTabs().length;
     $('tool-nc').disabled = !ok;
     $('tool-disk').disabled = !ok;
+    $('tool-time').disabled = !ok;
     $('tools-msg').hidden = ok;
     $('tools-msg').textContent = t ? 'Tab này chưa kết nối.' : 'Mở một tab SSH để dùng công cụ.';
   }
@@ -3947,6 +3948,243 @@
     $('disk-dialog').addEventListener('cancel', (e) => { if (DK.grow && DK.grow.running) e.preventDefault(); });
   }
 
+  // -------------------------------------------------------- hostname & time
+  // Names, time zone, clock and NTP, on the root shell the other tools use
+  // (desktop/timehost.go). Each change goes to Go, which reads the server
+  // again, builds the checked script and reads the state after it.
+  const TM = { tab: null, x: null, at: 0, busy: false, timer: 0, out: '' };
+  const NTP_NAME = { chrony: 'chrony', timesyncd: 'systemd-timesyncd', ntpd: 'ntpd', busybox: 'ntpd (BusyBox)', openntpd: 'OpenNTPD' };
+
+  function timeStatus(text, err) {
+    $('time-status').textContent = text;
+    $('time-status').classList.toggle('err', !!err);
+  }
+
+  async function openTime() {
+    const tab = S.tabs.get(S.active);
+    if (!isConnected(tab)) return;
+    Object.assign(TM, { tab, x: null, busy: false, out: '' });
+    $('time-sub').textContent = tab.state.target;
+    timeStatus('');
+    $('time-body').replaceChildren(h('div', { class: 'net-empty', text: 'Đang đọc…' }));
+    const d = $('time-dialog');
+    d.returnValue = '';
+    d.showModal();
+    closed(d).then(() => {
+      clearInterval(TM.timer);
+      if (TM.tab === tab) TM.tab = null;
+      api().TimeClose(tab.id);
+    });
+    clearInterval(TM.timer);
+    TM.timer = setInterval(tickTime, 1000);
+    await loadTime();
+  }
+
+  async function loadTime() {
+    const tab = TM.tab;
+    if (!tab || TM.busy) return;
+    TM.busy = true;
+    $('time-reload').disabled = true;
+    timeStatus('Đang đọc…');
+    try {
+      const x = await api().TimeOpen(tab.id);
+      if (TM.tab !== tab) return;
+      setTime(x);
+      timeStatus('');
+    } catch (e) {
+      if (TM.tab !== tab) return;
+      timeStatus(errText(e), true);
+      if (!TM.x) $('time-body').replaceChildren(h('div', { class: 'net-empty', text: errText(e) }));
+    } finally {
+      if (TM.tab === tab) {
+        TM.busy = false;
+        $('time-reload').disabled = false;
+        if (TM.x) renderTime();
+      }
+    }
+  }
+
+  function setTime(x) {
+    TM.x = x;
+    TM.at = Date.now();
+    renderTime();
+  }
+
+  // fmtClock shows unix seconds in zone (the server's when it names one
+  // this computer knows).
+  function fmtClock(sec, zone) {
+    const o = { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false };
+    try {
+      return new Date(sec * 1000).toLocaleString('sv-SE', Object.assign({ timeZone: zone || 'UTC' }, o));
+    } catch (_) {
+      return new Date(sec * 1000).toLocaleString('sv-SE', Object.assign({ timeZone: 'UTC' }, o)) + ' UTC';
+    }
+  }
+
+  function fmtSkew(s) {
+    const a = Math.abs(s);
+    if (a < 2) return 'khớp với máy này';
+    const t = a < 120 ? a + ' giây' : a < 7200 ? Math.round(a / 60) + ' phút' : a < 172800 ? Math.round(a / 3600) + ' giờ' : Math.round(a / 86400) + ' ngày';
+    return (s > 0 ? 'nhanh hơn' : 'chậm hơn') + ' máy này ' + t;
+  }
+
+  function tickTime() {
+    const x = TM.x;
+    if (!x || !TM.tab) return;
+    const sec = x.now + Math.floor((Date.now() - TM.at) / 1000);
+    const a = document.getElementById('tm-server');
+    const b = document.getElementById('tm-laptop');
+    if (a) a.textContent = fmtClock(sec, x.timezone);
+    if (b) b.textContent = fmtClock(Math.floor(Date.now() / 1000), Intl.DateTimeFormat().resolvedOptions().timeZone);
+  }
+
+  const tmRow = (k, ...v) => h('tr', null, h('td', { class: 'dim', text: k }), h('td', null, ...v));
+  const tmWarn = (level, text) => h('div', { class: 'hl-warn ' + level, text });
+
+  function renderTime() {
+    const x = TM.x;
+    if (!x) return;
+    const busy = TM.busy;
+    const host = h('div', { class: 'hl-card tm-card' }, h('div', { class: 'hl-card-t', text: 'Tên máy' }));
+    host.append(h('div', { class: 'hl-big mono', text: x.hostname || '?' }));
+    const ht = h('table', { class: 'hl-table' });
+    if (x.static && x.static !== x.hostname) ht.append(tmRow('Trong /etc/hostname', h('span', { class: 'mono', text: x.static })));
+    if (x.fqdn) ht.append(tmRow('Tên đầy đủ', h('span', { class: 'mono', text: x.fqdn })));
+    if (x.pretty) ht.append(tmRow('Tên hiển thị', x.pretty));
+    ht.append(tmRow('/etc/hosts', x.hosts.length ? h('span', { class: 'mono', text: x.hosts.join('\n') }) : h('span', { class: 'warn', text: 'không dòng nào phân giải tên này' })));
+    host.append(ht);
+    if (x.pve) {
+      host.append(tmWarn('warn', 'Đây là node Proxmox VE: đổi hostname sẽ làm hỏng node và cụm (chứng chỉ, /etc/pve). Công cụ không đổi tên ở đây.'));
+    } else {
+      if (x.cloud_init === 'cloudinit') host.append(tmWarn('warn', 'Máy có cloud-init: tên có thể bị đặt lại khi khởi động lại. Muốn giữ tên mới thì thêm "preserve_hostname: true" vào /etc/cloud/cloud.cfg.'));
+      const inp = h('input', { class: 'input mono', id: 'tm-name', placeholder: 'tên mới, ví dụ web-02', spellcheck: 'false', value: '' });
+      inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); renameHost(); } });
+      host.append(h('div', { class: 'tm-line' }, inp, h('button', { class: 'btn', type: 'button', id: 'tm-rename', disabled: busy, onclick: renameHost, text: 'Đổi tên' })));
+    }
+
+    const clk = h('div', { class: 'hl-card tm-card' }, h('div', { class: 'hl-card-t', text: 'Giờ' }));
+    const far = Math.abs(x.skew) >= 5;
+    clk.append(h('div', { class: 'hl-big mono', id: 'tm-server' }));
+    const ct = h('table', { class: 'hl-table' });
+    ct.append(tmRow('Múi giờ', h('span', { class: 'mono', text: x.timezone || 'không rõ' })));
+    ct.append(tmRow('Máy này', h('span', { class: 'mono', id: 'tm-laptop' })));
+    ct.append(tmRow('Độ lệch', h('span', { class: far ? 'warn' : '', id: 'tm-skew', text: fmtSkew(x.skew) })));
+    if (x.rtc_local) ct.append(tmRow('Đồng hồ phần cứng', h('span', { class: 'warn', text: 'giữ giờ địa phương (nên để UTC)' })));
+    clk.append(ct);
+    if (far && x.ntp_running) clk.append(tmWarn('warn', 'Giờ lệch dù dịch vụ đồng bộ đang chạy: xem nó có tới được máy chủ NTP không (bên dưới), hoặc bấm "Đồng bộ ngay".'));
+    const zl = h('datalist', { id: 'tm-zones' }, x.zones.map((z) => h('option', { value: z })));
+    const zi = h('input', { class: 'input mono', id: 'tm-zone', list: 'tm-zones', placeholder: x.zones.length ? 'gõ để tìm, ví dụ Asia/Ho_Chi_Minh' : 'server thiếu gói tzdata', spellcheck: 'false' });
+    zi.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); setZone(zi.value); } });
+    clk.append(h('div', { class: 'tm-line' }, zi, zl, h('button', { class: 'btn', type: 'button', id: 'tm-setzone', disabled: busy, onclick: () => setZone($('tm-zone').value), text: 'Đặt múi giờ' })));
+    const quick = h('div', { class: 'tm-quick' });
+    for (const z of ['Asia/Ho_Chi_Minh', 'UTC']) {
+      if (z !== x.timezone && x.zones.includes(z)) quick.append(h('button', { class: 'btn btn-ghost tm-small', type: 'button', disabled: busy, onclick: () => setZone(z), text: z }));
+    }
+    quick.append(h('button', { class: 'btn btn-ghost tm-small', type: 'button', id: 'tm-clock', disabled: busy, onclick: setClock, text: 'Chỉnh giờ server theo máy này' }));
+    clk.append(quick);
+
+    const ntp = h('div', { class: 'hl-card tm-card tm-wide' }, h('div', { class: 'hl-card-t', text: 'Đồng bộ giờ (NTP)' }));
+    if (!x.ntp_kind) {
+      ntp.append(tmWarn('warn', 'Server chưa cài dịch vụ đồng bộ giờ. Cài gói chrony (apt/dnf/zypper install chrony, apk add chrony) rồi bấm Đọc lại; server không ra Internet thì bật Internet cho server trước.'));
+    } else {
+      const st = x.ntp_running ? (x.synced === 'no' ? ['warn', 'đang chạy, chưa đồng bộ được'] : ['ok', 'đang chạy' + (x.synced === 'yes' ? ', đã đồng bộ' : '')]) : ['err', 'đang tắt'];
+      const nt = h('table', { class: 'hl-table' });
+      nt.append(tmRow('Dịch vụ', h('span', { class: 'mono', text: (NTP_NAME[x.ntp_kind] || x.ntp_kind) + (x.ntp_service ? ' · ' + x.ntp_service : '') })));
+      nt.append(tmRow('Trạng thái', h('span', { class: 'tm-' + st[0], id: 'tm-ntp-state', text: st[1] }), x.ntp_enabled ? h('span', { class: 'dim', text: ' · khởi động cùng máy: ' + (x.ntp_enabled === 'enabled' ? 'có' : x.ntp_enabled === 'disabled' ? 'không' : x.ntp_enabled) }) : null));
+      nt.append(tmRow('Máy chủ đang đặt', x.servers.length ? h('span', { class: 'mono', id: 'tm-servers', text: x.servers.join('\n') }) : h('span', { class: 'dim', id: 'tm-servers', text: 'mặc định của dịch vụ' })));
+      ntp.append(nt);
+      ntp.append(h('div', { class: 'tm-quick' },
+        h('button', { class: 'btn btn-ghost tm-small', type: 'button', id: 'tm-ntp', disabled: busy, onclick: () => timeAct({ action: 'ntp', on: !x.ntp_running }, x.ntp_running ? 'Tắt đồng bộ giờ' : 'Bật đồng bộ giờ'), text: x.ntp_running ? 'Tắt đồng bộ' : 'Bật đồng bộ' }),
+        x.ntp_running ? h('button', { class: 'btn btn-ghost tm-small', type: 'button', id: 'tm-sync', disabled: busy, onclick: () => timeAct({ action: 'sync' }, 'Đồng bộ ngay'), text: 'Đồng bộ ngay' }) : null));
+      const si = h('input', { class: 'input mono', id: 'tm-ntp-servers', placeholder: 'máy chủ NTP riêng, cách nhau bởi dấu cách hoặc phẩy', spellcheck: 'false' });
+      si.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); setServers(); } });
+      ntp.append(h('div', { class: 'tm-line' }, si,
+        h('button', { class: 'btn', type: 'button', id: 'tm-use-servers', disabled: busy, onclick: setServers, text: 'Dùng các máy chủ này' }),
+        h('button', { class: 'btn btn-ghost', type: 'button', id: 'tm-default-servers', disabled: busy, onclick: () => timeAct({ action: 'servers', servers: [] }, 'Trả máy chủ NTP về mặc định'), text: 'Về mặc định' })));
+      ntp.append(h('p', { class: 'tm-hint', text: 'Dùng khi server không ra Internet mà trong mạng có máy chủ giờ riêng. Các dòng máy chủ cũ được tắt bằng dấu # (có đánh dấu) và bật lại khi bấm "Về mặc định"; file cũ lưu kèm đuôi .bak.' }));
+      if (x.sync_detail) ntp.append(h('details', { class: 'tm-detail' }, h('summary', { text: 'Chi tiết đồng bộ' }), h('pre', { class: 'mono', text: x.sync_detail })));
+    }
+
+    const body = [h('div', { class: 'tm-grid' }, host, clk, ntp)];
+    if (TM.out) body.push(h('h4', { text: 'Kết quả lần làm gần nhất' }), h('pre', { class: 'tm-out mono', id: 'tm-out', text: TM.out }));
+    const keep = document.activeElement && document.activeElement.id;
+    const vals = {};
+    for (const id of ['tm-name', 'tm-zone', 'tm-ntp-servers']) { const e = document.getElementById(id); if (e) vals[id] = e.value; }
+    $('time-body').replaceChildren(...body);
+    for (const [id, v] of Object.entries(vals)) { const e = document.getElementById(id); if (e) e.value = v; }
+    if (keep && document.getElementById(keep)) document.getElementById(keep).focus();
+    tickTime();
+  }
+
+  // timeAct makes one change; Go reads the state again around it.
+  async function timeAct(change, what) {
+    const tab = TM.tab;
+    if (!tab || TM.busy) return false;
+    TM.busy = true;
+    $('time-reload').disabled = true;
+    renderTime();
+    timeStatus(what + '…');
+    let ok = false;
+    try {
+      const r = await api().TimeAction(tab.id, change);
+      if (TM.tab !== tab) return false;
+      ok = r.ok;
+      TM.out = r.output || '';
+      if (r.state && r.state.hostname !== undefined) setTime(r.state);
+      timeStatus(ok ? what + ': xong.' : what + ': lỗi, xem kết quả bên dưới.', !ok);
+    } catch (e) {
+      if (TM.tab === tab) timeStatus(errText(e), true);
+    } finally {
+      if (TM.tab === tab) {
+        TM.busy = false;
+        $('time-reload').disabled = false;
+        renderTime();
+      }
+    }
+    return ok;
+  }
+
+  async function renameHost() {
+    const n = $('tm-name').value.trim();
+    if (!n) return $('tm-name').focus();
+    if (!/^[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$/.test(n)) {
+      timeStatus('Tên chỉ gồm chữ, số, dấu gạch ngang và dấu chấm; không bắt đầu hay kết thúc bằng gạch ngang.', true);
+      return;
+    }
+    const ok = await confirmDialog(`Đổi tên ${TM.x.hostname} thành ${n}?`,
+      'Tên mới có hiệu lực ngay; /etc/hosts được sửa để tên mới vẫn phân giải được (bản cũ lưu ở /etc/hosts.bak). Dấu nhắc lệnh trong tab chỉ đổi khi đăng nhập lại.', 'Đổi tên');
+    if (ok && await timeAct({ action: 'hostname', value: n }, 'Đổi hostname')) $('tm-name').value = '';
+  }
+
+  async function setZone(z) {
+    z = (z || '').trim();
+    if (!z) return $('tm-zone').focus();
+    if (TM.x.zones.length && !TM.x.zones.includes(z)) {
+      timeStatus(`Server không có múi giờ ${z}.`, true);
+      return;
+    }
+    if (await timeAct({ action: 'timezone', value: z }, 'Đặt múi giờ ' + z)) $('tm-zone').value = '';
+  }
+
+  async function setClock() {
+    const x = TM.x;
+    const msg = 'Giờ server được đặt bằng giờ máy này lúc bấm (và ghi vào đồng hồ phần cứng nếu có).' +
+      (x.ntp_running ? ' Dịch vụ đồng bộ giờ đang chạy sẽ chỉnh lại theo máy chủ NTP; giờ lệch thì nên xem nó trước.' : '');
+    if (await confirmDialog('Chỉnh giờ server theo máy này?', msg, 'Chỉnh giờ')) timeAct({ action: 'clock' }, 'Chỉnh giờ server');
+  }
+
+  async function setServers() {
+    const list = $('tm-ntp-servers').value.split(/[\s,;]+/).filter(Boolean);
+    if (!list.length) return $('tm-ntp-servers').focus();
+    if (await timeAct({ action: 'servers', servers: list }, 'Đặt máy chủ NTP')) $('tm-ntp-servers').value = '';
+  }
+
+  function bindTime() {
+    $('tool-time').addEventListener('click', openTime);
+    $('time-reload').addEventListener('click', loadTime);
+    $('time-dialog').addEventListener('cancel', (e) => { if (TM.busy) e.preventDefault(); });
+  }
+
   // ------------------------------------------------------------- status bar
   const STATE_TEXT = {
     connecting: (s) => `Đang kết nối tới ${s.target}…`,
@@ -4166,6 +4404,7 @@
     bindRun();
     bindNetCheck();
     bindDisk();
+    bindTime();
     toggleSidebar(pref('lb.sidebarHidden') === '1');
     renderTargetHistory();
     renderQuickKey();
