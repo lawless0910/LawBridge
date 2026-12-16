@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/lawless0910/LawBridge/internal/sshtest"
+	"github.com/lawless0910/LawBridge/internal/sysinfo"
 )
 
 // fakeRunHost runs the run tool's commands with the local sh (Git Bash on
@@ -320,5 +321,21 @@ func TestRunOutput(t *testing.T) {
 	}
 	if int64(len(all)) != runOutputLimit || o.dropped != 5 {
 		t.Errorf("sent %d, dropped %d", len(all), o.dropped)
+	}
+}
+
+func TestNetCheckStart(t *testing.T) {
+	needSh(t)
+	m, ui, ids := runTabs(t, &fakeRunHost{name: "a"})
+	if _, err := m.NetCheckStart(ids[0], sysinfo.NetCheck{Kind: sysinfo.CheckPing, Target: "-f"}, false); err == nil {
+		t.Fatal("bad target accepted")
+	}
+	r, err := m.NetCheckStart(ids[0], sysinfo.NetCheck{Kind: sysinfo.CheckRoute}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ui.waitRunDone(t, r.ID)
+	if out := ui.runText(ids[0]); !strings.Contains(out, "== ") {
+		t.Errorf("output %q", out)
 	}
 }
