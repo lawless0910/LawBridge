@@ -15,6 +15,7 @@ type Paths struct {
 	Dir            string // %AppData%\lawbridge (or ~/.config/lawbridge)
 	Sessions       string // sessions.json: the desktop app's saved servers
 	Scripts        string // scripts.json: saved commands of the run tool
+	Tunnels        string // tunnels.json: saved SSH tunnels of saved servers
 	KnownHosts     string // LawBridge's own known_hosts (written)
 	UserKnownHosts string // ~/.ssh/known_hosts (read only)
 	KeyDir         string // ~/.ssh
@@ -43,6 +44,7 @@ func In(dir, sshDir string) Paths {
 		Dir:            dir,
 		Sessions:       filepath.Join(dir, "sessions.json"),
 		Scripts:        filepath.Join(dir, "scripts.json"),
+		Tunnels:        filepath.Join(dir, "tunnels.json"),
 		KnownHosts:     filepath.Join(dir, "known_hosts"),
 		UserKnownHosts: filepath.Join(sshDir, "known_hosts"),
 		KeyDir:         sshDir,
