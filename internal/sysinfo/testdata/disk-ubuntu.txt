@@ -1,0 +1,81 @@
+@@os
+ubuntu debian 
+@@blk
+dm-0	254:0	dm	409600				0	0	0		datavg-data	LVM-THyifzUBuG0N6hftvJ1jt6QTscnQByATzQIJOSrPW6S8ZmbUvynzRegkjhIdwq6q				loop2p2,		
+dm-1	254:1	dm	655360				0	0	0		datavg-x	LVM-THyifzUBuG0N6hftvJ1jt6QTscnQByATjbn7zuSEXs0yvPaqL0iogYpme3w5Of2C				loop2p2,		
+dm-2	254:2	dm	65536				0	0	0		datavg-swap	LVM-THyifzUBuG0N6hftvJ1jt6QTscnQByATJx2A3366jnj4a7uaeEfa4d9wPmT3JaO4				loop2p2,		
+dm-3	254:3	dm	81920				0	0	0		datavg-spare	LVM-THyifzUBuG0N6hftvJ1jt6QTscnQByATScfpPr2hRQ9UU15sduULQE2DbrbVvPID				loop2p2,		
+loop0	7:0	loop	1528456				1	0	1	loop								
+loop1	7:1	loop	1476476				1	0	1	loop								
+loop2	7:2	loop	2097152				0	0	0	loop							gpt	
+loop2p1	259:2	part	307200	loop2	1	2048	0											
+loop2p2	259:3	part	1433600	loop2	2	309248	0											
+sda	8:0	disk	730960				1	0	1	scsi								Virtual Disk
+sdb	8:16	disk	326464				1	0	1	scsi								Virtual Disk
+sdc	8:32	disk	8388616				0	0	1	scsi								Virtual Disk
+sdd	8:48	disk	2147483648				0	0	1	scsi								Virtual Disk
+sde	8:64	disk	288854				0	0	1	scsi								Virtual Disk
+@@blkid
+/dev/loop1: BLOCK_SIZE="2048" UUID="2026-06-26-13-07-51-00" LABEL="ISOIMAGE" TYPE="iso9660"
+/dev/mapper/datavg-x: UUID="050b64de-d36d-447f-b236-c5e340f53f8c" BLOCK_SIZE="512" TYPE="xfs"
+/dev/sdd: UUID="25acdd40-07ce-4429-aed3-ba231b938cc7" BLOCK_SIZE="4096" TYPE="ext4"
+/dev/sdb: BLOCK_SIZE="4096" TYPE="ext4"
+/dev/loop2p2: UUID="IQpd7O-YX5i-ooBf-TAId-GFFW-lkZJ-uQeVLV" TYPE="LVM2_member" PARTLABEL="b" PARTUUID="40166358-fbd3-461c-9516-82d825fc13a7"
+/dev/loop2p1: UUID="7d3cece2-2df5-440c-bc8f-6846bcab34dc" BLOCK_SIZE="4096" TYPE="ext4" PARTLABEL="a" PARTUUID="5f8ec2d7-822f-4d89-9d85-64dc6523087b"
+/dev/mapper/datavg-swap: UUID="89f80a00-6ae4-4734-96c2-574d6c5d6273" TYPE="swap"
+/dev/loop0: BLOCK_SIZE="2048" UUID="2026-06-26-13-09-01-00" LABEL="wsl-cli-bundle" TYPE="iso9660"
+/dev/mapper/datavg-data: UUID="3363405e-020a-4075-a3e1-96106cfba2ec" BLOCK_SIZE="4096" TYPE="ext4"
+/dev/sde: UUID="74ef4c71-5902-4195-856a-d36ec2da82e2" BLOCK_SIZE="1024" TYPE="ext4"
+/dev/sdc: UUID="64d16826-e6ba-4b03-87c1-95f5cb0b914f" TYPE="swap"
+/dev/sda: BLOCK_SIZE="4096" TYPE="ext4"
+/dev/mapper/datavg-spare: UUID="32ded619-8f6f-422f-bab2-5b9c94f19d98" BLOCK_SIZE="4096" TYPE="ext4"
+@@mountinfo
+461 340 0:87 / / rw,relatime - overlay overlay rw,lowerdir=/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/237/fs:/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/35/fs,upperdir=/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/238/fs,workdir=/var/lib/desktop-containerd/daemon/io.containerd.snapshotter.v1.overlayfs/snapshots/238/work
+463 461 0:96 / /proc rw,nosuid,nodev,noexec,relatime - proc proc rw
+464 461 0:97 / /dev rw,nosuid - tmpfs tmpfs rw,size=65536k,mode=755
+465 464 0:98 / /dev/pts rw,nosuid,noexec,relatime - devpts devpts rw,gid=5,mode=620,ptmxmode=666
+466 461 0:99 / /sys rw,nosuid,nodev,noexec,relatime - sysfs sysfs rw
+467 466 0:25 / /sys/fs/cgroup rw,nosuid,nodev,noexec,relatime - cgroup2 cgroup rw
+468 464 0:94 / /dev/mqueue rw,nosuid,nodev,noexec,relatime - mqueue mqueue rw
+469 464 0:100 / /dev/shm rw,nosuid,nodev,noexec,relatime - tmpfs shm rw,size=65536k
+335 464 0:6 / /dev rw,relatime - devtmpfs devtmpfs rw,size=8114368k,nr_inodes=2028592,mode=755
+354 461 259:2 / /mnt/a rw,relatime - ext4 /dev/loop2p1 rw
+336 461 254:0 / /mnt/data rw,relatime - ext4 /dev/mapper/datavg-data rw
+337 461 254:1 / /mnt/x rw,relatime - xfs /dev/mapper/datavg-x rw,inode64,logbufs=8,logbsize=32k,noquota
+@@df
+Filesystem              1024-blocks      Used Available Capacity Mounted on
+overlay                  1055762868   9733108 992326288       1% /
+tmpfs                       8114368         0   8114368       0% /dev
+/dev/sdd                 1055762868   9733112 992326284       1% /etc/hosts
+/dev/loop2p1                 127440        24    116664       1% /mnt/a
+/dev/mapper/datavg-data      175392        24    161032       1% /mnt/data
+/dev/mapper/datavg-x         262144     21712    240432       9% /mnt/x
+@@fssize
+ext /dev/loop2p1 157286400
+ext /dev/mapper/datavg-data 209715200
+ext /dev/sdd 1099511627776
+xfs /mnt/x 4096 81920
+@@swaps
+/dev/sdc
+/dev/mapper/datavg-swap
+@@pvs
+/dev/loop2p2|/dev/loop2p2|datavg|729808896|109051904|734003200|1048576
+@@vgs
+  datavg|729808896|109051904|4194304|wz--n-
+@@lvs
+  data|datavg|209715200|-wi-ao----|linear|254|0
+  spare|datavg|41943040|-wi-a-----|linear|254|3
+  swap|datavg|33554432|-wi-ao----|linear|254|2
+  x|datavg|335544320|-wi-ao----|linear|254|1
+@@mdstat
+@@fstab
+UUID=3363405e-020a-4075-a3e1-96106cfba2ec /mnt/data ext4 defaults 0 2
+/dev/datavg/swap none swap sw 0 0
+@@tools
+growpart
+resize2fs
+xfs_growfs
+pvresize
+lvextend
+losetup
+@@end
