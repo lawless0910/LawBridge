@@ -11,20 +11,6 @@
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <defs>
-    <linearGradient id="lb-bg" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#17324a"/>
-      <stop offset="1" stop-color="#0b1724"/>
-    </linearGradient>
-    <symbol id="lb-logo" viewBox="0 0 64 64">
-      <rect x="1.92" y="1.92" width="60.16" height="60.16" rx="12.8" fill="url(#lb-bg)"/>
-      <g stroke="#2fd3be" stroke-width="2.24" opacity=".85">
-        <line x1="24.32" y1="22.3" x2="24.32" y2="42.24"/>
-        <line x1="32" y1="20.5" x2="32" y2="42.24"/>
-        <line x1="39.68" y1="22.3" x2="39.68" y2="42.24"/>
-      </g>
-      <path d="M12.8 42.24 A19.2 21.76 0 0 1 51.2 42.24" fill="none" stroke="#2fd3be" stroke-width="5.12"/>
-      <line x1="10.24" y1="42.24" x2="53.76" y2="42.24" stroke="#e8eef2" stroke-width="4.8" stroke-linecap="round"/>
-    </symbol>
     <symbol id="i-server" viewBox="0 0 16 16"><rect x="2" y="2.5" width="12" height="4.5" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.3"/><rect x="2" y="9" width="12" height="4.5" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="4.6" cy="4.75" r=".8" fill="currentColor"/><circle cx="4.6" cy="11.25" r=".8" fill="currentColor"/></symbol>
     <symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" fill="none"/></symbol>
     <symbol id="i-arrow" viewBox="0 0 16 16"><path d="M3 8h9M8.5 4l4 4-4 4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none"/></symbol>
@@ -65,7 +51,7 @@
 <div class="app" id="app">
   <aside class="sidebar" id="sidebar" aria-label="Server">
     <header class="brand">
-      <svg class="brand-logo" aria-hidden="true"><use href="#lb-logo"/></svg>
+      <img class="brand-logo" src="icon.png" alt="">
       <span class="brand-name">LawOps</span>
       <span class="brand-version" id="version"></span>
     </header>
@@ -224,7 +210,7 @@
     <section class="stage" id="stage">
       <div class="welcome" id="welcome">
         <div class="welcome-inner">
-          <svg class="welcome-logo" aria-hidden="true"><use href="#lb-logo"/></svg>
+          <img class="welcome-logo" src="icon.png" alt="">
           <h1>Kết nối tới server</h1>
           <p class="muted">Nhập <span class="mono">user@host</span> hoặc chọn một server đã lưu. Mỗi phiên SSH mở trong một tab riêng.</p>
           <form class="welcome-form" id="welcome-form" autocomplete="off">

@@ -108,7 +108,7 @@ input[type=number]::-webkit-inner-spin-button { opacity: .4; }
   overflow: hidden;
 }
 .brand { display: flex; align-items: center; gap: 10px; padding: 14px 14px 12px; }
-.brand-logo { width: 26px; height: 26px; flex: none; }
+.brand-logo { width: 30px; height: 30px; flex: none; }
 .brand-name { font-size: 15px; font-weight: 650; letter-spacing: .01em; }
 .brand-version { margin-left: auto; font: 11px var(--font-mono); color: var(--text-3); }
 
@@ -207,7 +207,7 @@ input[type=number]::-webkit-inner-spin-button { opacity: .4; }
 /* minmax(0, 1fr): long unbreakable content (a key file name) must not widen the column past the window */
 .welcome { position: absolute; inset: 0; overflow-y: auto; display: grid; grid-template-columns: minmax(0, 1fr); place-items: center; padding: 32px 24px; background: var(--term-bg); }
 .welcome-inner { width: min(560px, 100%); text-align: center; }
-.welcome-logo { width: 64px; height: 64px; }
+.welcome-logo { width: 88px; height: 88px; }
 .welcome h1 { margin: 14px 0 6px; font-size: 22px; font-weight: 650; }
 .welcome-form { display: flex; gap: 8px; margin: 22px 0 0; }
 .recent { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px; margin: 22px 0 0; text-align: left; }
