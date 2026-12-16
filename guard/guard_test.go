@@ -21,13 +21,13 @@ func TestEmbeddedFiles(t *testing.T) {
 		if len(b) == 0 {
 			t.Errorf("%s is empty", name)
 		}
-		// A checkout with CRLF line ends would break bash on the server.
+		// A checkout with CRLF line ends would break the shell on the server.
 		if bytes.Contains(b, []byte("\r")) {
 			t.Errorf("%s contains CR; check .gitattributes", name)
 		}
 	}
-	if !bytes.HasPrefix(Script(), []byte("#!/bin/bash\n")) {
-		t.Error("proxy-guard must start with #!/bin/bash")
+	if !bytes.HasPrefix(Script(), []byte("#!/bin/sh\n")) {
+		t.Error("proxy-guard must start with #!/bin/sh (Alpine has no bash)")
 	}
 	if got := SHA256(); len(got) != 64 || strings.Trim(got, "0123456789abcdef") != "" {
 		t.Errorf("SHA256() = %q", got)
@@ -40,9 +40,9 @@ func TestEmbeddedFiles(t *testing.T) {
 	}
 }
 
-// bash finds a bash to run the guard's shell tests: Git Bash on Windows
-// (System32\bash.exe would start WSL instead), bash from PATH elsewhere.
-func bash(t *testing.T) string {
+// shell finds a POSIX sh to run the guard's shell tests: Git Bash on
+// Windows (System32\bash.exe would start WSL instead), sh from PATH elsewhere.
+func shell(t *testing.T) string {
 	t.Helper()
 	if runtime.GOOS == "windows" {
 		for _, p := range []string{
@@ -55,15 +55,15 @@ func bash(t *testing.T) string {
 		}
 		t.Skip("Git Bash not found")
 	}
-	p, err := exec.LookPath("bash")
+	p, err := exec.LookPath("sh")
 	if err != nil {
-		t.Skip("bash not found")
+		t.Skip("sh not found")
 	}
 	return p
 }
 
 func TestHandshakeShellTests(t *testing.T) {
-	cmd := exec.Command(bash(t), "tests/handshake_test.sh")
+	cmd := exec.Command(shell(t), "tests/handshake_test.sh")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("guard/tests/handshake_test.sh failed: %v\n%s", err, out)
@@ -74,7 +74,7 @@ func TestHandshakeShellTests(t *testing.T) {
 }
 
 func TestModuleShellTests(t *testing.T) {
-	cmd := exec.Command(bash(t), "tests/modules_test.sh")
+	cmd := exec.Command(shell(t), "tests/modules_test.sh")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("guard/tests/modules_test.sh failed: %v\n%s", err, out)

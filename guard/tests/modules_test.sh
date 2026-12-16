@@ -1,12 +1,14 @@
-#!/bin/bash
+#!/bin/sh
 # Tests the guard's file editing for the dnf, yum and podman modules (spec
-# 8.5, 8.6): marked blocks in INI files and repo host discovery. Needs only
-# bash and awk:
-#   bash guard/tests/modules_test.sh
+# 8.5, 8.6): marked blocks in INI files, repo host discovery, removing a
+# block from a file without a final line end, and the forward check.
+# Needs only a POSIX sh and awk:
+#   sh guard/tests/modules_test.sh
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
+set -- __lib
 # shellcheck source=../proxy-guard
-source "$here/../proxy-guard"
+. "$here/../proxy-guard"
 set +e
 
 fails=0
@@ -22,7 +24,7 @@ fail() {
 }
 # same NAME GOT WANT
 same() {
-	if [[ $2 == "$3" ]]; then ok "$1"; else fail "$1" "got:" "$2" "want:" "$3"; fi
+	if [ "$2" = "$3" ]; then ok "$1"; else fail "$1" "got:" "$2" "want:" "$3"; fi
 }
 
 sid=0123456789abcdef
@@ -34,9 +36,8 @@ proxy_password=AbCdEfGhIjKlMnOpQrStUvWxYz012345
 dnf='# dnf.conf
 [main]
 gpgcheck=1
-installonly_limit=3
-'
-got=$(ini_add_block "$sid" main "$body" <<<"$dnf")
+installonly_limit=3'
+got=$(printf '%s\n' "$dnf" | ini_add_block "$sid" main "$body")
 same "block goes right after [main]" "$got" "# dnf.conf
 [main]
 # BEGIN proxy-guard $sid
@@ -46,11 +47,10 @@ proxy_password=AbCdEfGhIjKlMnOpQrStUvWxYz012345
 # END proxy-guard $sid
 gpgcheck=1
 installonly_limit=3"
-same "removing it gives the file back" "$(ini_del_block "$sid" <<<"$got")" "${dnf%$'\n'}"
-same "another session's block stays" "$(ini_del_block fedcba9876543210 <<<"$got")" "$got"
+same "removing it gives the file back" "$(printf '%s\n' "$got" | ini_del_block "$sid")" "$dnf"
+same "another session's block stays" "$(printf '%s\n' "$got" | ini_del_block fedcba9876543210)" "$got"
 
-got=$(ini_add_block "$sid" main "$body" <<<"[other]
-a=1")
+got=$(printf '[other]\na=1\n' | ini_add_block "$sid" main "$body")
 same "a file without [main] gets one inside the block" "$got" "[other]
 a=1
 # BEGIN proxy-guard $sid
@@ -59,18 +59,18 @@ proxy=http://127.0.0.1:34567
 proxy_username=proxy
 proxy_password=AbCdEfGhIjKlMnOpQrStUvWxYz012345
 # END proxy-guard $sid"
-same "...and loses it again" "$(ini_del_block "$sid" <<<"$got")" "[other]
+same "...and loses it again" "$(printf '%s\n' "$got" | ini_del_block "$sid")" "[other]
 a=1"
 
-got=$(ini_add_block "$sid" "base internal" 'proxy=
-' <<<"  [base]
+got=$(printf '%s\n' "  [base]
 baseurl=https://example.org/
 [internal]
 baseurl=http://repo/
 [updates]
 baseurl=https://example.org/u
 [internal]
-x=1")
+x=1" | ini_add_block "$sid" "base internal" 'proxy=
+')
 same "repo sections, headers with spaces, first of a repeated name" "$got" "  [base]
 # BEGIN proxy-guard $sid
 proxy=
@@ -86,8 +86,8 @@ baseurl=https://example.org/u
 [internal]
 x=1"
 
-same "backslashes in the body stay as they are" "$(ini_add_block "$sid" main 'a=\t\n\\
-' <<<'[main]' | sed -n 3p)" 'a=\t\n\\'
+same "backslashes in the body stay as they are" "$(printf '[main]\n' | ini_add_block "$sid" main 'a=\t\n\\
+' | sed -n 3p)" 'a=\t\n\\'
 
 printf '[main]\n# BEGIN proxy-guard %s\nproxy=x\n' "$sid" >"$tmp/open"
 if ini_del_block "$sid" <"$tmp/open" >/dev/null; then
@@ -130,7 +130,7 @@ EOF
 printf '[x]\nbaseurl=file:///srv/repo\n' >"$tmp/repos/b.repo"
 ln -s "$tmp/repos/a.repo" "$tmp/repos/link.repo" 2>/dev/null
 # Git Bash copies instead of linking unless told otherwise.
-[[ -L $tmp/repos/link.repo ]] || rm -f "$tmp/repos/link.repo"
+[ -L "$tmp/repos/link.repo" ] || rm -f "$tmp/repos/link.repo"
 got=$(repo_section_hosts "$tmp/repos" | sed "s#$tmp/repos/##")
 same "repo hosts: mirrorlist, multi-line baseurl, metalink; no comments, files or links" "$got" "a.repo	baseos	mirrors.rockylinux.org
 a.repo	local	repo.lan
@@ -143,6 +143,26 @@ same "internal hosts (no DNS needed)" "$(printf '%s\n' repo 10.1.2.3 192.168.1.5
 192.168.1.5
 repo"
 
+# apk repositories and zypper repos feed no_proxy.
+printf '%s\n' '#http://old.lan/alpine' 'https://dl-cdn.alpinelinux.org/alpine/v3.20/main' 'http://10.0.0.5/alpine/v3.20/community' >"$tmp/repositories"
+APK_REPOS=$tmp/repositories ZYPP_REPO_DIR=$tmp/repos WANT='shell apk'
+same "apk repository hosts, comments skipped" "$(env_repo_hosts)" "dl-cdn.alpinelinux.org
+10.0.0.5"
+WANT='shell zypper'
+same "zypper repo hosts" "$(env_repo_hosts | sort -u | tr '\n' ' ')" "10.1.2.3 mirror.example.com mirrors.fedoraproject.org mirrors.rockylinux.org repo.lan "
+
+# block_remove puts back a file that had no final line end.
+SID=$sid
+printf '[main]\ngpgcheck=1' >"$tmp/noeol.conf"
+orig=$(sha_of "$tmp/noeol.conf")
+ini_add_block "$sid" main "$body" <"$tmp/noeol.conf" >"$tmp/noeol.new"
+mv "$tmp/noeol.new" "$tmp/noeol.conf"
+block_remove dnf "$sid" "$tmp/noeol.conf" "$orig" 2>/dev/null
+same "a file without a final line end comes back byte for byte" "$(sha_of "$tmp/noeol.conf")" "$orig"
+
+# Values that must not be read as octal or break arithmetic.
+same "dec strips leading zeros" "$(dec 00090) $(dec 0) $(dec 000)" "90 0 0"
+
 echo
 echo "$fails failed"
-((fails == 0))
+[ "$fails" = 0 ]
