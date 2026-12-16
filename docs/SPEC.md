@@ -497,7 +497,12 @@ session|module|action|path|orig_mode|written_sha256|backup_path
 - systemd 219 → chạy legacy mode.
 - Dùng yum; OpenSSH 7.4.
 - sudoers có thể bật `requiretty` (đã xử lý bằng `!requiretty` cho guard).
-- Thường dùng iptables thay vì nft.
+- Thường dùng iptables thay vì nft. nft của EL7 là 0.8: không đọc rule từ stdin (guard luôn ghi rule ra file `/run/proxy-guard/nft.rules` rồi `nft -f`), và khi có iptables kèm module owner thì guard chọn iptables thay cho nft cũ hơn 0.9.
+
+**Oracle Linux (7, 8, 9)**
+- os-release: `ID="ol"`, `ID_LIKE="fedora"`; profile `ol` (yum.oracle.com). OL7 dùng yum, OL8/9 dùng dnf; OL8 có systemd 239 nên chạy systemd mode, OL7 chạy legacy mode (đã kiểm chứng trong container OL7.9, 8.10, 9.9, cả hai mode).
+- Repo viết `baseurl=https://yum$ociregion.$ocidomain/...`: ngoài Oracle Cloud là `yum.oracle.com`. Trên máy OCI, host là `yum.<region>.oci.oraclecloud.com`, không nằm trong profile mặc định (không thêm `*.oci.oraclecloud.com` vì quá rộng): thêm đúng host đó vào config.
+- Cấu hình mạng: OL8/9 dùng NetworkManager, OL7 dùng network-scripts (ifcfg); nhận diện theo công cụ có trên máy, không theo ID distro.
 
 **SUSE / openSUSE**
 - zypper (libzypp/curl) dùng `http_proxy` từ môi trường khi `/etc/sysconfig/proxy` để `PROXY_ENABLED="no"` (đã kiểm chứng trên Leap 15.6).

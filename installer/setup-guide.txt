@@ -280,9 +280,12 @@ này (hoặc riêng file .exe) sang máy cần dùng rồi làm theo các bướ
     biến proxy cho curl, wget...; shell đang mở thì chạy:
         . /etc/profile.d/zz-proxy.sh
   - Chỉ đi được tới các domain được phép. Mặc định đó là kho gói của distro
-    (Ubuntu, Debian, Devuan, RHEL và các bản tương tự, Fedora, openSUSE,
-    SLES, Alpine), theo distro của server. Muốn thêm domain, sửa file
+    (Ubuntu, Debian, Devuan, RHEL, Oracle Linux, Rocky, Alma, CentOS,
+    Fedora, openSUSE, SLES, Alpine), theo distro của server. Muốn thêm domain, sửa file
     config.yaml trong thư mục dữ liệu (mục 12).
+  - Oracle Linux chạy trên Oracle Cloud (OCI) lấy gói từ máy chủ yum của
+    vùng đó (dạng yum.<vùng>.oci.oraclecloud.com), không phải yum.oracle.com:
+    thêm đúng tên đó vào profile "ol" trong config.yaml.
   - Tắt: bấm lại nút đó. Internet cũng tự tắt khi bạn đóng tab, khi mất
     kết nối, khi thoát app, sau 30 phút không dùng hoặc sau 8 giờ.
   - Khi tắt, server trở về đúng như trước khi bật: file cấu hình proxy và
