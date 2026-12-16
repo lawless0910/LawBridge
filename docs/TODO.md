@@ -24,10 +24,25 @@ Deferred work. Spec §0: every postponed NÊN item is recorded here.
 - Installer: the all-users mode (Program Files, UAC) has not been tested end to
   end. Per-user install, update over an existing install, uninstall, and the
   running-app check were tested.
-- A zip of the portable folder for releases. GitHub Releases hold files, not
-  folders.
 - Settings UI (font, scrollback, theme).
 - Desktop builds for macOS and Linux: Wails needs cgo on those platforms.
+- Tool windows outside the app frame (postponed by the owner, 2026-12-16;
+  chosen design: a "pop out" button per tool window). Tried in the real app:
+  `window.open('', name, 'popup,…')` opens a real Windows window (Wails v2
+  does not handle NewWindowRequested, so WebView2 makes its default popup),
+  same-origin with the app, so the main page can move the tool's `<dialog>`
+  into it and keep driving it; Go calls from buttons in the popup work.
+  To do: copy the CSS as text (the popup's requests to wails.localhost are
+  not served) and clone the SVG sprite; make `$()` also search popped-out
+  documents; move the tool's sub-dialogs (net-review, fw-review, disk-grow,
+  users-create/pw/del) with it and show confirm/input/toast in the focused
+  window; Esc and context menu handlers on the popup document; on the
+  popup's pagehide close the tool, or bring it back into the app if its
+  cancel guard says it is busy; a "dock back" button. Limits: Edge popup
+  chrome (light title bar, read-only "about:blank" address bar), and the
+  main page's timers are throttled while the app window is minimised. Real
+  native windows would need Wails v3 (3.1.0 is stable) and a per-window
+  page for tools: a large migration.
 
 ## Internet uplink (spec M1 and later)
 
