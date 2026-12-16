@@ -53,6 +53,7 @@ type Host struct {
 
 // Exec is the sshtest exec handler.
 func (h *Host) Exec(e *sshtest.Exec) uint32 {
+	e.Command = unwrapElevate(e.Command)
 	cmd := e.Command
 	switch {
 	case cmd == "sh -s":
@@ -291,4 +292,16 @@ func (h *Host) sweep(e *sshtest.Exec) uint32 {
 	h.Leftovers = nil
 	io.WriteString(e.Stdout, "SWEPT ok\n")
 	return 0
+}
+
+// unwrapElevate turns the app's sudo-or-doas wrapper back into its sudo
+// command, which is what this fake understands.
+func unwrapElevate(cmd string) string {
+	const pre = "sh -c 'if command -v sudo >/dev/null 2>&1; then exec "
+	rest, ok := strings.CutPrefix(cmd, pre)
+	if !ok {
+		return cmd
+	}
+	s, _, _ := strings.Cut(rest, "; else exec doas ")
+	return s
 }

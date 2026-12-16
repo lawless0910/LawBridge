@@ -38,6 +38,7 @@ type fakeHost struct {
 const stage = "/tmp/proxy.AbCd1234"
 
 func (h *fakeHost) exec(e *sshtest.Exec) uint32 {
+	e.Command = unwrapElevate(e.Command)
 	h.mu.Lock()
 	h.ran = append(h.ran, e.Command)
 	h.mu.Unlock()
@@ -351,5 +352,36 @@ func TestStatusAndSweep(t *testing.T) {
 	err = Sweep(ctx, hostClient(t, &fakeHost{guardRC: 1, guardStderr: "sudo: a password is required\n"}))
 	if !errors.Is(err, ErrNotInstalled) {
 		t.Errorf("sweep without sudoers: %v", err)
+	}
+}
+
+// unwrapElevate turns the sudo-or-doas wrapper back into its sudo command.
+func unwrapElevate(cmd string) string {
+	const pre = "sh -c 'if command -v sudo >/dev/null 2>&1; then exec "
+	rest, ok := strings.CutPrefix(cmd, pre)
+	if !ok {
+		return cmd
+	}
+	s, _, _ := strings.Cut(rest, "; else exec doas ")
+	return s
+}
+
+func TestGuardCommand(t *testing.T) {
+	want := "sh -c 'if command -v sudo >/dev/null 2>&1; then exec sudo -n " + guard.Path +
+		" status; else exec doas -n " + guard.Path + " status; fi'"
+	if got := GuardCommand("status"); got != want {
+		t.Errorf("GuardCommand(status) = %q\nwant %q", got, want)
+	}
+	if got := unwrapElevate(StartCommand); got != "sudo -n "+guard.Path+" start" {
+		t.Errorf("unwrap(StartCommand) = %q", got)
+	}
+	if !doasPromptRE.MatchString("doas (tester@alpine) password: ") {
+		t.Error("doas prompt not recognised")
+	}
+	if !(&SudoError{Output: "doas: Authentication failed"}).BadPassword() {
+		t.Error("doas wrong password not recognised")
+	}
+	if !(&SudoError{Output: "doas: Operation not permitted"}).NotSudoer() {
+		t.Error("doas without a rule not recognised")
 	}
 }

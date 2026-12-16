@@ -53,8 +53,22 @@ const (
 )
 
 // StartCommand runs the guard on the server. -n: never ask for a password;
-// a missing sudoers rule fails at once instead.
-var StartCommand = "sudo -n " + guard.Path + " start"
+// a missing sudoers (doas) rule fails at once instead.
+var StartCommand = GuardCommand("start")
+
+// GuardCommand runs "proxy-guard SUB" as root without a password: through
+// sudo, or doas on servers without sudo (Alpine). Wrapped in sh -c so the
+// login shell may be any shell. install.sh picks the tool the same way.
+func GuardCommand(sub string) string {
+	return elevate("-n "+guard.Path+" "+sub, "-n "+guard.Path+" "+sub)
+}
+
+// elevate is sudo SUDOARGS, or doas DOASARGS where there is no sudo. The
+// arguments must not hold single quotes.
+func elevate(sudoArgs, doasArgs string) string {
+	return "sh -c 'if command -v sudo >/dev/null 2>&1; then exec sudo " + sudoArgs +
+		"; else exec doas " + doasArgs + "; fi'"
+}
 
 // Options configures Start. Host and Policy are required.
 type Options struct {
@@ -609,7 +623,7 @@ func clientIP(a net.Addr) string {
 	return "0.0.0.0"
 }
 
-var modules = []string{"shell", "apt", "dnf", "yum", "podman", "docker", "containerd"}
+var modules = []string{"shell", "apt", "dnf", "yum", "zypper", "apk", "podman", "docker", "containerd"}
 
 func validModule(m string) bool {
 	for _, k := range modules {

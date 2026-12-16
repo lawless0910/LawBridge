@@ -39,7 +39,14 @@ echo "STAT $(stat -c '%U:%G:%a:%F' "$g" 2>/dev/null)"
 for d in /usr/local/sbin /usr/local /usr; do echo "DIR $d $(stat -L -c '%U:%G:%a' "$d" 2>/dev/null)"; done
 echo "SHA $(sha256sum "$g" 2>/dev/null | cut -d' ' -f1)"
 [ -e ` + guard.OldPath + ` ] && echo "OLD yes"
-if sudo -n -l "$g" start >/dev/null 2>&1; then echo "SUDO yes"; else echo "SUDO no"; fi
+# sudo, or doas where there is no sudo (install.sh picks the same way).
+if command -v sudo >/dev/null 2>&1; then
+	if sudo -n -l "$g" start >/dev/null 2>&1; then echo "SUDO yes"; else echo "SUDO no"; fi
+elif command -v doas >/dev/null 2>&1 && doas -n "$g" status >/dev/null 2>&1; then
+	echo "SUDO yes"
+else
+	echo "SUDO no"
+fi
 echo "OS-RELEASE"
 cat /etc/os-release 2>/dev/null
 `
@@ -127,8 +134,8 @@ func (e *SudoError) NotSudoer() bool {
 // BadPassword reports whether sudo gave up after wrong passwords.
 func (e *SudoError) BadPassword() bool {
 	// sudo: "3 incorrect password attempts"; sudo-rs: "maximum 3 incorrect
-	// authentication attempts".
-	return containsAny(e.Output, []string{"incorrect password", "incorrect authentication"})
+	// authentication attempts"; doas: "Authentication failed".
+	return containsAny(e.Output, []string{"incorrect password", "incorrect authentication", "authentication failed"})
 }
 
 // What sudo and sudo-rs (Ubuntu 25.10 and later) print, in lower case.
@@ -139,12 +146,15 @@ var (
 		"may not run",            // "Sorry, user u may not run sudo on h."
 		"not allowed to",         // "Sorry, user u is not allowed to execute ..."
 		"afraid i can't do that", // sudo-rs: "I'm sorry u. I'm afraid I can't do that"
+		"doas: operation not permitted",
 	}
 	// sudoNRefusals: "sudo -n" could not run the guard without a password,
 	// so the sudoers rule or the guard itself is missing.
 	sudoNRefusals = append([]string{
 		"password is required",                   // sudo
 		"interactive authentication is required", // sudo-rs
+		"authentication required",                // doas -n
+		"operation not permitted",                // doas: no rule
 		"command not found",
 	}, notSudoer...)
 )
@@ -218,6 +228,10 @@ func withStage(ctx context.Context, c Conn, files map[string][]byte, f func(stag
 	return f(stage)
 }
 
+// doasPromptRE is the password prompt of doas, which cannot be told to
+// print another: "doas (user@host) password: ".
+var doasPromptRE = regexp.MustCompile(`doas \([^)\s]*\) password: `)
+
 // SudoPrompt is the prompt sudo is told to print, so the app knows when to
 // send the password. Plain characters only: it passes through the login
 // shell unquoted.
@@ -243,7 +257,7 @@ func runSudo(ctx context.Context, c Conn, cmd, okMark, errMark string, password 
 	if err != nil {
 		return err
 	}
-	if err := sess.Start("sudo -p " + SudoPrompt + " " + cmd); err != nil {
+	if err := sess.Start(elevate("-p "+SudoPrompt+" "+cmd, cmd)); err != nil {
 		return err
 	}
 	chunks := make(chan []byte, 16)
@@ -273,7 +287,7 @@ func runSudo(ctx context.Context, c Conn, cmd, okMark, errMark string, password 
 				out = out[len(out)-(64<<10):]
 			}
 			text := string(out)
-			if n := strings.Count(text, SudoPrompt); n > asked {
+			if n := strings.Count(text, SudoPrompt) + len(doasPromptRE.FindAllString(text, -1)); n > asked {
 				asked = n
 				pw, ok := password(asked > 1)
 				if !ok {
@@ -348,7 +362,7 @@ type Status struct {
 
 // GuardStatus asks the guard whether a session runs and what is left over.
 func GuardStatus(ctx context.Context, c Conn) (Status, error) {
-	out, err := run(ctx, c, "sudo -n "+guard.Path+" status", nil)
+	out, err := run(ctx, c, GuardCommand("status"), nil)
 	if err != nil {
 		return Status{}, sudoNError(err)
 	}
@@ -372,7 +386,7 @@ func GuardStatus(ctx context.Context, c Conn) (Status, error) {
 // Sweep reverts whatever earlier sessions left on the server. It refuses
 // while a session runs.
 func Sweep(ctx context.Context, c Conn) error {
-	out, err := run(ctx, c, "sudo -n "+guard.Path+" sweep", nil)
+	out, err := run(ctx, c, GuardCommand("sweep"), nil)
 	if strings.Contains(out, "SWEPT ok") {
 		return nil
 	}
