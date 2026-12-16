@@ -38,6 +38,7 @@
   }
 
   const clamp = (n, lo, hi) => Math.max(lo, Math.min(hi, n));
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
   // Wails rejects a call with the Go error's text.
   function errText(e) {
@@ -546,7 +547,7 @@
     updateStatus();
     requestAnimationFrame(() => {
       fitTab(tab);
-      if (S.active === id && !document.querySelector('dialog[open]')) tab.term.focus();
+      if (S.active === id && !modalOpen()) tab.term.focus();
     });
   }
 
@@ -561,6 +562,7 @@
     S.tabs.delete(id);
     S.order.splice(idx, 1);
     S.closed.add(id);
+    closeTabWins(id);
     S.early.delete(id);
     S.prompts = S.prompts.filter((p) => p.tab_id !== id);
     clearTimeout(tab.ackTimer);
@@ -1090,6 +1092,197 @@
     d.returnValue = 'cancel';
     d.showModal();
     return closed(d).then((rv) => rv === 'ok');
+  }
+
+  // ----------------------------------------------------------- tool windows
+  // Tools open as floating windows (non-modal dialogs), several at once,
+  // with the terminals still usable behind them: drag one by its title
+  // bar, resize it from its corner, click it to bring it to the front,
+  // minimise it to the dock in the status bar. Each tool has one window,
+  // opened for one tab's server (data-tab; the run tool for none).
+  const TOOL_WINS = {
+    'health-dialog': 'Tổng quan', 'svc-dialog': 'Service & log', 'net-dialog': 'Cấu hình mạng',
+    'nc-dialog': 'Kiểm tra mạng', 'run-dialog': 'Chạy lệnh', 'disk-dialog': 'Ổ đĩa & LVM',
+    'time-dialog': 'Tên máy & giờ', 'tun-dialog': 'SSH tunnel', 'fw-dialog': 'Tường lửa',
+    'users-dialog': 'User & SSH key',
+  };
+  // Tools whose cancel handler asks about unsaved work itself: switching
+  // them to another server is confirmed here instead.
+  const WIN_ASKS = new Set(['net-dialog', 'run-dialog']);
+  const WIN = { z: 20, placed: 0 };
+  const isToolWin = (d) => Object.prototype.hasOwnProperty.call(TOOL_WINS, d.id);
+  const openWins = () => Object.keys(TOOL_WINS).map($).filter((d) => d.open);
+  const modalOpen = () => !!document.querySelector('dialog:modal');
+
+  // showToolWin shows tool window d (in place of showModal), for the
+  // active tab, and brings it to the front.
+  function showToolWin(d) {
+    d.dataset.tab = d.id === 'run-dialog' ? '' : (S.active || '');
+    if (!d.open) {
+      d.show();
+      placeWin(d);
+    }
+    raiseWin(d);
+  }
+
+  // placeWin puts a window where it was last time, or else in the middle,
+  // a little lower and to the right of the previous one; always on screen.
+  function placeWin(d) {
+    const r = d.getBoundingClientRect();
+    let x = Number(d.dataset.x);
+    let y = Number(d.dataset.y);
+    if (!d.dataset.x) {
+      const step = (WIN.placed++ % 6) * 28;
+      x = Math.max(8, (innerWidth - r.width) / 2) + step;
+      y = Math.max(8, (innerHeight - r.height) / 2) + step;
+    }
+    moveWin(d, x, y);
+  }
+
+  function moveWin(d, x, y) {
+    const r = d.getBoundingClientRect();
+    x = clamp(x, 120 - r.width, innerWidth - 120);
+    y = clamp(y, 0, innerHeight - 48);
+    d.style.left = x + 'px';
+    d.style.top = y + 'px';
+    d.dataset.x = String(x);
+    d.dataset.y = String(y);
+  }
+
+  function raiseWin(d) {
+    d.classList.remove('min');
+    if (d.style.zIndex !== String(WIN.z)) d.style.zIndex = String(++WIN.z);
+    renderDock();
+  }
+
+  const topWin = () => openWins().filter((d) => !d.classList.contains('min'))
+    .sort((a, b) => Number(b.style.zIndex) - Number(a.style.zIndex))[0];
+
+  function minimiseWin(d) {
+    d.classList.add('min');
+    if (d.contains(document.activeElement)) {
+      const tab = S.tabs.get(S.active);
+      if (tab) tab.term.focus();
+    }
+    renderDock();
+  }
+
+  // closeWin closes a tool window the way Esc would: its cancel handler
+  // may keep it open (work in progress) or ask first.
+  function closeWin(d) {
+    const ev = new Event('cancel', { cancelable: true });
+    d.dispatchEvent(ev);
+    if (!ev.defaultPrevented) d.close('close');
+  }
+
+  function renderDock() {
+    const wins = openWins();
+    const top = topWin();
+    $('tool-dock').replaceChildren(...wins.map((d) => {
+      const tab = d.dataset.tab ? S.tabs.get(d.dataset.tab) : null;
+      const min = d.classList.contains('min');
+      return h('button', {
+        class: 'dock-item' + (min ? ' min' : '') + (d === top ? ' top' : ''), type: 'button', 'data-win': d.id,
+        title: (min ? 'Mở lại ' : 'Thu nhỏ ') + TOOL_WINS[d.id] + (tab ? ' (' + tab.state.target + ')' : ''),
+        onclick: () => (d === topWin() ? minimiseWin(d) : raiseWin(d)),
+      }, h('span', { text: TOOL_WINS[d.id] }), tab ? h('span', { class: 'dock-tab', text: tab.state.title || tab.state.target }) : null);
+    }));
+  }
+
+  // openTool runs a tool's open function, unless its window is already
+  // open for this tab (then it comes to the front) or for another tab
+  // (then, once confirmed, it moves to this one). With again, an open
+  // window of this tab is opened afresh (to show something else).
+  async function openTool(id, open, again) {
+    const d = $(id);
+    if (d.open) {
+      const want = id === 'run-dialog' ? '' : (S.active || '');
+      if (d.dataset.tab === want && again) {
+        raiseWin(d);
+        await open();
+        return;
+      }
+      if (d.dataset.tab === want) {
+        raiseWin(d);
+        return;
+      }
+      const from = S.tabs.get(d.dataset.tab);
+      const to = S.tabs.get(want);
+      if (!isConnected(to)) return;
+      raiseWin(d);
+      const ok = await confirmDialog(TOOL_WINS[id] + ' đang mở',
+        `Cửa sổ ${TOOL_WINS[id]} đang mở cho ${from ? from.state.target : 'một server khác'}. Chuyển nó sang ${to.state.target}? Việc đang làm dở trong cửa sổ đó sẽ bị bỏ.`,
+        'Chuyển');
+      if (!ok || !d.open) {
+        if (!ok) return;
+      } else if (WIN_ASKS.has(id)) {
+        d.close('close');
+      } else {
+        closeWin(d);
+        if (d.open) {
+          toast(TOOL_WINS[id] + ' đang chạy dở, chưa chuyển được.', true);
+          return;
+        }
+      }
+      await sleep(0); // its close handlers (closed()) run first
+      if (S.active !== want) return;
+    }
+    await open();
+  }
+
+  // closeTabWins closes the tool windows of a tab that is going away.
+  function closeTabWins(id) {
+    for (const d of openWins()) if (d.dataset.tab === id) d.close('close');
+  }
+
+  function bindToolWins() {
+    for (const id of Object.keys(TOOL_WINS)) {
+      const d = $(id);
+      d.classList.add('tool-win');
+      const head = d.querySelector('.dialog-head');
+      const close = head.querySelector('button[value="close"]');
+      const min = h('button', { class: 'btn btn-ghost btn-square win-min', type: 'button', title: 'Thu nhỏ', 'aria-label': 'Thu nhỏ', onclick: () => minimiseWin(d) },
+        icon('i-minimise'));
+      head.insertBefore(min, close);
+      d.addEventListener('pointerdown', () => raiseWin(d), true);
+      d.addEventListener('focusin', () => { if (d.style.zIndex !== String(WIN.z)) raiseWin(d); });
+      head.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0 || e.target.closest('button, input, select, textarea, a')) return;
+        // From the position set, not the box drawn: the opening animation
+        // may still scale the box.
+        const dx = e.clientX - Number(d.dataset.x);
+        const dy = e.clientY - Number(d.dataset.y);
+        try { head.setPointerCapture(e.pointerId); } catch (_) { /* not a live pointer */ }
+        d.classList.add('dragging');
+        const move = (ev) => moveWin(d, ev.clientX - dx, ev.clientY - dy);
+        const up = () => {
+          d.classList.remove('dragging');
+          head.removeEventListener('pointermove', move);
+          head.removeEventListener('pointerup', up);
+          head.removeEventListener('pointercancel', up);
+        };
+        head.addEventListener('pointermove', move);
+        head.addEventListener('pointerup', up);
+        head.addEventListener('pointercancel', up);
+        e.preventDefault();
+      });
+      new MutationObserver(() => {
+        if (!d.open) {
+          d.classList.remove('min');
+          delete d.dataset.tab;
+        }
+        renderDock();
+      }).observe(d, { attributes: true, attributeFilter: ['open'] });
+    }
+    // Esc closes the tool window it was pressed in (not a terminal's key).
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape' || e.defaultPrevented || modalOpen() || !(e.target instanceof Element)) return;
+      const d = e.target.closest('dialog');
+      if (!d || !isToolWin(d) || !d.open) return;
+      e.preventDefault();
+      closeWin(d);
+    });
+    addEventListener('resize', () => { for (const d of openWins()) moveWin(d, Number(d.dataset.x), Number(d.dataset.y)); });
   }
 
   // ----------------------------------------------------------- file browser
@@ -1747,7 +1940,7 @@
     netStatus('');
     renderNet();
     d.returnValue = '';
-    d.showModal();
+    showToolWin(d);
     $('net-list').focus();
     closed(d).then(() => {
       if (N.tab === tab) N.tab = null;
@@ -2292,7 +2485,7 @@
     ncStatus('');
     const d = $('nc-dialog');
     d.returnValue = '';
-    d.showModal();
+    showToolWin(d);
     renderNetCheck();
     renderNcResults();
     focusNcField();
@@ -2455,7 +2648,7 @@
   }
 
   function bindNetCheck() {
-    $('tool-nc').addEventListener('click', openNetCheck);
+    $('tool-nc').addEventListener('click', () => openTool('nc-dialog', openNetCheck));
     $('nc-go').addEventListener('click', runNetCheck);
     $('nc-stop').addEventListener('click', () => { if (NC.id) api().RunStop(NC.id); ncStatus('Đang dừng…'); });
     for (const id of ['nc-host', 'nc-ports', 'nc-url']) {
@@ -2558,7 +2751,7 @@
     runStatus('');
     const d = $('run-dialog');
     d.returnValue = '';
-    d.showModal();
+    showToolWin(d);
     renderRunTargets();
     renderRunResults();
     $('run-script').focus();
@@ -2843,7 +3036,7 @@
     rt().EventsOn('run:out', (...a) => runEvent('out', ...a));
     rt().EventsOn('run:end', (...a) => runEvent('end', ...a));
     rt().EventsOn('run:done', (...a) => runEvent('done', ...a));
-    $('tool-run').addEventListener('click', openRun);
+    $('tool-run').addEventListener('click', () => openTool('run-dialog', openRun));
     $('run-go').addEventListener('click', startRun);
     $('run-stop').addEventListener('click', stopRun);
     $('run-save').addEventListener('click', saveScript);
@@ -2891,7 +3084,7 @@
     $('health-sub').textContent = tab.state.target;
     $('health-body').replaceChildren(h('div', { class: 'net-empty', text: 'Đang đọc…' }));
     d.returnValue = '';
-    d.showModal();
+    showToolWin(d);
     closed(d).then(() => {
       if (HL.tab !== tab) return;
       HL.tab = null;
@@ -2988,7 +3181,7 @@
     const failed = L(x.failed).map((u) => h('div', { class: 'hl-failed' },
       h('span', { class: 'mono', text: u.name }),
       h('span', { class: 'dim', text: u.description }),
-      h('button', { class: 'btn btn-ghost', type: 'button', 'data-unit': u.name, onclick: () => { $('health-dialog').close(); openSvc(u.name); } }, 'Xem service & log')));
+      h('button', { class: 'btn btn-ghost', type: 'button', 'data-unit': u.name, onclick: () => openTool('svc-dialog', () => openSvc(u.name), true) }, 'Xem service & log')));
 
     $('health-body').replaceChildren(h('div', { class: 'hl-inner' },
       warns.length
@@ -3052,7 +3245,7 @@
     renderSvcList();
     renderSvcMain();
     d.returnValue = '';
-    d.showModal();
+    showToolWin(d);
     $('svc-search').focus();
     closed(d).then(() => {
       if (SV.tab === tab) {
@@ -3406,14 +3599,14 @@
 
   function bindTools() {
     $('side-tab-tools').addEventListener('click', () => toggleTools(true));
-    $('tool-net').addEventListener('click', openNet);
-    $('tool-health').addEventListener('click', openHealth);
+    $('tool-net').addEventListener('click', () => openTool('net-dialog', openNet));
+    $('tool-health').addEventListener('click', () => openTool('health-dialog', openHealth));
     $('health-reload').addEventListener('click', loadHealth);
     $('health-auto').addEventListener('change', (e) => {
       clearTimeout(HL.timer);
       if (e.target.checked) loadHealth();
     });
-    $('tool-svc').addEventListener('click', () => openSvc(''));
+    $('tool-svc').addEventListener('click', () => openTool('svc-dialog', () => openSvc('')));
     $('svc-reload').addEventListener('click', loadSvcList);
     $('svc-search').addEventListener('input', (e) => { SV.find = e.target.value; renderSvcList(); });
     $('svc-filter').addEventListener('change', (e) => { SV.filter = e.target.value; renderSvcList(); });
@@ -3462,7 +3655,7 @@
     $('disk-main').replaceChildren(h('div', { class: 'net-empty', text: 'Đang đọc…' }));
     const d = $('disk-dialog');
     d.returnValue = '';
-    d.showModal();
+    showToolWin(d);
     $('disk-list').focus();
     closed(d).then(() => {
       if (DK.tab === tab) DK.tab = null;
@@ -3948,7 +4141,7 @@
   }
 
   function bindDisk() {
-    $('tool-disk').addEventListener('click', openDisk);
+    $('tool-disk').addEventListener('click', () => openTool('disk-dialog', openDisk));
     $('disk-reload').addEventListener('click', () => loadDisk());
     $('disk-scan').addEventListener('click', scanNewDisks);
     $('disk-grow-run').addEventListener('click', runGrow);
@@ -3978,7 +4171,7 @@
     $('time-body').replaceChildren(h('div', { class: 'net-empty', text: 'Đang đọc…' }));
     const d = $('time-dialog');
     d.returnValue = '';
-    d.showModal();
+    showToolWin(d);
     closed(d).then(() => {
       clearInterval(TM.timer);
       if (TM.tab === tab) TM.tab = null;
@@ -4189,7 +4382,7 @@
   }
 
   function bindTime() {
-    $('tool-time').addEventListener('click', openTime);
+    $('tool-time').addEventListener('click', () => openTool('time-dialog', openTime));
     $('time-reload').addEventListener('click', loadTime);
     $('time-dialog').addEventListener('cancel', (e) => { if (TM.busy) e.preventDefault(); });
   }
@@ -4261,7 +4454,7 @@
     renderTunKind();
     const d = $('tun-dialog');
     d.returnValue = '';
-    d.showModal();
+    showToolWin(d);
     clearInterval(TN.timer);
     TN.timer = setInterval(() => loadTun(true), 1500);
     closed(d).then(() => {
@@ -4432,8 +4625,8 @@
   }
 
   function bindTun() {
-    $('tool-tun').addEventListener('click', openTun);
-    $('status-tun').addEventListener('click', openTun);
+    $('tool-tun').addEventListener('click', () => openTool('tun-dialog', openTun));
+    $('status-tun').addEventListener('click', () => openTool('tun-dialog', openTun));
     $('tun-kind').addEventListener('change', renderTunKind);
     $('tun-start').addEventListener('click', newTun);
     $('tun-save').addEventListener('change', (e) => { $('tun-auto').disabled = !e.target.checked; if (!e.target.checked) $('tun-auto').checked = false; });
@@ -4471,7 +4664,7 @@
     $('fw-main').replaceChildren(h('div', { class: 'net-empty', text: 'Đang đọc…' }));
     const d = $('fw-dialog');
     d.returnValue = '';
-    d.showModal();
+    showToolWin(d);
     closed(d).then(() => {
       if (FW.tab === tab) FW.tab = null;
       clearTimeout(FW.timer);
@@ -4716,7 +4909,7 @@
   }
 
   function bindFirewall() {
-    $('tool-fw').addEventListener('click', openFirewall);
+    $('tool-fw').addEventListener('click', () => openTool('fw-dialog', openFirewall));
     $('fw-reload').addEventListener('click', () => loadFirewall());
     // A change waiting for "Giữ" stays in sight: closing would let it
     // roll back unseen.
@@ -4763,7 +4956,7 @@
     $('users-main').replaceChildren(h('div', { class: 'net-empty', text: 'Đang đọc…' }));
     const d = $('users-dialog');
     d.returnValue = '';
-    d.showModal();
+    showToolWin(d);
     $('users-find').focus();
     closed(d).then(() => {
       if (US.tab === tab) US.tab = null;
@@ -5060,7 +5253,7 @@
   }
 
   function bindUsers() {
-    $('tool-users').addEventListener('click', openUsers);
+    $('tool-users').addEventListener('click', () => openTool('users-dialog', openUsers));
     $('users-reload').addEventListener('click', loadUsers);
     $('users-new').addEventListener('click', openCreateUser);
     $('users-find').addEventListener('input', (e) => { US.find = e.target.value; renderUsersList(); });
@@ -5385,7 +5578,7 @@
       // so handled keys are skipped by defaultPrevented, not by target.
       if (e.defaultPrevented) return;
       if (e.target instanceof Element && e.target.closest('.xterm, .menu')) return;
-      if (document.querySelector('dialog[open]')) return;
+      if (modalOpen()) return; // tool windows leave the shortcuts on
       appShortcut(e);
     });
     window.addEventListener('blur', hideMenu);
@@ -5421,6 +5614,7 @@
     bindTun();
     bindFirewall();
     bindUsers();
+    bindToolWins();
     bindUpdate();
     toggleSidebar(pref('lb.sidebarHidden') === '1');
     renderTargetHistory();

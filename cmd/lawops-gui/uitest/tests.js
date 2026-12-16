@@ -623,10 +623,13 @@
 
     // A failed service leads to the services tool, at that service.
     body.querySelector('[data-unit="nginx.service"]').click();
-    await until(() => !$('health-dialog').open && $('svc-dialog').open && calls('SvcDetail').length === 1, 'services at nginx');
+    // The overview stays open beside it; the services window comes on top.
+    await until(() => $('health-dialog').open && $('svc-dialog').open && calls('SvcDetail').length === 1, 'services at nginx');
+    ok(Number($('svc-dialog').style.zIndex) > Number($('health-dialog').style.zIndex), 'services window in front');
     eq(calls('SvcDetail')[0].args, [id, 'nginx.service'], 'detail of the failed one');
     $('svc-dialog').close();
     await until(() => calls('SvcClose').length === 1, 'SvcClose');
+    $('health-dialog').close();
     $('side-tab-servers').click();
   });
 
@@ -1360,6 +1363,90 @@
     $('fw-dialog').close();
     await until(() => calls('FwClose').length === 1, 'FwClose');
     $('side-tab-servers').click();
+  });
+
+  test('tools open as floating windows, several at once: front, drag, minimise, Esc, move to another server, close with the tab', async () => {
+    const connectTo = async (target, title) => {
+      $('side-tab-servers').click();
+      $('quick-input').value = target;
+      $('quick-form').requestSubmit();
+      await until(() => calls('Connect').length && calls('Connect').at(-1).args[0].target === target, 'connect ' + target);
+      const id = T.lastTab;
+      T.emit('tab:state', { id, title, target, state: 'connected', internet: { state: '' } });
+      await sleep(10);
+      return id;
+    };
+    const tabBtn = (title) => [...$('tabs').children].find((t) => t.textContent.includes(title));
+    const a = await connectTo('ops@w1', 'w1');
+    const b = await connectTo('ops@w2', 'w2');
+    const z = (id) => Number($(id).style.zIndex);
+    const dock = () => [...$('tool-dock').children];
+    const nT = calls('TimeOpen').length;
+    const nU = calls('UsersOpen').length;
+
+    $('side-tab-tools').click();
+    $('tool-time').click();
+    await until(() => $('time-dialog').open && calls('TimeOpen').length === nT + 1, 'time window');
+    $('tool-users').click();
+    await until(() => $('users-dialog').open && calls('UsersOpen').length === nU + 1, 'users window');
+    ok($('time-dialog').open && !document.querySelector('dialog:modal'), 'both open, neither modal');
+    ok(z('users-dialog') > z('time-dialog'), 'the last opened in front');
+    eq(dock().map((x) => x.dataset.win), ['time-dialog', 'users-dialog'], 'dock');
+    ok(dock()[1].classList.contains('top') && dock()[1].textContent.includes('w2'), 'dock: front one marked, server named');
+
+    // A click brings a window to the front.
+    $('time-body').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+    ok(z('time-dialog') > z('users-dialog'), 'clicked one in front');
+
+    // Dragged by its title bar.
+    const head = $('time-dialog').querySelector('.dialog-head');
+    const r0 = { left: Number($('time-dialog').dataset.x), top: Number($('time-dialog').dataset.y) };
+    head.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, pointerId: 7, clientX: r0.left + 300, clientY: r0.top + 10 }));
+    head.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 7, clientX: r0.left + 260, clientY: r0.top + 50 }));
+    head.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 7 }));
+    const r1 = { left: parseFloat($('time-dialog').style.left), top: parseFloat($('time-dialog').style.top) };
+    eq([Math.round(r1.left - r0.left), Math.round(r1.top - r0.top)], [-40, 40], 'moved with the pointer');
+
+    // Minimised to the dock and back.
+    $('users-dialog').querySelector('.win-min').click();
+    ok($('users-dialog').open && $('users-dialog').classList.contains('min'), 'minimised, still open');
+    ok(dock()[1].classList.contains('min'), 'dock shows it minimised');
+    dock()[1].click();
+    ok(!$('users-dialog').classList.contains('min') && z('users-dialog') > z('time-dialog'), 'restored in front');
+
+    // The same tool again only comes to the front.
+    $('tool-time').click();
+    await sleep(20);
+    eq(calls('TimeOpen').length, nT + 1, 'not opened again');
+    ok(z('time-dialog') > z('users-dialog'), 'brought forward');
+
+    // Esc closes the window it is pressed in; the other stays.
+    const nUC = calls('UsersClose').length;
+    const nTC = calls('TimeClose').length;
+    key($('users-dialog').querySelector('input'), { key: 'Escape', code: 'Escape', keyCode: 27 });
+    await until(() => !$('users-dialog').open && calls('UsersClose').length === nUC + 1, 'Esc closed the users window');
+    ok($('time-dialog').open && calls('TimeClose').length === nTC, 'time window untouched');
+
+    // From another server's tab: asks, then moves the window there.
+    tabBtn('w1').click();
+    $('side-tab-tools').click();
+    $('tool-time').click();
+    await until(() => $('confirm-dialog').open, 'asks to move');
+    ok(/ops@w2.*ops@w1/.test($('confirm-message').textContent), 'names both servers: ' + $('confirm-message').textContent);
+    $('confirm-dialog').close('ok');
+    await until(() => calls('TimeOpen').length === nT + 2 && calls('TimeClose').length === nTC + 1, 'moved');
+    eq(calls('TimeClose').at(-1).args, [b], 'closed for w2');
+    eq(calls('TimeOpen').at(-1).args, [a], 'opened for w1');
+    eq($('time-dialog').dataset.tab, a, 'now for w1');
+
+    // Closing a tab closes its tool windows.
+    key(activeTerm().textarea, { key: 'W', code: 'KeyW', ctrlKey: true, shiftKey: true, keyCode: 87 });
+    await until(() => !$('time-dialog').open, 'closed with its tab');
+    eq(dock().length, 0, 'dock empty');
+    tabBtn('w2').click();
+    await sleep(10);
+    key(activeTerm().textarea, { key: 'W', code: 'KeyW', ctrlKey: true, shiftKey: true, keyCode: 87 });
+    await until(() => !tabBtn('w2'), 'w2 closed');
   });
 
   test('the version label checks for a newer release: portable opens the page, installed downloads and installs', async () => {
