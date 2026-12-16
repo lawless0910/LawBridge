@@ -80,15 +80,21 @@ func (s *Store) load() (document, error) {
 
 func (s *Store) write(doc document) error {
 	doc.Version = fileVersion
-	data, err := json.MarshalIndent(doc, "", "  ")
+	return writeJSON(s.path, doc)
+}
+
+// writeJSON replaces path with v as indented JSON, through a temporary
+// file so that a crash never leaves half a file.
+func writeJSON(path string, v any) error {
+	data, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
 		return err
 	}
-	dir := filepath.Dir(s.path)
+	dir := filepath.Dir(path)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	tmp, err := os.CreateTemp(dir, ".sessions-*.tmp")
+	tmp, err := os.CreateTemp(dir, "."+strings.TrimSuffix(filepath.Base(path), ".json")+"-*.tmp")
 	if err != nil {
 		return err
 	}
@@ -104,7 +110,7 @@ func (s *Store) write(doc document) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmp.Name(), s.path)
+	return os.Rename(tmp.Name(), path)
 }
 
 // List returns all sessions sorted by name.
