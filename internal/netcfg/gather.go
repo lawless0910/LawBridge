@@ -59,15 +59,19 @@ for d in /sys/class/net/*; do
   echo "$n ${s:--1} $w $p"
 done
 echo @@tools
-for c in netplan nmcli ifup ifreload networkctl; do command -v $c >/dev/null 2>&1 && echo $c; done
+for c in netplan nmcli ifup ifreload networkctl wicked; do command -v $c >/dev/null 2>&1 && echo $c; done
 systemctl is-active NetworkManager >/dev/null 2>&1 && echo nm-active
+[ -x /etc/sysconfig/network-scripts/ifup-eth ] && echo network-scripts
 systemctl is-active systemd-networkd >/dev/null 2>&1 && echo networkd-active
 v=$(networkctl --version 2>/dev/null | sed -n '1s/^systemd \([0-9][0-9]*\).*/\1/p'); [ -n "$v" ] && echo "systemd-$v"
 echo @@files
 for f in /etc/netplan/*.yaml /etc/netplan/*.yml /etc/network/interfaces /etc/network/interfaces.d/* \
   /etc/systemd/network/*.network /etc/systemd/network/*.netdev /run/systemd/network/*.network /run/systemd/network/*.netdev \
   /usr/local/lib/systemd/network/*.network /usr/local/lib/systemd/network/*.netdev /usr/lib/systemd/network/*.network \
-  /usr/lib/systemd/network/*.netdev /lib/systemd/network/*.network /lib/systemd/network/*.netdev; do
+  /usr/lib/systemd/network/*.netdev /lib/systemd/network/*.network /lib/systemd/network/*.netdev \
+  /etc/sysconfig/network-scripts/ifcfg-* /etc/sysconfig/network-scripts/route-* /etc/sysconfig/network-scripts/route6-* \
+  /etc/sysconfig/network /etc/sysconfig/network/ifcfg-* /etc/sysconfig/network/ifroute-* /etc/sysconfig/network/routes \
+  /etc/sysconfig/network/config; do
   [ -f "$f" ] || [ -L "$f" ] || continue
   echo "@file $(stat -c %a "$f") $f"
   b64 < "$f" 2>/dev/null; echo
@@ -96,6 +100,7 @@ type Snapshot struct {
 	conns     []nmConn
 	netplan   *netplanState
 	eni       *eniState
+	icSUSE    bool
 	sysPhys   map[string]bool
 	sysWifi   map[string]bool
 	sshClient string
@@ -244,6 +249,10 @@ func (s *Snapshot) load() error {
 		}
 		s.Info.Ifaces = eni.ifaces()
 		s.Info.Notes = append(s.Info.Notes, eni.notes...)
+	case s.Tools["network-scripts"] && s.Tools["ifup"]:
+		s.useIfcfg(false)
+	case s.Tools["wicked"]:
+		s.useIfcfg(true)
 	case s.Tools["netplan"]:
 		s.netplan = np
 		s.Info.Backend, s.Info.BackendName = Netplan, "netplan"
@@ -256,6 +265,17 @@ func (s *Snapshot) load() error {
 		s.Info.Ifaces = []Iface{}
 	}
 	return nil
+}
+
+func (s *Snapshot) useIfcfg(suse bool) {
+	ic := readIfcfg(s.Files, s.Info.Links, suse)
+	s.icSUSE = suse
+	s.Info.Backend, s.Info.BackendName = IfCfg, "network-scripts (ifcfg)"
+	if suse {
+		s.Info.BackendName = "wicked (ifcfg)"
+	}
+	s.Info.Ifaces = ic.ifaces()
+	s.Info.Notes = append(s.Info.Notes, ic.notes...)
 }
 
 func (s *Snapshot) useNetworkd() {

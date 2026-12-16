@@ -36,6 +36,7 @@ const (
 	NM       = "networkmanager"
 	IfUpDown = "ifupdown"
 	Networkd = "networkd"
+	IfCfg    = "ifcfg"
 )
 
 // Link is an interface as the kernel shows it now.
