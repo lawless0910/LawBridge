@@ -103,6 +103,7 @@ type State struct {
 	ufwVersion [2]int
 	ufwAdded   []string
 	nftChain   nftChain // the input chain in charge
+	nftTables  []string // "family table" of the tables changes may touch
 	nftRecent  bool
 	iptNft     bool // iptables is the nf_tables variant
 	ipt6       bool // ip6tables works

@@ -2,6 +2,7 @@ package firewall
 
 import (
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -127,6 +128,9 @@ func (s *State) parseNft(sec map[string][]string) view {
 		if by := managedBy(c.Name); by != "" {
 			s.addManaged(by, c.Family+" "+c.Table+" "+c.Name)
 			continue
+		}
+		if t := c.Family + " " + c.Table; !slices.Contains(s.nftTables, t) {
+			s.nftTables = append(s.nftTables, t)
 		}
 		dir := map[string]string{"input": "in", "output": "out", "forward": "fwd"}[c.Hook]
 		if !c.Base || dir == "" {
