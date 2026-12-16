@@ -1,0 +1,726 @@
+@@os
+ubuntu debian 
+@@tools
+ufw
+nft
+iptables
+ip6tables
+iptables-save
+ip6tables-save
+iptables-restore
+ip6tables-restore
+setsid
+@@init
+other
+@@ufwversion
+ufw 0.36.2
+@@ufwstatus
+Status: active
+Logging: on (low)
+Default: deny (incoming), allow (outgoing), deny (routed)
+New profiles: skip
+
+To                         Action      From
+--                         ------      ----
+Anywhere                   DENY IN     5.6.7.8                   
+22/tcp                     ALLOW IN    Anywhere                  
+8080/tcp                   ALLOW IN    10.0.0.0/8                 # web app
+Anywhere                   DENY IN     1.2.3.4                   
+8000:8100/udp              ALLOW IN    Anywhere                  
+443/tcp on eth0            ALLOW IN    Anywhere                  
+2222/tcp                   LIMIT IN    Anywhere                  
+22/tcp (v6)                ALLOW IN    Anywhere (v6)             
+8000:8100/udp (v6)         ALLOW IN    Anywhere (v6)             
+443/tcp (v6) on eth0       ALLOW IN    Anywhere (v6)             
+2222/tcp (v6)              LIMIT IN    Anywhere (v6)             
+Anywhere (v6)              ALLOW IN    2001:db8::/32             
+
+@@ufwadded
+Added user rules (see 'ufw status' for running firewall):
+ufw deny from 5.6.7.8
+ufw allow 22/tcp
+ufw allow from 10.0.0.0/8 to any port 8080 proto tcp comment 'web app'
+ufw deny from 1.2.3.4
+ufw allow 8000:8100/udp
+ufw allow in on eth0 to any port 443 proto tcp
+ufw limit 2222/tcp
+ufw allow from 2001:db8::/32
+@@ufwdefault
+DEFAULT_INPUT_POLICY="DROP"
+@@nftversion
+nftables v1.0.9 (Old Doc Yak #3)
+@@nft
+# Warning: table ip filter is managed by iptables-nft, do not touch!
+table ip filter { # handle 1
+	chain ufw-before-logging-input { # handle 22
+	}
+
+	chain ufw-before-logging-output { # handle 23
+	}
+
+	chain ufw-before-logging-forward { # handle 24
+	}
+
+	chain ufw-before-input { # handle 25
+		iifname "lo" counter packets 0 bytes 0 accept # handle 72
+		ct state related,established counter packets 0 bytes 0 accept # handle 74
+		ct state invalid counter packets 0 bytes 0 jump ufw-logging-deny # handle 77
+		ct state invalid counter packets 0 bytes 0 drop # handle 78
+		ip protocol icmp icmp type destination-unreachable counter packets 0 bytes 0 accept # handle 79
+		ip protocol icmp icmp type time-exceeded counter packets 0 bytes 0 accept # handle 80
+		ip protocol icmp icmp type parameter-problem counter packets 0 bytes 0 accept # handle 81
+		ip protocol icmp icmp type echo-request counter packets 0 bytes 0 accept # handle 82
+		udp sport 67 udp dport 68 counter packets 0 bytes 0 accept # handle 87
+		counter packets 0 bytes 0 jump ufw-not-local # handle 88
+		ip daddr 224.0.0.251 udp dport 5353 counter packets 0 bytes 0 accept # handle 94
+		ip daddr 239.255.255.250 udp dport 1900 counter packets 0 bytes 0 accept # handle 95
+		counter packets 0 bytes 0 jump ufw-user-input # handle 127
+	}
+
+	chain ufw-before-output { # handle 26
+		oifname "lo" counter packets 0 bytes 0 accept # handle 73
+		ct state related,established counter packets 0 bytes 0 accept # handle 75
+		counter packets 0 bytes 0 jump ufw-user-output # handle 128
+	}
+
+	chain ufw-before-forward { # handle 27
+		ct state related,established counter packets 0 bytes 0 accept # handle 76
+		ip protocol icmp icmp type destination-unreachable counter packets 0 bytes 0 accept # handle 83
+		ip protocol icmp icmp type time-exceeded counter packets 0 bytes 0 accept # handle 84
+		ip protocol icmp icmp type parameter-problem counter packets 0 bytes 0 accept # handle 85
+		ip protocol icmp icmp type echo-request counter packets 0 bytes 0 accept # handle 86
+		counter packets 0 bytes 0 jump ufw-user-forward # handle 129
+	}
+
+	chain ufw-after-input { # handle 28
+		udp dport 137 counter packets 0 bytes 0 jump ufw-skip-to-policy-input # handle 96
+		udp dport 138 counter packets 0 bytes 0 jump ufw-skip-to-policy-input # handle 97
+		tcp dport 139 counter packets 0 bytes 0 jump ufw-skip-to-policy-input # handle 98
+		tcp dport 445 counter packets 0 bytes 0 jump ufw-skip-to-policy-input # handle 99
+		udp dport 67 counter packets 0 bytes 0 jump ufw-skip-to-policy-input # handle 100
+		udp dport 68 counter packets 0 bytes 0 jump ufw-skip-to-policy-input # handle 101
+		fib daddr type broadcast counter packets 0 bytes 0 jump ufw-skip-to-policy-input # handle 102
+	}
+
+	chain ufw-after-output { # handle 29
+	}
+
+	chain ufw-after-forward { # handle 30
+	}
+
+	chain ufw-after-logging-input { # handle 31
+		limit rate 3/minute burst 10 packets counter packets 0 bytes 0 log prefix "[UFW BLOCK] " # handle 151
+	}
+
+	chain ufw-after-logging-output { # handle 32
+	}
+
+	chain ufw-after-logging-forward { # handle 33
+		limit rate 3/minute burst 10 packets counter packets 0 bytes 0 log prefix "[UFW BLOCK] " # handle 152
+	}
+
+	chain ufw-reject-input { # handle 34
+	}
+
+	chain ufw-reject-output { # handle 35
+	}
+
+	chain ufw-reject-forward { # handle 36
+	}
+
+	chain ufw-track-input { # handle 37
+	}
+
+	chain ufw-track-output { # handle 38
+		ip protocol tcp ct state new counter packets 0 bytes 0 accept # handle 61
+		ip protocol udp ct state new counter packets 0 bytes 0 accept # handle 62
+	}
+
+	chain ufw-track-forward { # handle 39
+	}
+
+	chain INPUT { # handle 40
+		type filter hook input priority filter; policy drop;
+		counter packets 0 bytes 0 jump ufw-before-logging-input # handle 41
+		counter packets 0 bytes 0 jump ufw-before-input # handle 42
+		counter packets 0 bytes 0 jump ufw-after-input # handle 43
+		counter packets 0 bytes 0 jump ufw-after-logging-input # handle 44
+		counter packets 0 bytes 0 jump ufw-reject-input # handle 45
+		counter packets 0 bytes 0 jump ufw-track-input # handle 46
+	}
+
+	chain OUTPUT { # handle 47
+		type filter hook output priority filter; policy accept;
+		counter packets 0 bytes 0 jump ufw-before-logging-output # handle 48
+		counter packets 0 bytes 0 jump ufw-before-output # handle 49
+		counter packets 0 bytes 0 jump ufw-after-output # handle 50
+		counter packets 0 bytes 0 jump ufw-after-logging-output # handle 51
+		counter packets 0 bytes 0 jump ufw-reject-output # handle 52
+		counter packets 0 bytes 0 jump ufw-track-output # handle 53
+	}
+
+	chain FORWARD { # handle 54
+		type filter hook forward priority filter; policy drop;
+		counter packets 0 bytes 0 jump ufw-before-logging-forward # handle 55
+		counter packets 0 bytes 0 jump ufw-before-forward # handle 56
+		counter packets 0 bytes 0 jump ufw-after-forward # handle 57
+		counter packets 0 bytes 0 jump ufw-after-logging-forward # handle 58
+		counter packets 0 bytes 0 jump ufw-reject-forward # handle 59
+		counter packets 0 bytes 0 jump ufw-track-forward # handle 60
+	}
+
+	chain ufw-logging-deny { # handle 63
+		ct state invalid limit rate 3/minute burst 10 packets counter packets 0 bytes 0 return # handle 153
+		limit rate 3/minute burst 10 packets counter packets 0 bytes 0 log prefix "[UFW BLOCK] " # handle 154
+	}
+
+	chain ufw-logging-allow { # handle 64
+		limit rate 3/minute burst 10 packets counter packets 0 bytes 0 log prefix "[UFW ALLOW] " # handle 155
+	}
+
+	chain ufw-skip-to-policy-input { # handle 65
+		counter packets 0 bytes 0 drop # handle 68
+	}
+
+	chain ufw-skip-to-policy-output { # handle 66
+		counter packets 0 bytes 0 accept # handle 69
+	}
+
+	chain ufw-skip-to-policy-forward { # handle 67
+		counter packets 0 bytes 0 drop # handle 70
+	}
+
+	chain ufw-not-local { # handle 71
+		fib daddr type local counter packets 0 bytes 0 return # handle 89
+		fib daddr type multicast counter packets 0 bytes 0 return # handle 90
+		fib daddr type broadcast counter packets 0 bytes 0 return # handle 91
+		limit rate 3/minute burst 10 packets counter packets 0 bytes 0 jump ufw-logging-deny # handle 92
+		counter packets 0 bytes 0 drop # handle 93
+	}
+
+	chain ufw-user-input { # handle 103
+		ip saddr 5.6.7.8 counter packets 0 bytes 0 drop # handle 142
+		tcp dport 22 counter packets 0 bytes 0 accept # handle 143
+		ip saddr 10.0.0.0/8 tcp dport 8080 counter packets 0 bytes 0 accept # handle 144
+		ip saddr 1.2.3.4 counter packets 0 bytes 0 drop # handle 145
+		ip protocol udp udp dport 8000-8100 counter packets 0 bytes 0 accept # handle 146
+		iifname "eth0" tcp dport 443 counter packets 0 bytes 0 accept # handle 147
+		tcp dport 2222 ct state new xt match "recent" counter packets 0 bytes 0 # handle 148
+		tcp dport 2222 ct state new xt match "recent" counter packets 0 bytes 0 jump ufw-user-limit # handle 149
+		tcp dport 2222 counter packets 0 bytes 0 jump ufw-user-limit-accept # handle 150
+	}
+
+	chain ufw-user-output { # handle 104
+	}
+
+	chain ufw-user-forward { # handle 105
+	}
+
+	chain ufw-user-logging-input { # handle 106
+	}
+
+	chain ufw-user-logging-output { # handle 107
+	}
+
+	chain ufw-user-logging-forward { # handle 108
+	}
+
+	chain ufw-user-limit { # handle 109
+		limit rate 3/minute burst 5 packets counter packets 0 bytes 0 log prefix "[UFW LIMIT BLOCK] " # handle 156
+		counter packets 0 bytes 0 reject # handle 157
+	}
+
+	chain ufw-user-limit-accept { # handle 110
+		counter packets 0 bytes 0 accept # handle 158
+	}
+}
+# Warning: table ip6 filter is managed by iptables-nft, do not touch!
+table ip6 filter { # handle 2
+	chain ufw6-before-logging-input { # handle 22
+	}
+
+	chain ufw6-before-logging-output { # handle 23
+	}
+
+	chain ufw6-before-logging-forward { # handle 24
+	}
+
+	chain ufw6-before-input { # handle 25
+		iifname "lo" counter packets 0 bytes 0 accept # handle 71
+		rt type 0 counter packets 0 bytes 0 drop # handle 73
+		ct state related,established counter packets 0 bytes 0 accept # handle 76
+		meta l4proto ipv6-icmp icmpv6 type echo-reply counter packets 0 bytes 0 accept # handle 79
+		ct state invalid counter packets 0 bytes 0 jump ufw6-logging-deny # handle 80
+		ct state invalid counter packets 0 bytes 0 drop # handle 81
+		meta l4proto ipv6-icmp icmpv6 type destination-unreachable counter packets 0 bytes 0 accept # handle 82
+		meta l4proto ipv6-icmp icmpv6 type packet-too-big counter packets 0 bytes 0 accept # handle 83
+		meta l4proto ipv6-icmp icmpv6 type time-exceeded counter packets 0 bytes 0 accept # handle 84
+		meta l4proto ipv6-icmp icmpv6 type parameter-problem counter packets 0 bytes 0 accept # handle 85
+		meta l4proto ipv6-icmp icmpv6 type echo-request counter packets 0 bytes 0 accept # handle 86
+		meta l4proto ipv6-icmp icmpv6 type nd-router-solicit ip6 hoplimit 255 counter packets 0 bytes 0 accept # handle 87
+		meta l4proto ipv6-icmp icmpv6 type nd-router-advert ip6 hoplimit 255 counter packets 0 bytes 0 accept # handle 88
+		meta l4proto ipv6-icmp icmpv6 type nd-neighbor-solicit ip6 hoplimit 255 counter packets 0 bytes 0 accept # handle 89
+		meta l4proto ipv6-icmp icmpv6 type nd-neighbor-advert ip6 hoplimit 255 counter packets 0 bytes 0 accept # handle 90
+		meta l4proto ipv6-icmp xt match "icmp6" ip6 hoplimit 255 counter packets 0 bytes 0 accept # handle 91
+		meta l4proto ipv6-icmp xt match "icmp6" ip6 hoplimit 255 counter packets 0 bytes 0 accept # handle 92
+		ip6 saddr fe80::/10 meta l4proto ipv6-icmp icmpv6 type mld-listener-query counter packets 0 bytes 0 accept # handle 93
+		ip6 saddr fe80::/10 meta l4proto ipv6-icmp icmpv6 type mld-listener-report counter packets 0 bytes 0 accept # handle 94
+		ip6 saddr fe80::/10 meta l4proto ipv6-icmp icmpv6 type mld-listener-done counter packets 0 bytes 0 accept # handle 95
+		ip6 saddr fe80::/10 meta l4proto ipv6-icmp xt match "icmp6" counter packets 0 bytes 0 accept # handle 96
+		meta l4proto ipv6-icmp xt match "icmp6" ip6 hoplimit 255 counter packets 0 bytes 0 accept # handle 97
+		meta l4proto ipv6-icmp xt match "icmp6" ip6 hoplimit 255 counter packets 0 bytes 0 accept # handle 98
+		ip6 saddr fe80::/10 meta l4proto ipv6-icmp xt match "icmp6" ip6 hoplimit 1 counter packets 0 bytes 0 accept # handle 99
+		ip6 saddr fe80::/10 meta l4proto ipv6-icmp xt match "icmp6" ip6 hoplimit 1 counter packets 0 bytes 0 accept # handle 100
+		ip6 saddr fe80::/10 meta l4proto ipv6-icmp xt match "icmp6" ip6 hoplimit 1 counter packets 0 bytes 0 accept # handle 101
+		meta l4proto ipv6-icmp xt match "icmp6" counter packets 0 bytes 0 accept # handle 129
+		meta l4proto ipv6-icmp xt match "icmp6" counter packets 0 bytes 0 accept # handle 130
+		meta l4proto ipv6-icmp xt match "icmp6" counter packets 0 bytes 0 accept # handle 131
+		meta l4proto ipv6-icmp xt match "icmp6" counter packets 0 bytes 0 accept # handle 132
+		ip6 saddr fe80::/10 ip6 daddr fe80::/10 udp sport 547 udp dport 546 counter packets 0 bytes 0 accept # handle 133
+		ip6 daddr ff02::fb udp dport 5353 counter packets 0 bytes 0 accept # handle 134
+		ip6 daddr ff02::f udp dport 1900 counter packets 0 bytes 0 accept # handle 135
+		counter packets 0 bytes 0 jump ufw6-user-input # handle 165
+	}
+
+	chain ufw6-before-output { # handle 26
+		oifname "lo" counter packets 0 bytes 0 accept # handle 72
+		rt type 0 counter packets 0 bytes 0 drop # handle 75
+		ct state related,established counter packets 0 bytes 0 accept # handle 77
+		meta l4proto ipv6-icmp icmpv6 type destination-unreachable counter packets 0 bytes 0 accept # handle 102
+		meta l4proto ipv6-icmp icmpv6 type packet-too-big counter packets 0 bytes 0 accept # handle 103
+		meta l4proto ipv6-icmp icmpv6 type time-exceeded counter packets 0 bytes 0 accept # handle 104
+		meta l4proto ipv6-icmp icmpv6 type parameter-problem counter packets 0 bytes 0 accept # handle 105
+		meta l4proto ipv6-icmp icmpv6 type echo-request counter packets 0 bytes 0 accept # handle 106
+		meta l4proto ipv6-icmp icmpv6 type echo-reply counter packets 0 bytes 0 accept # handle 107
+		meta l4proto ipv6-icmp icmpv6 type nd-router-solicit ip6 hoplimit 255 counter packets 0 bytes 0 accept # handle 108
+		meta l4proto ipv6-icmp icmpv6 type nd-neighbor-advert ip6 hoplimit 255 counter packets 0 bytes 0 accept # handle 109
+		meta l4proto ipv6-icmp icmpv6 type nd-neighbor-solicit ip6 hoplimit 255 counter packets 0 bytes 0 accept # handle 110
+		meta l4proto ipv6-icmp icmpv6 type nd-router-advert ip6 hoplimit 255 counter packets 0 bytes 0 accept # handle 111
+		meta l4proto ipv6-icmp xt match "icmp6" ip6 hoplimit 255 counter packets 0 bytes 0 accept # handle 112
+		meta l4proto ipv6-icmp xt match "icmp6" ip6 hoplimit 255 counter packets 0 bytes 0 accept # handle 113
+		ip6 saddr fe80::/10 meta l4proto ipv6-icmp icmpv6 type mld-listener-query counter packets 0 bytes 0 accept # handle 114
+		ip6 saddr fe80::/10 meta l4proto ipv6-icmp icmpv6 type mld-listener-report counter packets 0 bytes 0 accept # handle 115
+		ip6 saddr fe80::/10 meta l4proto ipv6-icmp icmpv6 type mld-listener-done counter packets 0 bytes 0 accept # handle 116
+		ip6 saddr fe80::/10 meta l4proto ipv6-icmp xt match "icmp6" counter packets 0 bytes 0 accept # handle 117
+		meta l4proto ipv6-icmp xt match "icmp6" ip6 hoplimit 255 counter packets 0 bytes 0 accept # handle 118
+		meta l4proto ipv6-icmp xt match "icmp6" ip6 hoplimit 255 counter packets 0 bytes 0 accept # handle 119
+		ip6 saddr fe80::/10 meta l4proto ipv6-icmp xt match "icmp6" ip6 hoplimit 1 counter packets 0 bytes 0 accept # handle 120
+		ip6 saddr fe80::/10 meta l4proto ipv6-icmp xt match "icmp6" ip6 hoplimit 1 counter packets 0 bytes 0 accept # handle 121
+		ip6 saddr fe80::/10 meta l4proto ipv6-icmp xt match "icmp6" ip6 hoplimit 1 counter packets 0 bytes 0 accept # handle 122
+		counter packets 0 bytes 0 jump ufw6-user-output # handle 166
+	}
+
+	chain ufw6-before-forward { # handle 27
+		rt type 0 counter packets 0 bytes 0 drop # handle 74
+		ct state related,established counter packets 0 bytes 0 accept # handle 78
+		meta l4proto ipv6-icmp icmpv6 type destination-unreachable counter packets 0 bytes 0 accept # handle 123
+		meta l4proto ipv6-icmp icmpv6 type packet-too-big counter packets 0 bytes 0 accept # handle 124
+		meta l4proto ipv6-icmp icmpv6 type time-exceeded counter packets 0 bytes 0 accept # handle 125
+		meta l4proto ipv6-icmp icmpv6 type parameter-problem counter packets 0 bytes 0 accept # handle 126
+		meta l4proto ipv6-icmp icmpv6 type echo-request counter packets 0 bytes 0 accept # handle 127
+		meta l4proto ipv6-icmp icmpv6 type echo-reply counter packets 0 bytes 0 accept # handle 128
+		counter packets 0 bytes 0 jump ufw6-user-forward # handle 167
+	}
+
+	chain ufw6-after-input { # handle 28
+		udp dport 137 counter packets 0 bytes 0 jump ufw6-skip-to-policy-input # handle 136
+		udp dport 138 counter packets 0 bytes 0 jump ufw6-skip-to-policy-input # handle 137
+		tcp dport 139 counter packets 0 bytes 0 jump ufw6-skip-to-policy-input # handle 138
+		tcp dport 445 counter packets 0 bytes 0 jump ufw6-skip-to-policy-input # handle 139
+		udp dport 546 counter packets 0 bytes 0 jump ufw6-skip-to-policy-input # handle 140
+		udp dport 547 counter packets 0 bytes 0 jump ufw6-skip-to-policy-input # handle 141
+	}
+
+	chain ufw6-after-output { # handle 29
+	}
+
+	chain ufw6-after-forward { # handle 30
+	}
+
+	chain ufw6-after-logging-input { # handle 31
+		limit rate 3/minute burst 10 packets counter packets 0 bytes 0 log prefix "[UFW BLOCK] " # handle 187
+	}
+
+	chain ufw6-after-logging-output { # handle 32
+	}
+
+	chain ufw6-after-logging-forward { # handle 33
+		limit rate 3/minute burst 10 packets counter packets 0 bytes 0 log prefix "[UFW BLOCK] " # handle 188
+	}
+
+	chain ufw6-reject-input { # handle 34
+	}
+
+	chain ufw6-reject-output { # handle 35
+	}
+
+	chain ufw6-reject-forward { # handle 36
+	}
+
+	chain ufw6-track-input { # handle 37
+	}
+
+	chain ufw6-track-output { # handle 38
+		meta l4proto tcp ct state new counter packets 0 bytes 0 accept # handle 61
+		meta l4proto udp ct state new counter packets 0 bytes 0 accept # handle 62
+	}
+
+	chain ufw6-track-forward { # handle 39
+	}
+
+	chain INPUT { # handle 40
+		type filter hook input priority filter; policy drop;
+		counter packets 0 bytes 0 jump ufw6-before-logging-input # handle 41
+		counter packets 0 bytes 0 jump ufw6-before-input # handle 42
+		counter packets 0 bytes 0 jump ufw6-after-input # handle 43
+		counter packets 0 bytes 0 jump ufw6-after-logging-input # handle 44
+		counter packets 0 bytes 0 jump ufw6-reject-input # handle 45
+		counter packets 0 bytes 0 jump ufw6-track-input # handle 46
+	}
+
+	chain OUTPUT { # handle 47
+		type filter hook output priority filter; policy accept;
+		counter packets 0 bytes 0 jump ufw6-before-logging-output # handle 48
+		counter packets 0 bytes 0 jump ufw6-before-output # handle 49
+		counter packets 0 bytes 0 jump ufw6-after-output # handle 50
+		counter packets 0 bytes 0 jump ufw6-after-logging-output # handle 51
+		counter packets 0 bytes 0 jump ufw6-reject-output # handle 52
+		counter packets 0 bytes 0 jump ufw6-track-output # handle 53
+	}
+
+	chain FORWARD { # handle 54
+		type filter hook forward priority filter; policy drop;
+		counter packets 0 bytes 0 jump ufw6-before-logging-forward # handle 55
+		counter packets 0 bytes 0 jump ufw6-before-forward # handle 56
+		counter packets 0 bytes 0 jump ufw6-after-forward # handle 57
+		counter packets 0 bytes 0 jump ufw6-after-logging-forward # handle 58
+		counter packets 0 bytes 0 jump ufw6-reject-forward # handle 59
+		counter packets 0 bytes 0 jump ufw6-track-forward # handle 60
+	}
+
+	chain ufw6-logging-deny { # handle 63
+		ct state invalid limit rate 3/minute burst 10 packets counter packets 0 bytes 0 return # handle 189
+		limit rate 3/minute burst 10 packets counter packets 0 bytes 0 log prefix "[UFW BLOCK] " # handle 190
+	}
+
+	chain ufw6-logging-allow { # handle 64
+		limit rate 3/minute burst 10 packets counter packets 0 bytes 0 log prefix "[UFW ALLOW] " # handle 191
+	}
+
+	chain ufw6-skip-to-policy-input { # handle 65
+		counter packets 0 bytes 0 drop # handle 68
+	}
+
+	chain ufw6-skip-to-policy-output { # handle 66
+		counter packets 0 bytes 0 accept # handle 69
+	}
+
+	chain ufw6-skip-to-policy-forward { # handle 67
+		counter packets 0 bytes 0 drop # handle 70
+	}
+
+	chain ufw6-user-input { # handle 142
+		tcp dport 22 counter packets 0 bytes 0 accept # handle 180
+		meta l4proto udp udp dport 8000-8100 counter packets 0 bytes 0 accept # handle 181
+		iifname "eth0" tcp dport 443 counter packets 0 bytes 0 accept # handle 182
+		tcp dport 2222 ct state new xt match "recent" counter packets 0 bytes 0 # handle 183
+		tcp dport 2222 ct state new xt match "recent" counter packets 0 bytes 0 jump ufw6-user-limit # handle 184
+		tcp dport 2222 counter packets 0 bytes 0 jump ufw6-user-limit-accept # handle 185
+		ip6 saddr 2001:db8::/32 counter packets 0 bytes 0 accept # handle 186
+	}
+
+	chain ufw6-user-output { # handle 143
+	}
+
+	chain ufw6-user-forward { # handle 144
+	}
+
+	chain ufw6-user-logging-input { # handle 145
+	}
+
+	chain ufw6-user-logging-output { # handle 146
+	}
+
+	chain ufw6-user-logging-forward { # handle 147
+	}
+
+	chain ufw6-user-limit { # handle 148
+		limit rate 3/minute burst 5 packets counter packets 0 bytes 0 log prefix "[UFW LIMIT BLOCK] " # handle 192
+		counter packets 0 bytes 0 reject # handle 193
+	}
+
+	chain ufw6-user-limit-accept { # handle 149
+		counter packets 0 bytes 0 accept # handle 194
+	}
+}
+@@iptversion
+iptables v1.8.10 (nf_tables)
+@@ipt
+# Generated by iptables-save v1.8.10 (nf_tables) on Wed Dec 16 10:08:18 2026
+*filter
+:INPUT DROP [0:0]
+:FORWARD DROP [0:0]
+:OUTPUT ACCEPT [0:0]
+:ufw-after-forward - [0:0]
+:ufw-after-input - [0:0]
+:ufw-after-logging-forward - [0:0]
+:ufw-after-logging-input - [0:0]
+:ufw-after-logging-output - [0:0]
+:ufw-after-output - [0:0]
+:ufw-before-forward - [0:0]
+:ufw-before-input - [0:0]
+:ufw-before-logging-forward - [0:0]
+:ufw-before-logging-input - [0:0]
+:ufw-before-logging-output - [0:0]
+:ufw-before-output - [0:0]
+:ufw-logging-allow - [0:0]
+:ufw-logging-deny - [0:0]
+:ufw-not-local - [0:0]
+:ufw-reject-forward - [0:0]
+:ufw-reject-input - [0:0]
+:ufw-reject-output - [0:0]
+:ufw-skip-to-policy-forward - [0:0]
+:ufw-skip-to-policy-input - [0:0]
+:ufw-skip-to-policy-output - [0:0]
+:ufw-track-forward - [0:0]
+:ufw-track-input - [0:0]
+:ufw-track-output - [0:0]
+:ufw-user-forward - [0:0]
+:ufw-user-input - [0:0]
+:ufw-user-limit - [0:0]
+:ufw-user-limit-accept - [0:0]
+:ufw-user-logging-forward - [0:0]
+:ufw-user-logging-input - [0:0]
+:ufw-user-logging-output - [0:0]
+:ufw-user-output - [0:0]
+-A INPUT -j ufw-before-logging-input
+-A INPUT -j ufw-before-input
+-A INPUT -j ufw-after-input
+-A INPUT -j ufw-after-logging-input
+-A INPUT -j ufw-reject-input
+-A INPUT -j ufw-track-input
+-A FORWARD -j ufw-before-logging-forward
+-A FORWARD -j ufw-before-forward
+-A FORWARD -j ufw-after-forward
+-A FORWARD -j ufw-after-logging-forward
+-A FORWARD -j ufw-reject-forward
+-A FORWARD -j ufw-track-forward
+-A OUTPUT -j ufw-before-logging-output
+-A OUTPUT -j ufw-before-output
+-A OUTPUT -j ufw-after-output
+-A OUTPUT -j ufw-after-logging-output
+-A OUTPUT -j ufw-reject-output
+-A OUTPUT -j ufw-track-output
+-A ufw-after-input -p udp -m udp --dport 137 -j ufw-skip-to-policy-input
+-A ufw-after-input -p udp -m udp --dport 138 -j ufw-skip-to-policy-input
+-A ufw-after-input -p tcp -m tcp --dport 139 -j ufw-skip-to-policy-input
+-A ufw-after-input -p tcp -m tcp --dport 445 -j ufw-skip-to-policy-input
+-A ufw-after-input -p udp -m udp --dport 67 -j ufw-skip-to-policy-input
+-A ufw-after-input -p udp -m udp --dport 68 -j ufw-skip-to-policy-input
+-A ufw-after-input -m addrtype --dst-type BROADCAST -j ufw-skip-to-policy-input
+-A ufw-after-logging-forward -m limit --limit 3/min --limit-burst 10 -j LOG --log-prefix "[UFW BLOCK] "
+-A ufw-after-logging-input -m limit --limit 3/min --limit-burst 10 -j LOG --log-prefix "[UFW BLOCK] "
+-A ufw-before-forward -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+-A ufw-before-forward -p icmp -m icmp --icmp-type 3 -j ACCEPT
+-A ufw-before-forward -p icmp -m icmp --icmp-type 11 -j ACCEPT
+-A ufw-before-forward -p icmp -m icmp --icmp-type 12 -j ACCEPT
+-A ufw-before-forward -p icmp -m icmp --icmp-type 8 -j ACCEPT
+-A ufw-before-forward -j ufw-user-forward
+-A ufw-before-input -i lo -j ACCEPT
+-A ufw-before-input -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+-A ufw-before-input -m conntrack --ctstate INVALID -j ufw-logging-deny
+-A ufw-before-input -m conntrack --ctstate INVALID -j DROP
+-A ufw-before-input -p icmp -m icmp --icmp-type 3 -j ACCEPT
+-A ufw-before-input -p icmp -m icmp --icmp-type 11 -j ACCEPT
+-A ufw-before-input -p icmp -m icmp --icmp-type 12 -j ACCEPT
+-A ufw-before-input -p icmp -m icmp --icmp-type 8 -j ACCEPT
+-A ufw-before-input -p udp -m udp --sport 67 --dport 68 -j ACCEPT
+-A ufw-before-input -j ufw-not-local
+-A ufw-before-input -d 224.0.0.251/32 -p udp -m udp --dport 5353 -j ACCEPT
+-A ufw-before-input -d 239.255.255.250/32 -p udp -m udp --dport 1900 -j ACCEPT
+-A ufw-before-input -j ufw-user-input
+-A ufw-before-output -o lo -j ACCEPT
+-A ufw-before-output -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+-A ufw-before-output -j ufw-user-output
+-A ufw-logging-allow -m limit --limit 3/min --limit-burst 10 -j LOG --log-prefix "[UFW ALLOW] "
+-A ufw-logging-deny -m conntrack --ctstate INVALID -m limit --limit 3/min --limit-burst 10 -j RETURN
+-A ufw-logging-deny -m limit --limit 3/min --limit-burst 10 -j LOG --log-prefix "[UFW BLOCK] "
+-A ufw-not-local -m addrtype --dst-type LOCAL -j RETURN
+-A ufw-not-local -m addrtype --dst-type MULTICAST -j RETURN
+-A ufw-not-local -m addrtype --dst-type BROADCAST -j RETURN
+-A ufw-not-local -m limit --limit 3/min --limit-burst 10 -j ufw-logging-deny
+-A ufw-not-local -j DROP
+-A ufw-skip-to-policy-forward -j DROP
+-A ufw-skip-to-policy-input -j DROP
+-A ufw-skip-to-policy-output -j ACCEPT
+-A ufw-track-output -p tcp -m conntrack --ctstate NEW -j ACCEPT
+-A ufw-track-output -p udp -m conntrack --ctstate NEW -j ACCEPT
+-A ufw-user-input -s 5.6.7.8/32 -j DROP
+-A ufw-user-input -p tcp -m tcp --dport 22 -j ACCEPT
+-A ufw-user-input -s 10.0.0.0/8 -p tcp -m tcp --dport 8080 -j ACCEPT
+-A ufw-user-input -s 1.2.3.4/32 -j DROP
+-A ufw-user-input -p udp -m multiport --dports 8000:8100 -j ACCEPT
+-A ufw-user-input -i eth0 -p tcp -m tcp --dport 443 -j ACCEPT
+-A ufw-user-input -p tcp -m tcp --dport 2222 -m conntrack --ctstate NEW -m recent --set --name DEFAULT --mask 255.255.255.255 --rsource
+-A ufw-user-input -p tcp -m tcp --dport 2222 -m conntrack --ctstate NEW -m recent --update --seconds 30 --hitcount 6 --name DEFAULT --mask 255.255.255.255 --rsource -j ufw-user-limit
+-A ufw-user-input -p tcp -m tcp --dport 2222 -j ufw-user-limit-accept
+-A ufw-user-limit -m limit --limit 3/min -j LOG --log-prefix "[UFW LIMIT BLOCK] "
+-A ufw-user-limit -j REJECT --reject-with icmp-port-unreachable
+-A ufw-user-limit-accept -j ACCEPT
+COMMIT
+# Completed on Wed Dec 16 10:08:18 2026
+@@ip6t
+# Generated by ip6tables-save v1.8.10 (nf_tables) on Wed Dec 16 10:08:18 2026
+*filter
+:INPUT DROP [0:0]
+:FORWARD DROP [0:0]
+:OUTPUT ACCEPT [0:0]
+:ufw6-after-forward - [0:0]
+:ufw6-after-input - [0:0]
+:ufw6-after-logging-forward - [0:0]
+:ufw6-after-logging-input - [0:0]
+:ufw6-after-logging-output - [0:0]
+:ufw6-after-output - [0:0]
+:ufw6-before-forward - [0:0]
+:ufw6-before-input - [0:0]
+:ufw6-before-logging-forward - [0:0]
+:ufw6-before-logging-input - [0:0]
+:ufw6-before-logging-output - [0:0]
+:ufw6-before-output - [0:0]
+:ufw6-logging-allow - [0:0]
+:ufw6-logging-deny - [0:0]
+:ufw6-reject-forward - [0:0]
+:ufw6-reject-input - [0:0]
+:ufw6-reject-output - [0:0]
+:ufw6-skip-to-policy-forward - [0:0]
+:ufw6-skip-to-policy-input - [0:0]
+:ufw6-skip-to-policy-output - [0:0]
+:ufw6-track-forward - [0:0]
+:ufw6-track-input - [0:0]
+:ufw6-track-output - [0:0]
+:ufw6-user-forward - [0:0]
+:ufw6-user-input - [0:0]
+:ufw6-user-limit - [0:0]
+:ufw6-user-limit-accept - [0:0]
+:ufw6-user-logging-forward - [0:0]
+:ufw6-user-logging-input - [0:0]
+:ufw6-user-logging-output - [0:0]
+:ufw6-user-output - [0:0]
+-A INPUT -j ufw6-before-logging-input
+-A INPUT -j ufw6-before-input
+-A INPUT -j ufw6-after-input
+-A INPUT -j ufw6-after-logging-input
+-A INPUT -j ufw6-reject-input
+-A INPUT -j ufw6-track-input
+-A FORWARD -j ufw6-before-logging-forward
+-A FORWARD -j ufw6-before-forward
+-A FORWARD -j ufw6-after-forward
+-A FORWARD -j ufw6-after-logging-forward
+-A FORWARD -j ufw6-reject-forward
+-A FORWARD -j ufw6-track-forward
+-A OUTPUT -j ufw6-before-logging-output
+-A OUTPUT -j ufw6-before-output
+-A OUTPUT -j ufw6-after-output
+-A OUTPUT -j ufw6-after-logging-output
+-A OUTPUT -j ufw6-reject-output
+-A OUTPUT -j ufw6-track-output
+-A ufw6-after-input -p udp -m udp --dport 137 -j ufw6-skip-to-policy-input
+-A ufw6-after-input -p udp -m udp --dport 138 -j ufw6-skip-to-policy-input
+-A ufw6-after-input -p tcp -m tcp --dport 139 -j ufw6-skip-to-policy-input
+-A ufw6-after-input -p tcp -m tcp --dport 445 -j ufw6-skip-to-policy-input
+-A ufw6-after-input -p udp -m udp --dport 546 -j ufw6-skip-to-policy-input
+-A ufw6-after-input -p udp -m udp --dport 547 -j ufw6-skip-to-policy-input
+-A ufw6-after-logging-forward -m limit --limit 3/min --limit-burst 10 -j LOG --log-prefix "[UFW BLOCK] "
+-A ufw6-after-logging-input -m limit --limit 3/min --limit-burst 10 -j LOG --log-prefix "[UFW BLOCK] "
+-A ufw6-before-forward -m rt --rt-type 0 -j DROP
+-A ufw6-before-forward -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+-A ufw6-before-forward -p ipv6-icmp -m icmp6 --icmpv6-type 1 -j ACCEPT
+-A ufw6-before-forward -p ipv6-icmp -m icmp6 --icmpv6-type 2 -j ACCEPT
+-A ufw6-before-forward -p ipv6-icmp -m icmp6 --icmpv6-type 3 -j ACCEPT
+-A ufw6-before-forward -p ipv6-icmp -m icmp6 --icmpv6-type 4 -j ACCEPT
+-A ufw6-before-forward -p ipv6-icmp -m icmp6 --icmpv6-type 128 -j ACCEPT
+-A ufw6-before-forward -p ipv6-icmp -m icmp6 --icmpv6-type 129 -j ACCEPT
+-A ufw6-before-forward -j ufw6-user-forward
+-A ufw6-before-input -i lo -j ACCEPT
+-A ufw6-before-input -m rt --rt-type 0 -j DROP
+-A ufw6-before-input -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+-A ufw6-before-input -p ipv6-icmp -m icmp6 --icmpv6-type 129 -j ACCEPT
+-A ufw6-before-input -m conntrack --ctstate INVALID -j ufw6-logging-deny
+-A ufw6-before-input -m conntrack --ctstate INVALID -j DROP
+-A ufw6-before-input -p ipv6-icmp -m icmp6 --icmpv6-type 1 -j ACCEPT
+-A ufw6-before-input -p ipv6-icmp -m icmp6 --icmpv6-type 2 -j ACCEPT
+-A ufw6-before-input -p ipv6-icmp -m icmp6 --icmpv6-type 3 -j ACCEPT
+-A ufw6-before-input -p ipv6-icmp -m icmp6 --icmpv6-type 4 -j ACCEPT
+-A ufw6-before-input -p ipv6-icmp -m icmp6 --icmpv6-type 128 -j ACCEPT
+-A ufw6-before-input -p ipv6-icmp -m icmp6 --icmpv6-type 133 -m hl --hl-eq 255 -j ACCEPT
+-A ufw6-before-input -p ipv6-icmp -m icmp6 --icmpv6-type 134 -m hl --hl-eq 255 -j ACCEPT
+-A ufw6-before-input -p ipv6-icmp -m icmp6 --icmpv6-type 135 -m hl --hl-eq 255 -j ACCEPT
+-A ufw6-before-input -p ipv6-icmp -m icmp6 --icmpv6-type 136 -m hl --hl-eq 255 -j ACCEPT
+-A ufw6-before-input -p ipv6-icmp -m icmp6 --icmpv6-type 141 -m hl --hl-eq 255 -j ACCEPT
+-A ufw6-before-input -p ipv6-icmp -m icmp6 --icmpv6-type 142 -m hl --hl-eq 255 -j ACCEPT
+-A ufw6-before-input -s fe80::/10 -p ipv6-icmp -m icmp6 --icmpv6-type 130 -j ACCEPT
+-A ufw6-before-input -s fe80::/10 -p ipv6-icmp -m icmp6 --icmpv6-type 131 -j ACCEPT
+-A ufw6-before-input -s fe80::/10 -p ipv6-icmp -m icmp6 --icmpv6-type 132 -j ACCEPT
+-A ufw6-before-input -s fe80::/10 -p ipv6-icmp -m icmp6 --icmpv6-type 143 -j ACCEPT
+-A ufw6-before-input -p ipv6-icmp -m icmp6 --icmpv6-type 148 -m hl --hl-eq 255 -j ACCEPT
+-A ufw6-before-input -p ipv6-icmp -m icmp6 --icmpv6-type 149 -m hl --hl-eq 255 -j ACCEPT
+-A ufw6-before-input -s fe80::/10 -p ipv6-icmp -m icmp6 --icmpv6-type 151 -m hl --hl-eq 1 -j ACCEPT
+-A ufw6-before-input -s fe80::/10 -p ipv6-icmp -m icmp6 --icmpv6-type 152 -m hl --hl-eq 1 -j ACCEPT
+-A ufw6-before-input -s fe80::/10 -p ipv6-icmp -m icmp6 --icmpv6-type 153 -m hl --hl-eq 1 -j ACCEPT
+-A ufw6-before-input -p ipv6-icmp -m icmp6 --icmpv6-type 144 -j ACCEPT
+-A ufw6-before-input -p ipv6-icmp -m icmp6 --icmpv6-type 145 -j ACCEPT
+-A ufw6-before-input -p ipv6-icmp -m icmp6 --icmpv6-type 146 -j ACCEPT
+-A ufw6-before-input -p ipv6-icmp -m icmp6 --icmpv6-type 147 -j ACCEPT
+-A ufw6-before-input -s fe80::/10 -d fe80::/10 -p udp -m udp --sport 547 --dport 546 -j ACCEPT
+-A ufw6-before-input -d ff02::fb/128 -p udp -m udp --dport 5353 -j ACCEPT
+-A ufw6-before-input -d ff02::f/128 -p udp -m udp --dport 1900 -j ACCEPT
+-A ufw6-before-input -j ufw6-user-input
+-A ufw6-before-output -o lo -j ACCEPT
+-A ufw6-before-output -m rt --rt-type 0 -j DROP
+-A ufw6-before-output -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+-A ufw6-before-output -p ipv6-icmp -m icmp6 --icmpv6-type 1 -j ACCEPT
+-A ufw6-before-output -p ipv6-icmp -m icmp6 --icmpv6-type 2 -j ACCEPT
+-A ufw6-before-output -p ipv6-icmp -m icmp6 --icmpv6-type 3 -j ACCEPT
+-A ufw6-before-output -p ipv6-icmp -m icmp6 --icmpv6-type 4 -j ACCEPT
+-A ufw6-before-output -p ipv6-icmp -m icmp6 --icmpv6-type 128 -j ACCEPT
+-A ufw6-before-output -p ipv6-icmp -m icmp6 --icmpv6-type 129 -j ACCEPT
+-A ufw6-before-output -p ipv6-icmp -m icmp6 --icmpv6-type 133 -m hl --hl-eq 255 -j ACCEPT
+-A ufw6-before-output -p ipv6-icmp -m icmp6 --icmpv6-type 136 -m hl --hl-eq 255 -j ACCEPT
+-A ufw6-before-output -p ipv6-icmp -m icmp6 --icmpv6-type 135 -m hl --hl-eq 255 -j ACCEPT
+-A ufw6-before-output -p ipv6-icmp -m icmp6 --icmpv6-type 134 -m hl --hl-eq 255 -j ACCEPT
+-A ufw6-before-output -p ipv6-icmp -m icmp6 --icmpv6-type 141 -m hl --hl-eq 255 -j ACCEPT
+-A ufw6-before-output -p ipv6-icmp -m icmp6 --icmpv6-type 142 -m hl --hl-eq 255 -j ACCEPT
+-A ufw6-before-output -s fe80::/10 -p ipv6-icmp -m icmp6 --icmpv6-type 130 -j ACCEPT
+-A ufw6-before-output -s fe80::/10 -p ipv6-icmp -m icmp6 --icmpv6-type 131 -j ACCEPT
+-A ufw6-before-output -s fe80::/10 -p ipv6-icmp -m icmp6 --icmpv6-type 132 -j ACCEPT
+-A ufw6-before-output -s fe80::/10 -p ipv6-icmp -m icmp6 --icmpv6-type 143 -j ACCEPT
+-A ufw6-before-output -p ipv6-icmp -m icmp6 --icmpv6-type 148 -m hl --hl-eq 255 -j ACCEPT
+-A ufw6-before-output -p ipv6-icmp -m icmp6 --icmpv6-type 149 -m hl --hl-eq 255 -j ACCEPT
+-A ufw6-before-output -s fe80::/10 -p ipv6-icmp -m icmp6 --icmpv6-type 151 -m hl --hl-eq 1 -j ACCEPT
+-A ufw6-before-output -s fe80::/10 -p ipv6-icmp -m icmp6 --icmpv6-type 152 -m hl --hl-eq 1 -j ACCEPT
+-A ufw6-before-output -s fe80::/10 -p ipv6-icmp -m icmp6 --icmpv6-type 153 -m hl --hl-eq 1 -j ACCEPT
+-A ufw6-before-output -j ufw6-user-output
+-A ufw6-logging-allow -m limit --limit 3/min --limit-burst 10 -j LOG --log-prefix "[UFW ALLOW] "
+-A ufw6-logging-deny -m conntrack --ctstate INVALID -m limit --limit 3/min --limit-burst 10 -j RETURN
+-A ufw6-logging-deny -m limit --limit 3/min --limit-burst 10 -j LOG --log-prefix "[UFW BLOCK] "
+-A ufw6-skip-to-policy-forward -j DROP
+-A ufw6-skip-to-policy-input -j DROP
+-A ufw6-skip-to-policy-output -j ACCEPT
+-A ufw6-track-output -p tcp -m conntrack --ctstate NEW -j ACCEPT
+-A ufw6-track-output -p udp -m conntrack --ctstate NEW -j ACCEPT
+-A ufw6-user-input -p tcp -m tcp --dport 22 -j ACCEPT
+-A ufw6-user-input -p udp -m multiport --dports 8000:8100 -j ACCEPT
+-A ufw6-user-input -i eth0 -p tcp -m tcp --dport 443 -j ACCEPT
+-A ufw6-user-input -p tcp -m tcp --dport 2222 -m conntrack --ctstate NEW -m recent --set --name DEFAULT --mask ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff --rsource
+-A ufw6-user-input -p tcp -m tcp --dport 2222 -m conntrack --ctstate NEW -m recent --update --seconds 30 --hitcount 6 --name DEFAULT --mask ffff:ffff:ffff:ffff:ffff:ffff:ffff:ffff --rsource -j ufw6-user-limit
+-A ufw6-user-input -p tcp -m tcp --dport 2222 -j ufw6-user-limit-accept
+-A ufw6-user-input -s 2001:db8::/32 -j ACCEPT
+-A ufw6-user-limit -m limit --limit 3/min -j LOG --log-prefix "[UFW LIMIT BLOCK] "
+-A ufw6-user-limit -j REJECT --reject-with icmp6-port-unreachable
+-A ufw6-user-limit-accept -j ACCEPT
+COMMIT
+# Completed on Wed Dec 16 10:08:18 2026
+@@persist
+file /etc/nftables.conf
+@@rollback
+@@end

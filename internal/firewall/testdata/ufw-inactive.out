@@ -1,0 +1,34 @@
+@@os
+ubuntu debian 
+@@tools
+ufw
+nft
+iptables
+ip6tables
+iptables-save
+ip6tables-save
+iptables-restore
+ip6tables-restore
+setsid
+@@init
+other
+@@ufwversion
+ufw 0.36.2
+@@ufwstatus
+Status: inactive
+@@ufwadded
+Added user rules (see 'ufw status' for running firewall):
+(None)
+@@ufwdefault
+DEFAULT_INPUT_POLICY="DROP"
+@@nftversion
+nftables v1.0.9 (Old Doc Yak #3)
+@@nft
+@@iptversion
+iptables v1.8.10 (nf_tables)
+@@ipt
+@@ip6t
+@@persist
+file /etc/nftables.conf
+@@rollback
+@@end

@@ -4,6 +4,8 @@
 *.exe
 *.test
 *.out
+# Firewall output captured in throwaway containers: test fixtures
+!/internal/firewall/testdata/*.out
 
 # Test keys and local test state
 /test/**/keys/

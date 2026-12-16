@@ -79,6 +79,14 @@
       fstab: [{ spec: '/dev/disk/by-uuid/r00t', mount: '/', type: 'ext4', options: 'defaults' }, { spec: 'UUID=b00t', mount: '/boot', type: 'ext4', options: 'defaults' }],
     },
     diskFailAt: -1, // the step DiskStep fails
+    fw: { // what FwOpen returns: ufw on, deny by default
+      backend: 'ufw', available: ['ufw', 'iptables'], enabled: true, policy: 'deny', ssh_port: 22, ssh_client: '10.0.0.5', os: 'ubuntu', version: 'v1',
+      rules: [
+        { id: 'ufw|allow 22/tcp', dir: 'in', action: 'allow', proto: 'tcp', ports: '22', text: 'ufw allow 22/tcp' },
+        { id: 'ufw|deny from 1.2.3.4', dir: 'in', action: 'deny', source: '1.2.3.4', text: 'ufw deny from 1.2.3.4' },
+      ],
+      managed: [{ by: 'docker', chains: ['iptables DOCKER'] }], raw: [{ title: 'ufw status verbose', text: 'Status: active' }], notes: [], persist: 'ufw lưu quy tắc của nó.',
+    },
     fs: {
       '/home/me': [
         { name: 'logs', dir: true, link: false, size: 0, mode: 'drwxr-xr-x', mtime: 1765000000000 },
@@ -395,6 +403,40 @@
       T.tunRunning[tab] = (T.tunRunning[tab] || []).filter((x) => x.id !== id);
     },
     TunnelList: async (tab) => JSON.parse(JSON.stringify(T.tunRunning[tab] || [])),
+    // The firewall tool: ufw on, a change pending once applied.
+    FwOpen: async (id) => {
+      record('FwOpen', id);
+      return JSON.parse(JSON.stringify(T.fw));
+    },
+    FwPlan: async (id, c) => {
+      record('FwPlan', id, c);
+      if (c.op === 'deny-source' && c.source === '10.0.0.5') throw new Error('thay đổi này sẽ chặn chính kết nối SSH đang dùng (10.0.0.5 → cổng 22), nên không làm');
+      const cmd = c.op === 'delete' ? 'ufw delete ' + c.rule.slice(4) : `ufw allow ${c.ports}/${c.proto}`;
+      T.fwPlan = { id: 'fp' + (++n), summary: c.op === 'delete' ? 'Xoá quy tắc' : 'Mở cổng ' + c.ports, commands: [cmd], notes: [], persist: 'ufw lưu quy tắc của nó.', save: [], seconds: 60 };
+      return JSON.parse(JSON.stringify(T.fwPlan));
+    },
+    FwApply: async (id, plan) => {
+      record('FwApply', id, plan);
+      await sleep(5);
+      T.fw.rules.push({ id: 'ufw|allow 8443/tcp', dir: 'in', action: 'allow', proto: 'tcp', ports: '8443', text: 'ufw allow 8443/tcp' });
+      T.fw.pending_dir = '/run/fw-rollback.Ab12Cd';
+      T.fw.deadline = Date.now() + 60000;
+      return { view: JSON.parse(JSON.stringify(T.fw)), output: 'Rule added', lost: false };
+    },
+    FwKeep: async (id) => {
+      record('FwKeep', id);
+      T.fw.pending_dir = '';
+      T.fw.deadline = 0;
+      return { view: JSON.parse(JSON.stringify(T.fw)), reverted: false, output: '@@kept' };
+    },
+    FwRevert: async (id) => {
+      record('FwRevert', id);
+      T.fw.pending_dir = '';
+      T.fw.deadline = 0;
+      T.fw.rules.pop();
+      return { view: JSON.parse(JSON.stringify(T.fw)), reverted: true, output: '@@reverted' };
+    },
+    FwClose: async (...a) => record('FwClose', ...a),
     SaveText: async (name, text) => {
       record('SaveText', name, text);
       return 'C:\\Users\\me\\Downloads\\' + name;

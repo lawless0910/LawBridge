@@ -1183,6 +1183,77 @@
     $('side-tab-servers').click();
   });
 
+  test('firewall tool lists rules, refuses cutting SSH, applies a port under rollback, keeps and undoes', async () => {
+    $('side-tab-tools').click();
+    ok(!$('tool-fw').disabled, 'usable on a connected tab');
+    $('tool-fw').click();
+    const rows = () => [...$('fw-main').querySelectorAll('#fw-rules tbody tr')];
+    await until(() => $('fw-dialog').open && rows().length === 2, 'rules');
+    const id = calls('FwOpen')[0].args[0];
+    ok(id && calls('FwOpen')[0].args.length === 1, 'FwOpen on the active tab');
+    const main = $('fw-main');
+    ok(main.textContent.includes('ufw') && main.textContent.includes('Đang bật') && main.textContent.includes('10.0.0.5 → cổng 22'), 'state and the SSH connection');
+    ok(main.textContent.includes('Do docker quản lý') && main.querySelector('details.fw-raw'), 'managed chains and the raw listing');
+    eq($('fw-policy').value, 'deny', 'policy');
+
+    // Blocking the connection's own address: Go refuses, nothing to apply.
+    $('fw-op').value = 'deny-source';
+    $('fw-op').dispatchEvent(new Event('change'));
+    $('fw-source').value = '10.0.0.5';
+    $('fw-source').dispatchEvent(new Event('input'));
+    $('fw-add').click();
+    await until(() => $('fw-status').classList.contains('err'), 'refused');
+    ok($('fw-status').textContent.includes('SSH') && !$('fw-review').open, 'reason shown, no review');
+
+    // Open a port: plan shown first, then applied, then waiting.
+    $('fw-op').value = 'allow-port';
+    $('fw-op').dispatchEvent(new Event('change'));
+    $('fw-source').value = '';
+    $('fw-source').dispatchEvent(new Event('input'));
+    $('fw-ports').value = '8443';
+    $('fw-ports').dispatchEvent(new Event('input'));
+    $('fw-add').click();
+    await until(() => $('fw-review').open, 'review');
+    eq(calls('FwPlan').at(-1).args[1], { op: 'allow-port', ports: '8443', proto: 'tcp', source: '', comment: '', zone: '' }, 'the change');
+    ok($('fw-review-body').textContent.includes('ufw allow 8443/tcp') && $('fw-review-body').textContent.includes('60 giây'), 'commands and the rollback');
+    eq(calls('FwApply').length, 0, 'nothing ran yet');
+    $('fw-review-ok').click();
+    await until(() => $('fw-keep') && rows().length === 3, 'applied, waiting');
+    eq(calls('FwApply')[0].args, [id, T.fwPlan.id], 'the plan shown');
+    ok(/\d+ giây/.test($('fw-left').textContent) && $('fw-add').disabled, 'countdown; no other change meanwhile');
+    const esc = new Event('cancel', { cancelable: true });
+    $('fw-dialog').dispatchEvent(esc);
+    ok(esc.defaultPrevented, 'Esc does not close it while a change waits');
+    $('fw-keep').click();
+    await until(() => calls('FwKeep').length === 1 && !$('fw-keep'), 'kept');
+    ok($('fw-status').textContent === 'Đã giữ thay đổi.' && !$('fw-add').disabled, 'kept, editable again');
+
+    // Delete it, then undo at once.
+    const del = rows()[2].querySelector('.fw-del');
+    del.click();
+    await until(() => $('fw-review').open, 'delete review');
+    eq(calls('FwPlan').at(-1).args[1], { op: 'delete', rule: 'ufw|allow 8443/tcp' }, 'delete by ID');
+    $('fw-review-ok').click();
+    await until(() => $('fw-revert'), 'waiting again');
+    $('fw-revert').click();
+    await until(() => calls('FwRevert').length === 1 && !$('fw-revert'), 'undone');
+    eq($('fw-status').textContent, 'Đã hoàn tác về như trước.', 'undone message');
+
+    // Cancelling a review runs nothing.
+    $('fw-policy').value = 'reject';
+    $('fw-policy-set').click();
+    await until(() => $('fw-review').open, 'policy review');
+    eq(calls('FwPlan').at(-1).args[1], { op: 'policy', policy: 'reject' }, 'policy change');
+    const applied = calls('FwApply').length;
+    $('fw-review-cancel').click();
+    await until(() => !$('fw-review').open, 'cancelled');
+    eq(calls('FwApply').length, applied, 'nothing applied');
+
+    $('fw-dialog').close();
+    await until(() => calls('FwClose').length === 1, 'FwClose');
+    $('side-tab-servers').click();
+  });
+
   test('Ctrl+Shift+W closes tabs, then the welcome screen returns', async () => {
     const ids = [];
     while ($('tabs').children.length) {

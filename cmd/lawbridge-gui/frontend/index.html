@@ -56,6 +56,7 @@
     <symbol id="i-probe" viewBox="0 0 16 16"><circle cx="8" cy="8" r="1.4" fill="currentColor"/><path d="M5.2 10.8a4 4 0 0 1 0-5.6M10.8 5.2a4 4 0 0 1 0 5.6M3.1 12.9a7 7 0 0 1 0-9.8M12.9 3.1a7 7 0 0 1 0 9.8" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></symbol>
     <symbol id="i-clock" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 4.6V8l2.4 1.6" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="i-tunnel" viewBox="0 0 16 16"><path d="M2 13V8a6 6 0 0 1 12 0v5" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><path d="M5.2 13V8.4a2.8 2.8 0 0 1 5.6 0V13" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/><path d="M1.5 13h13" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></symbol>
+    <symbol id="i-firewall" viewBox="0 0 16 16"><path d="M8 1.6 13 3.4v4.1c0 3.1-2.1 5.6-5 6.9-2.9-1.3-5-3.8-5-6.9V3.4z" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/><path d="M5.6 8.1 7.3 9.8l3.1-3.4" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
     <symbol id="i-copy" viewBox="0 0 16 16"><rect x="5.2" y="5.2" width="8.4" height="8.4" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.2"/><path d="M10.8 5.2V3.6c0-.7-.5-1.2-1.2-1.2H3.6c-.7 0-1.2.5-1.2 1.2v6c0 .7.5 1.2 1.2 1.2h1.6" fill="none" stroke="currentColor" stroke-width="1.2"/></symbol>
   </defs>
 </svg>
@@ -181,6 +182,10 @@
         <button class="tool-card" id="tool-tun" type="button">
           <svg class="ico tool-ico" aria-hidden="true"><use href="#i-tunnel"/></svg>
           <span class="tool-text"><b>SSH tunnel</b><span>Mở cổng trên máy này tới dịch vụ sau server (-L), hoặc SOCKS proxy đi qua server (-D); lưu và tự bật theo server</span></span>
+        </button>
+        <button class="tool-card" id="tool-fw" type="button">
+          <svg class="ico tool-ico" aria-hidden="true"><use href="#i-firewall"/></svg>
+          <span class="tool-text"><b>Tường lửa</b><span>ufw, firewalld, nftables, iptables: xem quy tắc, mở/chặn cổng, chặn IP; tự hoàn tác nếu mất kết nối</span></span>
         </button>
       </div>
       <p class="files-msg" id="tools-msg" hidden></p>
@@ -619,6 +624,38 @@
       <span class="net-status" id="disk-grow-status"></span>
       <button class="btn" value="cancel" id="disk-grow-cancel">Huỷ</button>
       <button class="btn btn-primary" type="button" id="disk-grow-run" disabled>Thực hiện</button>
+    </footer>
+  </form>
+</dialog>
+
+<dialog class="dialog dialog-xl" id="fw-dialog" aria-labelledby="fw-title">
+  <form method="dialog" autocomplete="off">
+    <header class="dialog-head">
+      <svg class="dialog-ico" aria-hidden="true"><use href="#i-firewall"/></svg>
+      <div class="net-title">
+        <h2 id="fw-title">Tường lửa</h2>
+        <p class="dialog-sub" id="fw-sub"></p>
+      </div>
+      <button class="btn btn-ghost btn-square" id="fw-reload" type="button" title="Đọc lại" aria-label="Đọc lại"><svg class="ico"><use href="#i-refresh"/></svg></button>
+      <button class="btn btn-ghost btn-square" value="close" formnovalidate title="Đóng" aria-label="Đóng"><svg class="ico"><use href="#i-x"/></svg></button>
+    </header>
+    <div class="fw-body" id="fw-main"></div>
+    <footer class="dialog-foot">
+      <span class="net-status" id="fw-status"></span>
+    </footer>
+  </form>
+</dialog>
+
+<dialog class="dialog dialog-lg" id="fw-review" aria-labelledby="fw-review-title">
+  <form method="dialog" autocomplete="off">
+    <header class="dialog-head">
+      <svg class="dialog-ico" aria-hidden="true"><use href="#i-firewall"/></svg>
+      <div class="net-title"><h2 id="fw-review-title">Xem trước thay đổi</h2><p class="dialog-sub" id="fw-review-sub"></p></div>
+    </header>
+    <div class="dialog-body" id="fw-review-body"></div>
+    <footer class="dialog-foot">
+      <button class="btn" value="cancel" id="fw-review-cancel">Huỷ</button>
+      <button class="btn btn-primary" value="ok" id="fw-review-ok">Áp dụng</button>
     </footer>
   </form>
 </dialog>

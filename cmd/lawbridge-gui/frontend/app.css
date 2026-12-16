@@ -701,3 +701,28 @@ input[type=number]::-webkit-inner-spin-button { opacity: .4; }
 .tun-checks { display: flex; align-items: center; gap: 18px; }
 .tun-checks .btn { margin-left: auto; }
 #tun-body .tm-hint { margin-top: 14px; }
+
+/* Firewall tool */
+.fw-body { flex: 1; min-height: 0; overflow-y: auto; padding: 14px 20px; display: flex; flex-direction: column; gap: 10px; user-select: text; }
+.fw-head { display: flex; flex-wrap: wrap; gap: 10px 18px; align-items: center; justify-content: space-between; }
+.fw-state { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; font-size: 12.5px; }
+.fw-badge { padding: 2px 8px; border-radius: 999px; background: var(--surface-3); color: var(--text); font-weight: 600; font-size: 12px; }
+.fw-on { color: var(--ok); font-weight: 600; }
+.fw-off { color: var(--warn); font-weight: 600; }
+.fw-switch { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 12.5px; }
+.fw-policy { width: auto; height: 30px; }
+.fw-note { margin: 0; }
+.fw-persist, .fw-managed, .fw-save { margin: 0; font-size: 12px; }
+.fw-add { display: flex; flex-wrap: wrap; gap: 8px 10px; align-items: flex-end; padding: 10px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2); }
+.fw-field { display: flex; flex-direction: column; gap: 3px; font-size: 11.5px; }
+.fw-field .input { height: 30px; width: auto; min-width: 90px; }
+.fw-field .fw-ports { width: 150px; }
+.fw-rules td { white-space: normal; }
+.fw-rules .fw-act.allow, .fw-rules .fw-act.limit { color: var(--ok); }
+.fw-rules .fw-act.deny, .fw-rules .fw-act.reject { color: var(--err); }
+.fw-cmt { max-width: 220px; overflow-wrap: anywhere; }
+.fw-none { padding: 20px; }
+.fw-raw summary { cursor: pointer; color: var(--text-2); font-size: 12px; }
+.fw-raw pre { margin: 6px 0 0; padding: 8px 10px; max-height: 260px; overflow: auto; border-radius: var(--radius); background: var(--surface-2); font-size: 11.5px; white-space: pre; }
+.fw-pending { display: flex; flex-wrap: wrap; gap: 10px 16px; align-items: center; justify-content: space-between; padding: 10px 12px; border-radius: var(--radius); border: 1px solid rgba(240, 180, 41, .45); background: rgba(240, 180, 41, .1); color: var(--text); font-size: 12.5px; }
+.fw-pending-b { display: flex; gap: 8px; }

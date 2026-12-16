@@ -1,0 +1,24 @@
+@@os
+debian 
+@@tools
+nft
+iptables
+ip6tables
+iptables-save
+ip6tables-save
+iptables-restore
+ip6tables-restore
+setsid
+@@init
+other
+@@nftversion
+nftables v1.0.6 (Lester Gooch #5)
+@@nft
+@@iptversion
+iptables v1.8.9 (nf_tables)
+@@ipt
+@@ip6t
+@@persist
+file /etc/nftables.conf
+@@rollback
+@@end
