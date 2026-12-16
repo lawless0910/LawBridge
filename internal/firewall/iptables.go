@@ -2,6 +2,7 @@ package firewall
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -79,7 +80,7 @@ func (s *State) parseIptables(sec map[string][]string) view {
 	s.iptNft = strings.Contains(first(sec["iptversion"]), "nf_tables")
 	pol, rules := parseSave(sec["ipt"])
 	pol6, rules6 := parseSave(sec["ip6t"])
-	s.ipt6 = len(pol6) > 0 && s.HasTool("ip6tables")
+	s.ipt6 = s.HasTool("ip6tables") && (len(pol6) > 0 || slices.Contains(sec["ip6t"], "# ip6tables works"))
 	var v view
 	for _, p := range []map[string]string{pol, pol6} {
 		for chain := range p {

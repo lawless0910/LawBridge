@@ -173,8 +173,10 @@ if command -v iptables >/dev/null 2>&1; then
   echo @@iptversion
   iptables -V 2>&1
   echo @@ipt
+  iptables -S >/dev/null 2>&1
   $T iptables-save 2>/dev/null
   echo @@ip6t
+  ip6tables -S >/dev/null 2>&1 && echo "# ip6tables works"
   $T ip6tables-save 2>/dev/null
 fi
 echo @@persist
@@ -309,7 +311,7 @@ func Parse(out, sshConn string) (State, error) {
 	}
 	if ipt {
 		addRaw("iptables-save", sec["ipt"])
-		addRaw("ip6tables-save", sec["ip6t"])
+		addRaw("ip6tables-save", slices.DeleteFunc(slices.Clone(sec["ip6t"]), func(l string) bool { return l == "# ip6tables works" }))
 	}
 	s.Persist = s.persistWord()
 	if s.Backend == BackendNone && len(s.Available) == 0 {

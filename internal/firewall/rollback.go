@@ -106,18 +106,22 @@ FWRB
 			}
 			fmt.Fprintf(&b, `nft list table %[2]s > "$d/nft.%[1]d" 2>/dev/null || rm -f "$d/nft.%[1]d"
 cat >> "$d/restore.sh" <<'FWRB'
-{ echo "add table %[2]s"; echo "delete table %[2]s"; [ -f "$d/nft.%[1]d" ] && cat "$d/nft.%[1]d"; } > "$d/load.%[1]d" && nft -f "$d/load.%[1]d" && echo "table %[2]s restored"
+{ echo "add table %[2]s"; echo "delete table %[2]s"; if [ -f "$d/nft.%[1]d" ]; then cat "$d/nft.%[1]d"; fi; } > "$d/load.%[1]d" && nft -f "$d/load.%[1]d" && echo "table %[2]s restored"
 FWRB
 `, i, t)
 		}
 	case BackendIptables:
-		b.WriteString(`iptables-save > "$d/v4" || fail "iptables-save"
+		// Listing loads the filter table: a dump without it would not
+		// undo rules added to it.
+		b.WriteString(`iptables -S >/dev/null 2>&1
+iptables-save > "$d/v4" || fail "iptables-save"
 cat >> "$d/restore.sh" <<'FWRB'
 iptables-restore < "$d/v4" && echo "iptables restored"
 FWRB
 `)
 		if s.ipt6 {
-			b.WriteString(`ip6tables-save > "$d/v6" && cat >> "$d/restore.sh" <<'FWRB'
+			b.WriteString(`ip6tables -S >/dev/null 2>&1
+ip6tables-save > "$d/v6" && cat >> "$d/restore.sh" <<'FWRB'
 ip6tables-restore < "$d/v6" && echo "ip6tables restored"
 FWRB
 `)
@@ -139,7 +143,7 @@ if [ -d /run/systemd/system ] && command -v systemd-run >/dev/null 2>&1; then
 fi
 if [ -z "$started" ]; then
   if command -v setsid >/dev/null 2>&1; then
-    setsid sh "$d/watch.sh" "$d" </dev/null >/dev/null 2>&1 &
+    setsid /bin/sh "$d/watch.sh" "$d" </dev/null >/dev/null 2>&1 &
   else
     nohup sh "$d/watch.sh" "$d" </dev/null >/dev/null 2>&1 &
   fi
