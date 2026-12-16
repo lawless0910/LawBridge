@@ -23,15 +23,16 @@ import (
 // App is bound to the webview: its exported methods are callable from JS as
 // window.go.main.App.<Method>. It only adapts desktop.Manager.
 type App struct {
-	ctx   context.Context
-	paths appPaths
-	store *store.Store
-	mgr   *desktop.Manager
-	audit *audit.Writer // nil when the log could not be opened
+	ctx     context.Context
+	paths   appPaths
+	store   *store.Store
+	scripts *store.Scripts
+	mgr     *desktop.Manager
+	audit   *audit.Writer // nil when the log could not be opened
 }
 
 func newApp(p appPaths) *App {
-	return &App{paths: p, store: store.New(p.Sessions)}
+	return &App{paths: p, store: store.New(p.Sessions), scripts: store.NewScripts(p.Scripts)}
 }
 
 type wailsEmitter struct{ ctx context.Context }
@@ -238,6 +239,23 @@ func (a *App) SvcAction(id, action, unit string) (desktop.SvcResult, error) {
 
 // SvcClose closes the services tool.
 func (a *App) SvcClose(id string) { a.mgr.SvcClose(id) }
+
+// RunStart runs a command or script on several tabs' servers.
+func (a *App) RunStart(req desktop.RunRequest) (desktop.RunStarted, error) {
+	return a.mgr.RunStart(req)
+}
+
+// RunStop stops a run.
+func (a *App) RunStop(id string) { a.mgr.RunStop(id) }
+
+// ListScripts returns the saved scripts.
+func (a *App) ListScripts() ([]store.Script, error) { return a.scripts.List() }
+
+// SaveScript saves a script.
+func (a *App) SaveScript(s store.Script) (store.Script, error) { return a.scripts.Save(s) }
+
+// DeleteScript removes a saved script.
+func (a *App) DeleteScript(id string) error { return a.scripts.Delete(id) }
 
 // SaveText asks where to save text, such as a log, and writes it there.
 // It returns the path, or "" when the person cancelled.

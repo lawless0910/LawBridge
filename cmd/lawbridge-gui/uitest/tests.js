@@ -811,6 +811,87 @@
     eq([typed(b), typed(c)], ['uptime\r', ''], 'others after multi mode is off');
   });
 
+  test('run tool runs a saved script on ticked servers and shows each one\'s output', async () => {
+    const btns = [...$('tabs').children];
+    const ids = btns.map((b) => 'tab' + b.querySelector('.tab-title').textContent.slice(1));
+    ok(ids.length >= 3, 'needs three tabs');
+    const [a, b, c] = ids;
+    T.emit('tab:state', { id: c, title: 'm' + c.slice(3), target: 'u@h', state: 'closed', internet: { state: '' } });
+    btns[0].click();
+    $('side-tab-tools').click();
+    ok(!$('tool-run').disabled, 'run tool usable');
+    $('tool-run').click();
+    await until(() => $('run-dialog').open && $('run-scripts').querySelector('[data-id="sc1"]'), 'dialog with saved scripts');
+    const ticks = () => [...$('run-targets').querySelectorAll('input')].filter((x) => x.checked).map((x) => x.dataset.tab);
+    eq(ticks(), [a], 'the active tab ticked');
+    ok(![...$('run-targets').querySelectorAll('input')].some((x) => x.dataset.tab === c), 'closed tab not listed');
+    $('run-scripts').querySelector('[data-id="sc1"]').click();
+    eq($('run-script').value, 'df -h /', 'saved script loaded');
+    $('run-all').click();
+    eq(ticks(), ids.filter((x) => x !== c), 'all connected ticked');
+
+    $('run-go').click();
+    await until(() => $('confirm-dialog').open, 'asked before running on many');
+    ok($('confirm-message').textContent.includes(`${ids.length - 1} server`), 'count said');
+    $('confirm-dialog').close('ok');
+    await until(() => calls('RunStart').length === 1 && !$('run-stop').hidden, 'RunStart');
+    eq(calls('RunStart')[0].args[0], { tabs: ids.filter((x) => x !== c), script: 'df -h /', sudo: false }, 'run request');
+    ok($('run-script').readOnly && $('run-go').hidden, 'locked while running');
+    const res = (id) => $('run-results').querySelector(`[data-tab="${id}"]`);
+    await until(() => res(a) && res(a).querySelector('pre').textContent === 'early green\n', () => 'early output, have ' + (res(a) && res(a).querySelector('pre').textContent));
+
+    T.emit('run:out', 'run1', b, 'copy 10%\rcopy 50%\rcopy 100%\nnext\n');
+    T.emit('run:out', 'other', b, 'not this run\n');
+    T.emit('run:end', 'run1', a, { status: 'ok', code: 0, ms: 1200 });
+    T.emit('run:end', 'run1', b, { status: 'failed', code: 2, ms: 300 });
+    await until(() => res(b).classList.contains('failed') && res(a).classList.contains('ok'), 'ends shown');
+    await until(() => res(b).querySelector('pre').textContent === 'copy 100%\nnext\n', () => 'progress line, have ' + JSON.stringify(res(b).querySelector('pre').textContent));
+    ok(res(b).querySelector('.run-state').textContent.startsWith('Lỗi (mã 2)'), 'exit code shown: ' + res(b).querySelector('.run-state').textContent);
+    for (const id of ids.slice(2).filter((x) => x !== c)) T.emit('run:end', 'run1', id, { status: 'error', code: -1, error: 'mất kết nối tới server', ms: 5 });
+    T.emit('run:done', 'run1');
+    await until(() => !$('run-go').hidden && $('run-stop').hidden, 'done');
+    ok($('run-status').classList.contains('err') && /không thành công/.test($('run-status').textContent), 'summary: ' + $('run-status').textContent);
+    $('run-only-bad').click();
+    await until(() => res(a).hidden && !res(b).hidden, 'only failures shown');
+    $('run-only-bad').click();
+
+    $('run-export').click();
+    await until(() => calls('SaveText').length >= 1 && calls('SaveText').at(-1).args[0].startsWith('ket-qua-'), 'export');
+    const text = calls('SaveText').at(-1).args[1];
+    ok(text.includes('# df -h /') && text.includes('===== m' + a.slice(3)) && text.includes('copy 100%'), 'export text');
+
+    // Save under a new name, then delete the old one.
+    $('run-script').value = 'uptime';
+    $('run-sudo').checked = true;
+    $('run-save').click();
+    await until(() => $('input-dialog').open, 'name asked');
+    $('input-value').value = 'load';
+    $('input-dialog').close('ok');
+    await until(() => calls('SaveScript').length === 1, 'SaveScript');
+    eq(calls('SaveScript')[0].args[0], { id: '', name: 'load', body: 'uptime', sudo: true }, 'saved');
+    await until(() => $('run-scripts').querySelector('[data-id="sc2"]'), 'listed');
+    $('run-scripts').querySelector('[data-id="sc1"] .run-del').click();
+    await until(() => $('confirm-dialog').open, 'delete asked');
+    $('confirm-dialog').close('ok');
+    await until(() => calls('DeleteScript').length === 1 && !$('run-scripts').querySelector('[data-id="sc1"]'), 'deleted');
+
+    // A single server without sudo runs without asking; closing while it
+    // runs asks, then stops it.
+    $('run-all').click();
+    [...$('run-targets').querySelectorAll('input')].find((x) => x.dataset.tab === a).click();
+    $('run-sudo').checked = false;
+    $('run-go').click();
+    await until(() => calls('RunStart').length === 2 && !$('run-stop').hidden, 'second run');
+    eq(calls('RunStart')[1].args[0].tabs, [a], 'one server');
+    $('run-dialog').querySelector('button[value="close"]').click();
+    await until(() => $('confirm-dialog').open, 'close asks');
+    $('confirm-dialog').close('ok');
+    await until(() => calls('RunStop').length === 1 && !$('run-dialog').open, 'stopped and closed');
+    eq(calls('RunStop')[0].args, ['run2'], 'RunStop args');
+    T.emit('run:done', 'run2');
+    $('side-tab-servers').click();
+  });
+
   test('Ctrl+Shift+W closes tabs, then the welcome screen returns', async () => {
     const ids = [];
     while ($('tabs').children.length) {

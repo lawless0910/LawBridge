@@ -50,6 +50,8 @@
       { name: 'ssh.service', description: 'OpenBSD Secure Shell server', load: 'loaded', active: 'active', sub: 'running', enabled: 'enabled' },
     ],
     svcInit: 'systemd',
+    states: {}, // tab id -> last tab:state emitted
+    scripts: [{ id: 'sc1', name: 'disk', body: 'df -h /', sudo: false }],
     logMore: [], // what the next SvcLog with a cursor returns
     fs: {
       '/home/me': [
@@ -66,6 +68,7 @@
       { id: 's2', name: 'beta', host: 'fd00::25', port: 2222, user: 'admin', key_path: '' },
     ],
     emit(name, ...args) {
+      if (name === 'tab:state') T.states[args[0].id] = args[0];
       (handlers[name] || []).forEach((f) => f(...args));
     },
     data(id, s) {
@@ -257,6 +260,27 @@
       return { ok: true, output: '', detail: { ...s, path: '', pid: 812, since: '', memory: -1, tasks: -1, restarts: 0, result: 'success', unit: '' } };
     },
     SvcClose: async (...a) => record('SvcClose', ...a),
+    RunStart: async (req) => {
+      record('RunStart', req);
+      const id = 'run' + T.calls.filter((c) => c.name === 'RunStart').length;
+      // Output can beat RunStart's answer: the UI must keep it.
+      T.emit('run:out', id, req.tabs[0], 'early \x1b[32mgreen\x1b[0m\n');
+      const tabs = T.states;
+      return { id, targets: req.tabs.map((t) => ({ tab: t, title: tabs[t] ? tabs[t].title : t, target: tabs[t] ? tabs[t].target : '' })) };
+    },
+    RunStop: async (...a) => record('RunStop', ...a),
+    ListScripts: async () => JSON.parse(JSON.stringify(T.scripts)),
+    SaveScript: async (s) => {
+      record('SaveScript', s);
+      const i = T.scripts.findIndex((x) => x.id === s.id);
+      const saved = { ...s, id: s.id || 'sc' + (T.scripts.length + 1) };
+      if (i >= 0) T.scripts[i] = saved; else T.scripts.push(saved);
+      return saved;
+    },
+    DeleteScript: async (id) => {
+      record('DeleteScript', id);
+      T.scripts = T.scripts.filter((x) => x.id !== id);
+    },
     SaveText: async (name, text) => {
       record('SaveText', name, text);
       return 'C:\\Users\\me\\Downloads\\' + name;

@@ -667,6 +667,7 @@
   }
 
   function renderTabs() {
+    renderRunTargets();
     const box = $('tabs');
     const want = S.order.map((id) => tabButton(S.tabs.get(id)));
     const have = box.children;
@@ -1664,6 +1665,7 @@
     $('tool-net').disabled = !ok;
     $('tool-health').disabled = !ok;
     $('tool-svc').disabled = !ok;
+    $('tool-run').disabled = !connectedTabs().length;
     $('tools-msg').hidden = ok;
     $('tools-msg').textContent = t ? 'Tab này chưa kết nối.' : 'Mở một tab SSH để dùng công cụ.';
   }
@@ -2249,6 +2251,372 @@
     if (!dirtyNames().length || N.busy) return;
     e.preventDefault();
     if (await confirmDialog('Bỏ các thay đổi?', 'Các thay đổi chưa áp dụng sẽ mất.', 'Bỏ thay đổi', true)) $('net-dialog').close();
+  }
+
+  // ------------------------------------------------------------------- run
+  // One command or script on several connected tabs' servers at once
+  // (desktop/run.go). Output streams in as run:out events, one block per
+  // server; run:end says how each ended, run:done that all have.
+  const RN = {
+    id: '', // the run going on, '' when none
+    starting: false,
+    early: [], // events that came before RunStart returned
+    picked: new Set(), // tab ids ticked
+    res: new Map(), // tab id -> { title, target, text, end, open, el }
+    order: [],
+    scripts: [],
+    script: null, // the saved script loaded, if any
+    begun: 0,
+  };
+  const RUN_KEEP = 2 << 20; // characters kept per server
+  const RUN_STATUS = { ok: 'OK', failed: 'Lỗi', cancelled: 'Đã dừng', error: 'Không chạy được' };
+
+  const connectedTabs = () => S.order.map((id) => S.tabs.get(id)).filter(isConnected);
+
+  // Terminal output as plain text: colours and cursor codes dropped, a
+  // line redrawn with \r (progress bars) kept as last drawn.
+  function plainText(s) {
+    return s.replace(/\x1b\[[0-9;?]*[ -/]*[@-~]/g, '').replace(/\x1b\][^\x07\x1b]*(\x07|\x1b\\)/g, '').replace(/\r\n/g, '\n')
+      .split('\n').map((l) => (l.includes('\r') ? l.slice(l.lastIndexOf('\r', l.length - 2) + 1).replace(/\r$/, '') : l)).join('\n');
+  }
+
+  function fmtDur(ms) {
+    if (ms < 1000) return ms + ' ms';
+    if (ms < 60000) return (ms / 1000).toFixed(1).replace(/\.0$/, '') + ' giây';
+    return Math.floor(ms / 60000) + ' phút ' + Math.round((ms % 60000) / 1000) + ' giây';
+  }
+
+  async function openRun() {
+    const tabs = connectedTabs();
+    if (!tabs.length) return;
+    const live = new Set(tabs.map((t) => t.id));
+    RN.picked = new Set([...RN.picked].filter((id) => live.has(id)));
+    if (!RN.picked.size) {
+      const t = S.tabs.get(S.active);
+      RN.picked.add(isConnected(t) ? t.id : tabs[0].id);
+    }
+    runStatus('');
+    const d = $('run-dialog');
+    d.returnValue = '';
+    d.showModal();
+    renderRunTargets();
+    renderRunResults();
+    $('run-script').focus();
+    loadScripts();
+  }
+
+  function runStatus(text, err) {
+    $('run-status').textContent = text;
+    $('run-status').classList.toggle('err', !!err);
+  }
+
+  function renderRunTargets() {
+    if (!$('run-dialog').open && !RN.starting) return;
+    const tabs = connectedTabs();
+    const busy = !!RN.id || RN.starting;
+    const rows = tabs.map((t) => h('label', { class: 'net-item run-target' + (RN.picked.has(t.id) ? ' sel' : '') },
+      h('input', { type: 'checkbox', checked: RN.picked.has(t.id), disabled: busy, 'data-tab': t.id,
+        onchange: (e) => { if (e.target.checked) RN.picked.add(t.id); else RN.picked.delete(t.id); renderRunTargets(); } }),
+      h('span', { class: 'net-name', text: t.state.title }),
+      h('span', { class: 'run-tgt mono', text: t.state.target })));
+    if (!rows.length) rows.push(h('div', { class: 'net-empty', text: 'Không có tab nào đang kết nối.' }));
+    $('run-targets').replaceChildren(...rows);
+    const n = tabs.filter((t) => RN.picked.has(t.id)).length;
+    $('run-sub').textContent = `${n}/${tabs.length} server đang kết nối được chọn`;
+    $('run-all').textContent = n === tabs.length && n ? 'Bỏ chọn' : 'Chọn tất cả';
+    $('run-all').disabled = busy || !tabs.length;
+    $('run-go').hidden = busy;
+    $('run-stop').hidden = !RN.id;
+    $('run-go').disabled = !n;
+    $('run-sudo').disabled = busy;
+    $('run-script').readOnly = busy;
+  }
+
+  async function loadScripts() {
+    try {
+      RN.scripts = (await api().ListScripts()) || [];
+    } catch (e) {
+      RN.scripts = [];
+      runStatus('Không đọc được script đã lưu: ' + errText(e), true);
+    }
+    renderScripts();
+  }
+
+  function renderScripts() {
+    const rows = RN.scripts.map((s) => h('div', { class: 'net-item run-saved' + (RN.script && RN.script.id === s.id ? ' sel' : ''), 'data-id': s.id, title: s.body,
+      onclick: () => useScript(s) },
+    icon('i-file'),
+    h('span', { class: 'net-name', text: s.name + (s.sudo ? ' (sudo)' : '') }),
+    h('button', { class: 'btn btn-ghost run-del', type: 'button', title: 'Xoá script này', 'aria-label': 'Xoá',
+      onclick: (e) => { e.stopPropagation(); deleteScript(s); } }, icon('i-trash'))));
+    if (!rows.length) rows.push(h('div', { class: 'run-none', text: 'Chưa lưu script nào. Gõ lệnh rồi bấm "Lưu script".' }));
+    $('run-scripts').replaceChildren(...rows);
+  }
+
+  function useScript(s) {
+    if (RN.id || RN.starting) return;
+    RN.script = s;
+    $('run-script').value = s.body;
+    $('run-sudo').checked = !!s.sudo;
+    renderScripts();
+  }
+
+  async function saveScript() {
+    const body = $('run-script').value;
+    if (!body.trim()) {
+      runStatus('Chưa có gì để lưu.', true);
+      return;
+    }
+    const name = await inputDialog('Lưu script', 'Tên script', RN.script ? RN.script.name : '', 'Lưu');
+    if (!name) return;
+    const same = RN.scripts.find((s) => s.name.toLowerCase() === name.toLowerCase());
+    if (same && (!RN.script || same.id !== RN.script.id)
+      && !(await confirmDialog('Ghi đè script?', `Đã có script tên "${same.name}". Thay nó bằng nội dung này?`, 'Ghi đè', true))) return;
+    const id = same ? same.id : RN.script && RN.script.name.toLowerCase() === name.toLowerCase() ? RN.script.id : '';
+    try {
+      RN.script = await api().SaveScript({ id, name, body, sudo: $('run-sudo').checked });
+      runStatus(`Đã lưu "${RN.script.name}".`);
+    } catch (e) {
+      runStatus('Không lưu được: ' + errText(e), true);
+    }
+    loadScripts();
+  }
+
+  async function deleteScript(s) {
+    if (!(await confirmDialog('Xoá script?', `Xoá script "${s.name}" khỏi máy này?`, 'Xoá', true))) return;
+    try {
+      await api().DeleteScript(s.id);
+      if (RN.script && RN.script.id === s.id) RN.script = null;
+    } catch (e) {
+      runStatus('Không xoá được: ' + errText(e), true);
+    }
+    loadScripts();
+  }
+
+  async function startRun() {
+    if (RN.id || RN.starting) return;
+    const script = $('run-script').value;
+    const tabs = connectedTabs().filter((t) => RN.picked.has(t.id));
+    const sudo = $('run-sudo').checked;
+    if (!script.trim()) {
+      runStatus('Chưa nhập lệnh.', true);
+      $('run-script').focus();
+      return;
+    }
+    if (!tabs.length) {
+      runStatus('Chưa chọn server nào.', true);
+      return;
+    }
+    if (tabs.length > 1 || sudo) {
+      const names = tabs.map((t) => t.state.title).join(', ');
+      const ok = await confirmDialog('Chạy lệnh?', `Chạy trên ${tabs.length} server${sudo ? ', bằng sudo (quyền root)' : ''}: ${names}.`, 'Chạy', sudo);
+      if (!ok) return;
+    }
+    RN.starting = true;
+    RN.early = [];
+    RN.res = new Map();
+    RN.order = [];
+    RN.begun = Date.now();
+    runStatus('Đang chạy…');
+    renderRunTargets();
+    let r;
+    try {
+      r = await api().RunStart({ tabs: tabs.map((t) => t.id), script, sudo });
+    } catch (e) {
+      RN.starting = false;
+      runStatus(errText(e), true);
+      renderRunTargets();
+      return;
+    }
+    RN.starting = false;
+    RN.id = r.id;
+    for (const t of r.targets || []) {
+      RN.res.set(t.tab, { title: t.title, target: t.target, text: '', cut: false, end: null, open: true, el: null, pre: null });
+      RN.order.push(t.tab);
+    }
+    renderRunTargets();
+    renderRunResults();
+    const early = RN.early;
+    RN.early = [];
+    for (const [name, args] of early) RUN_EVENTS[name](...args);
+  }
+
+  function stopRun() {
+    if (RN.id) api().RunStop(RN.id);
+    runStatus('Đang dừng…');
+  }
+
+  const RUN_EVENTS = {
+    out(run, tab, text) {
+      if (run !== RN.id) {
+        if (RN.starting) RN.early.push(['out', [run, tab, text]]);
+        return;
+      }
+      const x = RN.res.get(tab);
+      if (!x) return;
+      x.text += text;
+      if (x.text.length > RUN_KEEP) {
+        x.text = x.text.slice(x.text.length - RUN_KEEP);
+        x.cut = true;
+      }
+      paintRes(tab);
+    },
+    end(run, tab, end) {
+      if (run !== RN.id) {
+        if (RN.starting) RN.early.push(['end', [run, tab, end]]);
+        return;
+      }
+      const x = RN.res.get(tab);
+      if (!x) return;
+      x.end = end;
+      if (end.status === 'ok' && RN.res.size > 3) x.open = false; // many servers: keep the failures in view
+      paintRes(tab);
+      renderRunSum();
+    },
+    done(run) {
+      if (run !== RN.id) {
+        if (RN.starting) RN.early.push(['done', [run]]);
+        return;
+      }
+      RN.id = '';
+      renderRunTargets();
+      renderRunSum();
+      const bad = [...RN.res.values()].filter((x) => !x.end || x.end.status !== 'ok').length;
+      runStatus(bad ? `Xong sau ${fmtDur(Date.now() - RN.begun)}: ${bad}/${RN.res.size} server không thành công.`
+        : `Xong sau ${fmtDur(Date.now() - RN.begun)}: thành công trên cả ${RN.res.size} server.`, bad > 0);
+    },
+  };
+
+  function resState(x) {
+    if (!x.end) return { cls: 'busy', text: 'Đang chạy…' };
+    const e = x.end;
+    let text = RUN_STATUS[e.status] || e.status;
+    if (e.status === 'failed') text += ` (mã ${e.code})`;
+    if (e.error) text += ': ' + e.error;
+    if (e.status !== 'error') text += ' · ' + fmtDur(e.ms);
+    return { cls: e.status, text };
+  }
+
+  function renderRunResults() {
+    const box = $('run-results');
+    if (!RN.order.length) {
+      box.replaceChildren();
+      $('run-resbar').hidden = true;
+      return;
+    }
+    $('run-resbar').hidden = false;
+    box.replaceChildren(...RN.order.map((id) => {
+      const x = RN.res.get(id);
+      x.pre = h('pre', { class: 'svc-pre run-out', tabindex: '0' });
+      x.state = h('span', { class: 'run-state' });
+      x.el = h('div', { class: 'run-res', 'data-tab': id },
+        h('div', { class: 'run-res-head', role: 'button', tabindex: '0', onclick: () => { x.open = !x.open; paintRes(id); },
+          onkeydown: (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); x.open = !x.open; paintRes(id); } } },
+        h('span', { class: 'dot' }),
+        h('b', { text: x.title }),
+        h('span', { class: 'run-tgt mono', text: x.target }),
+        x.state,
+        h('button', { class: 'btn btn-ghost run-copy', type: 'button', title: 'Copy output của server này', 'aria-label': 'Copy',
+          onclick: (e) => { e.stopPropagation(); copyRes(x); } }, icon('i-copy'))),
+        x.pre);
+      paintRes(id, true);
+      return x.el;
+    }));
+    renderRunSum();
+  }
+
+  function paintRes(id, now) {
+    const x = RN.res.get(id);
+    if (!x || !x.el) return;
+    if (!now) {
+      if (x.raf) return;
+      x.raf = setTimeout(() => { x.raf = 0; paintRes(id, true); }, 60);
+      return;
+    }
+    const st = resState(x);
+    x.el.className = 'run-res ' + st.cls + (x.open ? '' : ' shut');
+    x.state.textContent = st.text;
+    x.el.hidden = $('run-only-bad').checked && x.end && x.end.status === 'ok';
+    const pre = x.pre;
+    const atEnd = pre.scrollTop + pre.clientHeight >= pre.scrollHeight - 4;
+    let text = plainText(x.text);
+    if (x.cut) text = '… (phần đầu đã bỏ bớt)\n' + text;
+    if (x.end && x.end.dropped) text += `\n… (${fmtSize(x.end.dropped)} output nữa không hiện)`;
+    if (!text && x.end) text = '(không in ra gì)';
+    pre.textContent = text;
+    if (atEnd) pre.scrollTop = pre.scrollHeight;
+  }
+
+  function renderRunSum() {
+    const all = [...RN.res.values()];
+    const n = (s) => all.filter((x) => x.end && x.end.status === s).length;
+    const running = all.filter((x) => !x.end).length;
+    const parts = [];
+    if (running) parts.push(`${running} đang chạy`);
+    if (n('ok')) parts.push(`${n('ok')} OK`);
+    if (n('failed')) parts.push(`${n('failed')} lỗi`);
+    if (n('error')) parts.push(`${n('error')} không chạy được`);
+    if (n('cancelled')) parts.push(`${n('cancelled')} đã dừng`);
+    $('run-sum').textContent = parts.join(' · ');
+  }
+
+  async function copyRes(x) {
+    try {
+      if ((await rt().ClipboardSetText(plainText(x.text))) === false) throw new Error('clipboard');
+      toast('Đã copy');
+    } catch (_) {
+      toast('Không copy được vào clipboard', true);
+    }
+  }
+
+  async function exportRun() {
+    const stamp = new Date().toISOString().slice(0, 16).replace(/[-:]/g, '').replace('T', '-');
+    const parts = [`# ${$('run-script').value.trim().split('\n').join('\n# ')}`, ''];
+    for (const id of RN.order) {
+      const x = RN.res.get(id);
+      parts.push(`===== ${x.title} (${x.target}) — ${resState(x).text} =====`, plainText(x.text).replace(/\n$/, ''), '');
+    }
+    try {
+      const p = await api().SaveText(`ket-qua-${stamp}.txt`, parts.join('\n'));
+      if (p) toast('Đã lưu ' + p);
+    } catch (e) {
+      toast('Không lưu được: ' + errText(e), true);
+    }
+  }
+
+  async function closeRunAsk(e) {
+    if (!RN.id && !RN.starting) return;
+    e.preventDefault();
+    if (await confirmDialog('Dừng lượt đang chạy?', 'Lệnh còn đang chạy trên server sẽ bị dừng.', 'Dừng và đóng', true)) {
+      stopRun();
+      $('run-dialog').close();
+    }
+  }
+
+  function bindRun() {
+    rt().EventsOn('run:out', RUN_EVENTS.out);
+    rt().EventsOn('run:end', RUN_EVENTS.end);
+    rt().EventsOn('run:done', RUN_EVENTS.done);
+    $('tool-run').addEventListener('click', openRun);
+    $('run-go').addEventListener('click', startRun);
+    $('run-stop').addEventListener('click', stopRun);
+    $('run-save').addEventListener('click', saveScript);
+    $('run-export').addEventListener('click', exportRun);
+    $('run-only-bad').addEventListener('change', () => RN.order.forEach((id) => paintRes(id, true)));
+    $('run-all').addEventListener('click', () => {
+      const tabs = connectedTabs();
+      const all = tabs.every((t) => RN.picked.has(t.id));
+      RN.picked = all ? new Set() : new Set(tabs.map((t) => t.id));
+      renderRunTargets();
+    });
+    $('run-script').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && e.ctrlKey) {
+        e.preventDefault();
+        startRun();
+      }
+    });
+    $('run-form').addEventListener('submit', (e) => { if (e.submitter && e.submitter.value === 'close') closeRunAsk(e); });
+    $('run-dialog').addEventListener('cancel', closeRunAsk);
   }
 
   // ---------------------------------------------------------------- health
@@ -3031,6 +3399,7 @@
     bindUI();
     bindFiles();
     bindTools();
+    bindRun();
     toggleSidebar(pref('lb.sidebarHidden') === '1');
     renderTargetHistory();
     renderQuickKey();
