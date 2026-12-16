@@ -328,6 +328,47 @@ này (hoặc riêng file .exe) sang máy cần dùng rồi làm theo các bướ
     systemd, GNU hay BusyBox.
 
 
+12b. TƯỜNG LỬA (tab "Công cụ")
+
+  - Chọn "Tường lửa": LawBridge tự nhận ra cái đang quản lý tường lửa của
+    server: ufw (Ubuntu/Debian), firewalld (RHEL/Rocky/Alma/Oracle,
+    Fedora, SUSE), hoặc bảng nftables / iptables viết tay. Cần sudo như
+    các công cụ khác (hỏi mật khẩu một lần khi mở, không lưu).
+  - Màn hình hiện: đang bật hay tắt, chính sách mặc định cho kết nối vào,
+    danh sách quy tắc (hướng, cho phép/chặn, cổng, nguồn, card mạng, zone,
+    ghi chú), và nguyên văn đầu ra của ufw/firewall-cmd/nft/iptables-save
+    (bấm để mở). Chain của Docker, libvirt, Kubernetes, fail2ban... chỉ
+    hiện để xem, công cụ không sửa chúng.
+  - Làm được: mở cổng hoặc dải cổng (tcp/udp), chặn cổng, cho phép hoặc
+    chặn một IP/dải IP (có thể chỉ tới một cổng), xoá một quy tắc, bật/tắt
+    tường lửa, đổi chính sách mặc định (cho phép, chặn, từ chối).
+  - Mọi thay đổi đều hiện trước các lệnh sẽ chạy; bấm "Áp dụng" mới chạy.
+  - LawBridge KHÔNG BAO GIỜ làm thay đổi chặn chính kết nối SSH đang dùng
+    (IP máy bạn và cổng SSH): những thay đổi đó bị từ chối kèm lý do. Khi
+    bật tường lửa hoặc chuyển sang "chặn" mặc định, nó tự thêm quy tắc cho
+    phép cổng SSH trước.
+  - Tự hoàn tác: trước khi chạy, server chụp lại tường lửa hiện tại và tự
+    khôi phục sau 60 giây, trừ khi bạn bấm "Giữ thay đổi" (có đếm ngược).
+    Nếu thay đổi làm mất kết nối, cứ chờ: một phút sau server tự quay về
+    như cũ và bạn kết nối lại được. "Hoàn tác ngay" quay về luôn. Bản chụp
+    nằm trong /run (mất khi khởi động lại) và chỉ root đọc được.
+  - Lưu sau khi khởi động lại: ufw và firewalld tự lưu (với firewalld,
+    LawBridge đổi cả cấu hình đang chạy lẫn cấu hình permanent). Với
+    nftables/iptables viết tay, khi bấm "Giữ thay đổi" LawBridge ghi quy
+    tắc vào file mà bản Linux đó nạp lúc khởi động: /etc/nftables.d/ (được
+    include từ /etc/nftables.conf), /etc/sysconfig/iptables (RHEL/CentOS),
+    /etc/iptables/rules.v4 (Debian/Ubuntu có iptables-persistent),
+    /etc/iptables/rules-save (Alpine). Không có chỗ lưu thì công cụ nói rõ
+    thay đổi sẽ mất khi khởi động lại.
+  - Server chưa có tường lửa nào: "Bật tường lửa" tạo một bảng nftables
+    riêng (hoặc quy tắc iptables nếu không có nft) cho phép kết nối đã có,
+    loopback, ICMP và SSH, rồi chặn phần còn lại.
+  - Nếu tường lửa trên server đổi giữa lúc xem trước và lúc áp dụng,
+    LawBridge không chạy gì và tải lại.
+  - Chạy trên Ubuntu, Debian, RHEL/Rocky/Alma/Oracle 7-9, CentOS 7, Fedora,
+    openSUSE/SLES, Alpine.
+
+
 13. CHO SERVER DÙNG INTERNET QUA MÁY NÀY
 
   Server không ra được Internet (ví dụ "apt update" bị treo) có thể tạm
