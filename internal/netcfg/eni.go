@@ -2,6 +2,7 @@ package netcfg
 
 import (
 	"fmt"
+	"net"
 	"net/netip"
 	"regexp"
 	"slices"
@@ -65,6 +66,7 @@ type eniState struct {
 	files []*eniFile
 	order []string
 	v2    bool // ifupdown2: ifreload, several addresses per stanza
+	query bool // ifquery is there to check the files (not in BusyBox)
 	notes []string
 	have  map[string]Iface
 }
@@ -455,6 +457,9 @@ func (e *eniState) plan(have, want []Iface) (*Plan, error) {
 		return p, nil
 	}
 	p.Verify = []string{"ifquery -a >/dev/null"}
+	if !e.query {
+		p.Verify = []string{"ifup -n -a >/dev/null"}
+	}
 	// shut is what goes down and stays down: ifreload and ifup leave alone
 	// what is not "auto", but do not take it down either.
 	var shut []string
@@ -552,7 +557,7 @@ func (e *eniState) write(f Iface, member bool) {
 	case len(v4) > 0:
 		n4.method = "static"
 		for _, a := range v4 {
-			add(n4, "address", a)
+			e.addAddr(n4, a)
 		}
 		if f.Gateway4 != "" {
 			add(n4, "gateway", f.Gateway4)
@@ -626,7 +631,7 @@ func (e *eniState) write(f Iface, member bool) {
 		case len(v6) > 0:
 			n6.method = "static"
 			for _, a := range v6 {
-				add(n6, "address", a)
+				e.addAddr(n6, a)
 			}
 			if f.Gateway6 != "" {
 				add(n6, "gateway", f.Gateway6)
@@ -810,4 +815,21 @@ func failMAC(v string) string {
 		return "follow"
 	}
 	return ""
+}
+
+// addAddr writes an address: "address a/p", or for BusyBox ifup, which
+// wants a netmask, "address a" and "netmask m" (the prefix length for
+// IPv6).
+func (e *eniState) addAddr(s *eniStanza, a string) {
+	p, err := netip.ParsePrefix(a)
+	if e.query || err != nil {
+		s.opts = append(s.opts, eniOpt{key: "address", val: a})
+		return
+	}
+	mask := strconv.Itoa(p.Bits())
+	if p.Addr().Is4() {
+		m := net.CIDRMask(p.Bits(), 32)
+		mask = net.IP(m).String()
+	}
+	s.opts = append(s.opts, eniOpt{key: "address", val: p.Addr().String()}, eniOpt{key: "netmask", val: mask})
 }

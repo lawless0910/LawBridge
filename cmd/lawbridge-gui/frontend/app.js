@@ -1805,7 +1805,7 @@
 
   function renderNet() {
     const info = N.info;
-    $('net-sub').textContent = N.tab ? [N.tab.state.target, info && info.os, info && (info.backend_name || 'không có công cụ cấu hình mạng')].filter(Boolean).join(' · ') : '';
+    $('net-sub').textContent = N.tab ? [N.tab.state.target, info && info.os, info && (info.backend_name || 'chỉ xem được')].filter(Boolean).join(' · ') : '';
     const notes = $('net-notes');
     notes.replaceChildren(...((info && info.notes) || []).map((t) => h('p', { text: t })));
     notes.hidden = !notes.childElementCount;
@@ -1915,7 +1915,7 @@
     }
     if (name === N.info.ssh_iface) box.append(netMsg(`Kết nối SSH đang đi qua card này (${N.info.ssh_addr}). Đổi sai IP hoặc gateway sẽ mất kết nối.`));
     if (!N.info.backend) {
-      box.append(netMsg('Server không có netplan, NetworkManager hay ifupdown: chỉ xem được.'));
+      box.append(netMsg('Công cụ chưa sửa được cấu hình mạng trên server này: chỉ xem được (lý do ở ghi chú phía trên).'));
       return;
     }
     if (hv && !f) {
@@ -2131,7 +2131,8 @@
   function vlanLinks(f) {
     const ok = (n) => ['ethernet', 'bond', 'bridge'].includes((draftOf(n) || linkOf(n) || {}).kind) && !ownerOf(n) && n !== f.name;
     const names = N.draft.map((x) => x.name);
-    if (N.info.backend !== 'netplan') names.push(...N.info.links.filter((l) => l.kind === 'ethernet').map((l) => l.name));
+    // netplan and networkd make a VLAN through its link's own configuration.
+    if (!['netplan', 'networkd'].includes(N.info.backend)) names.push(...N.info.links.filter((l) => l.kind === 'ethernet').map((l) => l.name));
     return [...new Set(names)].filter(ok);
   }
 

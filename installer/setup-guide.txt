@@ -172,14 +172,35 @@ này (hoặc riêng file .exe) sang máy cần dùng rồi làm theo các bướ
     trên một dòng ({...}) được chuyển sang dạng đó khi sửa, mục rỗng như
     "vlans: {}" được bỏ.
   - Bấm "Xem trước & áp dụng": LawBridge hiện đúng những dòng sẽ đổi trong
-    file cấu hình (hoặc lệnh nmcli sẽ chạy); đồng ý thì áp dụng ngay.
-    Đổi đụng tới card đang giữ SSH thì có cảnh báo đỏ: cấu hình sai sẽ làm
-    mất kết nối, khi đó phải vào console của máy để sửa.
-  - Dùng được với netplan (Ubuntu), NetworkManager (RHEL, Rocky, Alma) và
-    ifupdown/ifupdown2 (Debian, Proxmox). Chỉ những gì công cụ quản lý được
-    mới bị sửa; comment và tuỳ chọn khác trong file giữ nguyên. Với netplan
-    và ifupdown, nếu cấu hình mới bị chính công cụ của server báo lỗi thì
-    file cũ được trả lại, không áp dụng gì.
+    file cấu hình (hoặc lệnh nmcli sẽ chạy) và các lệnh sẽ chạy; đồng ý thì
+    áp dụng ngay. Đổi đụng tới card đang giữ SSH thì có cảnh báo đỏ: cấu
+    hình sai sẽ làm mất kết nối, khi đó phải vào console của máy để sửa.
+  - Sửa được cấu hình của:
+      netplan               Ubuntu
+      NetworkManager        RHEL, Rocky, Alma, Fedora, và máy nào bật nó
+      systemd-networkd      Arch, Debian/Ubuntu tự cấu hình, máy chỉ có
+                            systemd (file trong /etc/systemd/network)
+      ifupdown/ifupdown2    Debian, Devuan, Proxmox; Alpine (ifup BusyBox)
+      network-scripts       CentOS/RHEL 7 không dùng NetworkManager (file
+                            ifcfg, áp dụng bằng ifdown/ifup)
+      wicked                openSUSE, SLES (file ifcfg trong
+                            /etc/sysconfig/network)
+    Chỉ những gì công cụ quản lý được mới bị sửa; comment và tuỳ chọn khác
+    trong file giữ nguyên. Với netplan, ifupdown, systemd-networkd và
+    wicked, nếu cấu hình mới bị chính công cụ của server báo lỗi thì file cũ
+    được trả lại, không áp dụng gì (network-scripts: kiểm tra cú pháp file).
+  - Vài điểm riêng: với systemd-networkd, file chung (ví dụ trong
+    /usr/lib/systemd/network) không bị sửa, LawBridge tạo bản riêng trong
+    /etc/systemd/network; phải tạo lại bond/VLAN (đổi chế độ...) thì
+    systemd-networkd được khởi động lại. Với wicked, DNS là của cả máy
+    (NETCONFIG_DNS_STATIC_SERVERS trong /etc/sysconfig/network/config) nên
+    không sửa theo từng card. Bridge với network-scripts cần gói
+    bridge-utils (lệnh brctl).
+  - Server quản lý mạng theo cách khác thì chỉ xem được: netifrc (Gentoo),
+    rc.inet1 (Slackware), netctl, ConnMan, dhcpcd, lệnh ip trong
+    /etc/rc.local (Void...), hoặc có file cấu hình mà thiếu chương trình đọc
+    nó. Khi đó đầu cửa sổ ghi rõ server dùng gì, file nằm ở đâu và cách sửa
+    bằng tay; không nhận ra gì thì cũng ghi rõ là không nhận ra.
   - Trên server không cài thêm gì; file tạm trong /tmp được xoá khi xong.
 
 

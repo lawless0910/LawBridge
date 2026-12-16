@@ -66,9 +66,13 @@ func (s *Snapshot) Plan(want []Iface) (*Plan, error) {
 	case IfUpDown:
 		var e *eniState
 		if e, err = readENI(s.Files); err == nil {
-			e.v2 = s.eni.v2
+			e.v2, e.query = s.eni.v2, s.eni.query
 			p, err = e.plan(s.Info.Ifaces, want)
 		}
+	case IfCfg:
+		p, err = readIfcfg(s.Files, s.Info.Links, s.icSUSE).plan(s.Info.Ifaces, want)
+	case Networkd:
+		p, err = readNetworkd(s.Files, s.Info.Links, s.systemdVersion()).plan(s.Info.Ifaces, want)
 	default:
 		return nil, errors.New("server này không có công cụ cấu hình mạng mà LawBridge hỗ trợ")
 	}
