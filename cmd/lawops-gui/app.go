@@ -31,6 +31,7 @@ type App struct {
 	tunnels *store.Tunnels
 	mgr     *desktop.Manager
 	audit   *audit.Writer // nil when the log could not be opened
+	upd     updater
 }
 
 func newApp(p appPaths) *App {
@@ -74,6 +75,9 @@ func (a *App) loadConfig() (*config.Config, error) {
 }
 
 func (a *App) beforeClose(ctx context.Context) (prevent bool) {
+	if a.upd.quitting.Load() {
+		return false // updating: the person already agreed to close
+	}
 	n := a.mgr.Active()
 	if n == 0 {
 		return false

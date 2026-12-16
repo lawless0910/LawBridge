@@ -1362,6 +1362,60 @@
     $('side-tab-servers').click();
   });
 
+  test('the version label checks for a newer release: portable opens the page, installed downloads and installs', async () => {
+    // A development build checks nothing.
+    $('version').click();
+    await until(() => /build thử/.test($('toast').textContent), 'dev build toast');
+    ok(!$('update-dialog').open, 'no dialog for a development build');
+    T.update = { current: 'v0.1.0', latest: '0.1.0', newer: false, installed: true, can_update: true };
+    $('version').click();
+    await until(() => /mới nhất \(0\.1\.0\)/.test($('toast').textContent), 'up to date toast');
+    ok(!$('update-dialog').open, 'no dialog when up to date');
+
+    // A portable copy is sent to the download page.
+    const page = 'https://github.com/lawless0910/LawOps/releases/tag/v0.2.0';
+    T.update = { current: 'v0.1.0', latest: '0.2.0', newer: true, notes: '- Tunnel nhanh hơn\n- Sửa lỗi', page, installed: false, can_update: false };
+    $('version').click();
+    await until(() => $('update-dialog').open, 'update dialog (portable)');
+    ok($('version').classList.contains('has-update'), 'version label marked');
+    eq($('update-sub').textContent, 'Bản 0.2.0, bạn đang dùng 0.1.0.', 'versions');
+    ok($('update-notes').textContent.includes('Tunnel nhanh hơn'), 'release notes shown');
+    ok(/portable/.test($('update-warn').textContent), 'portable explained');
+    eq($('update-go').textContent, 'Mở trang tải về', 'portable button');
+    $('update-go').click();
+    await until(() => !$('update-dialog').open, 'closed after opening the page');
+    eq(calls('OpenReleasePage').at(-1).args, [page], 'page opened');
+
+    // "Bỏ qua bản này" remembers the version (automatic checks stay quiet).
+    T.update = { ...T.update, installed: true, can_update: true };
+    $('version').click();
+    await until(() => $('update-dialog').open, 'update dialog (installed)');
+    $('update-skip').click();
+    ok(!$('update-dialog').open, 'skip closes');
+    eq(localStorage.getItem('lo.skipUpdate'), '0.2.0', 'skipped version remembered');
+
+    // An installed copy updates itself; a failure can be retried.
+    $('version').click();
+    await until(() => $('update-dialog').open, 'a manual check shows a skipped version');
+    eq($('update-go').textContent, 'Cập nhật ngay', 'update button');
+    ok(/phiên SSH mở/.test($('update-warn').textContent) && !$('update-warn').hidden, 'open sessions warned');
+    T.updateFail = 'the downloaded installer is damaged';
+    $('update-go').click();
+    await until(() => /Không cập nhật được: .*damaged/.test($('update-status').textContent), 'failure shown');
+    ok(!$('update-go').disabled && $('update-progress').hidden, 'can retry');
+    T.updateFail = '';
+    $('update-go').click();
+    await until(() => /tự mở lại/.test($('update-status').textContent), 'installing');
+    eq($('update-bar').style.width, '100%', 'progress bar full');
+    ok($('update-go').disabled && $('update-later').disabled && $('update-skip').disabled, 'buttons locked while Setup runs');
+    const esc = new Event('cancel', { cancelable: true });
+    $('update-dialog').dispatchEvent(esc);
+    ok(esc.defaultPrevented, 'Esc does not close it while updating');
+    eq(calls('UpdateInstall').length, 2, 'install calls');
+    $('update-dialog').close(); // the real app quits here
+    localStorage.removeItem('lo.skipUpdate');
+  });
+
   test('Ctrl+Shift+W closes tabs, then the welcome screen returns', async () => {
     const ids = [];
     while ($('tabs').children.length) {

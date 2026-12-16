@@ -23,6 +23,8 @@
     pickFiles: [], // what the upload dialog returns
     pickDir: '', // what the download folder dialog returns
     asRoot: false, // FilesSudo was called; /root opens only then
+    update: { current: 'vTEST', dev: true }, // what UpdateCheck returns
+    updateFail: '', // UpdateInstall fails with this
     net: { // what NetOpen returns
       os: 'Ubuntu 24.04 LTS', backend: 'netplan', backend_name: 'netplan', ssh_addr: '10.0.0.5', ssh_iface: 'eth0', version: 'v1', notes: [],
       links: [
@@ -158,6 +160,14 @@
   let n = 0;
   window.go = { main: { App: {
     Info: async () => ({ version: 'vTEST', config_dir: 'C:\\cfg' }),
+    UpdateCheck: async () => { record('UpdateCheck'); return { ...T.update }; },
+    UpdateInstall: async () => {
+      record('UpdateInstall');
+      if (T.updateFail) throw new Error(T.updateFail);
+      T.emit('update:progress', 5 * 1048576, 10 * 1048576);
+      T.emit('update:progress', 10 * 1048576, 10 * 1048576);
+    },
+    OpenReleasePage: async (url) => record('OpenReleasePage', url),
     ListSessions: async () => T.sessions.slice().sort((a, b) => a.name.localeCompare(b.name)),
     SaveSession: async (s) => {
       record('SaveSession', s);

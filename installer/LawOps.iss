@@ -144,3 +144,28 @@ Name: "{autodesktop}\LawOps"; Filename: "{app}\LawOps.exe"; Tasks: desktopicon
 [Run]
 ; postinstall entries run as the user who started Setup, not as admin.
 Filename: "{app}\LawOps.exe"; Description: "{cm:LaunchProgram,LawOps}"; Flags: nowait postinstall skipifsilent
+; The app's updater runs Setup as "LawOps-Setup-<v>.exe /SILENT
+; /SUPPRESSMSGBOXES /NOCANCEL /update=1" and then quits: Setup waits for it
+; to close (it ends its SSH sessions first), installs in the same mode as
+; before (UsePreviousPrivileges) and starts the app again.
+Filename: "{app}\LawOps.exe"; Flags: nowait runasoriginaluser; Check: IsUpdate
+
+[Code]
+function IsUpdate: Boolean;
+begin
+  Result := ExpandConstant('{param:update|0}') = '1';
+end;
+
+function InitializeSetup: Boolean;
+var
+  I: Integer;
+begin
+  if IsUpdate then
+    for I := 1 to 240 do
+    begin
+      if not CheckForMutexes('{#SetupSetting("AppMutex")}') then
+        Break;
+      Sleep(250);
+    end;
+  Result := True;
+end;

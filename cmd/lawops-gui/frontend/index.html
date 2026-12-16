@@ -53,7 +53,7 @@
     <header class="brand">
       <img class="brand-logo" src="icon.png" alt="">
       <span class="brand-name">LawOps</span>
-      <span class="brand-version" id="version"></span>
+      <button class="brand-version" id="version" type="button" title="Kiểm tra bản mới"></button>
     </header>
 
     <nav class="side-tabs" role="tablist">
@@ -684,6 +684,28 @@
     <footer class="dialog-foot">
       <button class="btn" value="cancel" formnovalidate>Huỷ</button>
       <button class="btn btn-danger" type="button" id="ud-go" disabled>Xoá user</button>
+    </footer>
+  </form>
+</dialog>
+
+<dialog class="dialog dialog-sm" id="update-dialog" aria-labelledby="update-title">
+  <form method="dialog" autocomplete="off">
+    <header class="dialog-head">
+      <div>
+        <h2 id="update-title">Có bản LawOps mới</h2>
+        <p class="dialog-sub" id="update-sub"></p>
+      </div>
+    </header>
+    <div class="dialog-body">
+      <pre class="upd-notes" id="update-notes"></pre>
+      <p class="tm-hint upd-warn" id="update-warn" hidden></p>
+      <div class="upd-progress" id="update-progress" hidden><div class="upd-bar" id="update-bar"></div></div>
+    </div>
+    <footer class="dialog-foot">
+      <span class="net-status" id="update-status"></span>
+      <button class="btn" type="button" id="update-skip">Bỏ qua bản này</button>
+      <button class="btn" value="cancel" formnovalidate id="update-later">Để sau</button>
+      <button class="btn btn-primary" type="button" id="update-go">Cập nhật ngay</button>
     </footer>
   </form>
 </dialog>

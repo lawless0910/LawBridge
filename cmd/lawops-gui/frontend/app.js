@@ -5125,6 +5125,120 @@
     $('status-uptime').title = text ? 'Thời gian kết nối' : '';
   }
 
+  // ---------------------------------------------------------------- updates
+  // A newer release on GitHub (main/update.go): checked a little after
+  // start and every 6 hours; the version label checks on demand. An
+  // installed copy downloads Setup, which installs and starts the new
+  // version; a portable copy opens the download page.
+  const UPD = { info: null, busy: false };
+  const UPD_FIRST = 8000;
+  const UPD_EVERY = 6 * 3600 * 1000;
+
+  function updStatus(text, err) {
+    $('update-status').textContent = text;
+    $('update-status').classList.toggle('err', !!err);
+  }
+
+  function setUpdBusy(b) {
+    UPD.busy = b;
+    for (const id of ['update-go', 'update-skip', 'update-later']) $(id).disabled = b;
+  }
+
+  async function checkUpdate(manual) {
+    if (UPD.busy) return;
+    let info;
+    try {
+      info = await api().UpdateCheck();
+    } catch (e) {
+      if (manual) toast('Không kiểm tra được bản mới: ' + errText(e), true);
+      return;
+    }
+    UPD.info = info;
+    $('version').classList.toggle('has-update', !!info.newer);
+    $('version').title = info.newer ? 'Có bản mới ' + info.latest : 'Kiểm tra bản mới';
+    if (info.dev) {
+      if (manual) toast('Bản build thử (' + info.current + '): không kiểm tra bản mới.');
+      return;
+    }
+    if (!info.newer) {
+      if (manual) toast('Bạn đang dùng bản mới nhất (' + info.latest + ').');
+      return;
+    }
+    if ((!manual && pref('lo.skipUpdate') === info.latest) || $('update-dialog').open) return;
+    openUpdate();
+  }
+
+  function openUpdate() {
+    const info = UPD.info;
+    $('update-sub').textContent = 'Bản ' + info.latest + ', bạn đang dùng ' + info.current.replace(/^v/, '') + '.';
+    $('update-notes').textContent = (info.notes || '').trim();
+    const warn = $('update-warn');
+    if (info.can_update) {
+      const open = [...S.tabs.values()].filter(isConnected).length;
+      warn.hidden = !open;
+      warn.textContent = open ? 'Đang có ' + open + ' phiên SSH mở: cập nhật sẽ đóng chúng. LawOps tự mở lại sau khi cài.' : '';
+      $('update-go').textContent = 'Cập nhật ngay';
+    } else {
+      warn.hidden = false;
+      warn.textContent = info.installed
+        ? 'Bản mới chưa có bộ cài để tự cập nhật: hãy tải về từ trang phát hành.'
+        : 'Đây là bản portable: tải bản mới về rồi thay thư mục cũ (dữ liệu vẫn giữ nguyên).';
+      $('update-go').textContent = 'Mở trang tải về';
+    }
+    $('update-progress').hidden = true;
+    $('update-bar').style.width = '0';
+    updStatus('');
+    setUpdBusy(false);
+    const d = $('update-dialog');
+    d.returnValue = '';
+    d.showModal();
+    $('update-go').focus();
+  }
+
+  async function runUpdate() {
+    const info = UPD.info;
+    if (!info || UPD.busy) return;
+    if (!info.can_update) {
+      api().OpenReleasePage(info.page);
+      $('update-dialog').close();
+      return;
+    }
+    setUpdBusy(true);
+    $('update-progress').hidden = false;
+    updStatus('Đang tải bộ cài…');
+    try {
+      await api().UpdateInstall();
+      $('update-bar').style.width = '100%';
+      updStatus('Đang cài đặt, LawOps sẽ tự mở lại…');
+    } catch (e) {
+      setUpdBusy(false);
+      $('update-progress').hidden = true;
+      updStatus('Không cập nhật được: ' + errText(e), true);
+    }
+  }
+
+  function onUpdateProgress(done, total) {
+    if (!total) return;
+    const p = Math.min(100, Math.round(done * 100 / total));
+    const mb = (n) => (n / 1048576).toFixed(1);
+    $('update-bar').style.width = p + '%';
+    updStatus('Đang tải… ' + p + '% (' + mb(done) + '/' + mb(total) + ' MB)');
+  }
+
+  function bindUpdate() {
+    $('version').addEventListener('click', () => checkUpdate(true));
+    $('update-go').addEventListener('click', runUpdate);
+    $('update-skip').addEventListener('click', () => {
+      if (UPD.info) pref('lo.skipUpdate', UPD.info.latest);
+      $('update-dialog').close();
+    });
+    // While downloading, Esc does not close it: the update goes on.
+    $('update-dialog').addEventListener('cancel', (e) => { if (UPD.busy) e.preventDefault(); });
+    rt().EventsOn('update:progress', onUpdateProgress);
+    setTimeout(() => checkUpdate(false), UPD_FIRST);
+    setInterval(() => checkUpdate(false), UPD_EVERY);
+  }
+
   // --------------------------------------------------------------- internet
   // A tab's server can use the internet through this computer, via
   // proxy-guard on the server (Go: desktop.Manager.InternetOn).
@@ -5306,6 +5420,7 @@
     bindTun();
     bindFirewall();
     bindUsers();
+    bindUpdate();
     toggleSidebar(pref('lb.sidebarHidden') === '1');
     renderTargetHistory();
     renderQuickKey();
