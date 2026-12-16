@@ -964,3 +964,293 @@ func TestTextAddrs(t *testing.T) {
 		t.Fatalf("a physical port is no kind: %+v", d)
 	}
 }
+
+var ndTools = []string{"networkctl", "networkd-active", "systemd-255"}
+
+const ndEth0 = `# by hand
+[Match]
+Name=eth0
+
+[Network]
+Address=10.0.0.5/24
+Gateway=10.0.0.1
+DNS=1.1.1.1
+LLDP=yes
+
+[Route]
+Destination=172.16.0.0/12
+Gateway=10.0.0.254
+Table=100
+`
+
+func TestNetworkdEdit(t *testing.T) {
+	files := map[string]string{ndEtc + "10-eth0.network": ndEth0,
+		"/usr/lib/systemd/network/80-container-host0.network": "[Match]\nName=host0\nVirtualization=container\n\n[Network]\nDHCP=yes\n"}
+	s := parse(t, gather(ndTools, npLinks, files, ""))
+	if s.Info.Backend != Networkd || s.Info.BackendName != "systemd-networkd" {
+		t.Fatal(s.Info.Backend)
+	}
+	// host0 is not there and its file is a default from /usr/lib: not listed.
+	if len(s.Info.Ifaces) != 1 {
+		t.Fatalf("%+v", s.Info.Ifaces)
+	}
+	eth0 := find(s.Info.Ifaces, "eth0")
+	if eth0 == nil || eth0.Gateway4 != "10.0.0.1" || !slices.Equal(eth0.Addrs, []string{"10.0.0.5/24"}) || !slices.Equal(eth0.DNS, []string{"1.1.1.1"}) ||
+		!slices.Equal(eth0.Kept, []string{"1 route nâng cao", "Network: LLDP"}) {
+		t.Fatalf("%+v", s.Info.Ifaces)
+	}
+	want := clean(s.Info.Ifaces)
+	find(want, "eth0").Addrs = []string{"10.0.0.6/24"}
+	p, err := s.Plan(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Writes) != 1 || p.Writes[0].Path != ndEtc+"10-eth0.network" {
+		t.Fatalf("%+v", p.Writes)
+	}
+	if d := Diff(ndEth0, string(p.Writes[0].Data)); d != "  \n  [Network]\n- Address=10.0.0.5/24\n+ Address=10.0.0.6/24\n  Gateway=10.0.0.1\n  DNS=1.1.1.1\n" {
+		t.Fatalf("diff:\n%s", d)
+	}
+	if !slices.Equal(p.Verify, []string{"networkctl reload"}) || !slices.Equal(p.Post, []string{"networkctl reconfigure eth0"}) || len(p.Pre) != 0 {
+		t.Fatalf("pre %q verify %q post %q", p.Pre, p.Verify, p.Post)
+	}
+	if !strings.Contains(p.Warnings[0], "SSH") {
+		t.Fatalf("warnings %q", p.Warnings)
+	}
+	sameIfaces(t, reparse(t, s, p, ndTools, npLinks).Info.Ifaces, want)
+
+	// Gateway, routes, DNS, search, MTU, DHCPv6: the route with a table stays.
+	want = clean(s.Info.Ifaces)
+	e := find(want, "eth0")
+	e.Gateway4, e.Gateway6, e.DHCP6 = "10.0.0.2", "fe80::1", true
+	e.Routes = []Route{{To: "192.168.50.0/24", Via: "10.0.0.250", Metric: 50}}
+	e.DNS, e.Search, e.MTU = []string{"9.9.9.9", "2620:fe::fe"}, []string{"corp.local"}, 9000
+	if p, err = s.Plan(want); err != nil {
+		t.Fatal(err)
+	}
+	exp := `# by hand
+[Match]
+Name=eth0
+
+[Link]
+MTUBytes=9000
+
+[Network]
+Address=10.0.0.5/24
+Gateway=10.0.0.2
+Gateway=fe80::1
+DNS=9.9.9.9 2620:fe::fe
+LLDP=yes
+DHCP=ipv6
+Domains=corp.local
+
+[Route]
+Destination=172.16.0.0/12
+Gateway=10.0.0.254
+Table=100
+
+[Route]
+Destination=192.168.50.0/24
+Gateway=10.0.0.250
+Metric=50
+`
+	if got := string(p.Writes[0].Data); got != exp {
+		t.Fatalf("got\n%s\ndiff\n%s", got, Diff(exp, got))
+	}
+	sameIfaces(t, reparse(t, s, p, ndTools, npLinks).Info.Ifaces, want)
+
+	if _, err := s.Plan(clean(s.Info.Ifaces)); err != ErrNoChange {
+		t.Fatalf("no change: %v", err)
+	}
+}
+
+func TestNetworkdBondVLANBridge(t *testing.T) {
+	s := parse(t, gather(ndTools, npLinks, map[string]string{ndEtc + "10-eth0.network": ndEth0}, ""))
+	want := append(clean(s.Info.Ifaces),
+		Iface{Name: "bond0", Kind: Bond, Members: []string{"eth1", "eth2"}, BondMode: "802.3ad", BondMiimon: 100, BondLACP: "fast", BondHash: "layer3+4", MTU: 9000},
+		Iface{Name: "bond0.20", Kind: VLAN, VLANLink: "bond0", VLANID: 20, Addrs: []string{"10.20.0.5/24"}},
+		Iface{Name: "br0", Kind: Bridge, DHCP4: true, STP: true},
+	)
+	p, err := s.Plan(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, w := range p.Writes {
+		if w.Old != nil || w.Mode != "644" {
+			t.Fatalf("%s: old %q mode %q", w.Path, w.Old, w.Mode)
+		}
+		got[strings.TrimPrefix(w.Path, ndEtc)] = string(w.Data)
+	}
+	exp := map[string]string{
+		"10-bond0.network":    "[Match]\nName=bond0\n\n[Link]\nMTUBytes=9000\n\n[Network]\nVLAN=bond0.20\n",
+		"10-bond0.netdev":     "[NetDev]\nName=bond0\nKind=bond\n\n[Bond]\nMode=802.3ad\nMIIMonitorSec=100ms\nLACPTransmitRate=fast\nTransmitHashPolicy=layer3+4\n",
+		"10-bond0.20.network": "[Match]\nName=bond0.20\n\n[Network]\nAddress=10.20.0.5/24\n",
+		"10-bond0.20.netdev":  "[NetDev]\nName=bond0.20\nKind=vlan\n\n[VLAN]\nId=20\n",
+		"10-br0.network":      "[Match]\nName=br0\n\n[Network]\nDHCP=ipv4\n",
+		"10-br0.netdev":       "[NetDev]\nName=br0\nKind=bridge\n\n[Bridge]\nSTP=yes\n",
+		"10-eth1.network":     "[Match]\nName=eth1\n\n[Network]\nBond=bond0\n",
+		"10-eth2.network":     "[Match]\nName=eth2\n\n[Network]\nBond=bond0\n",
+	}
+	if !reflect.DeepEqual(got, exp) {
+		for k := range exp {
+			if got[k] != exp[k] {
+				t.Errorf("%s:\n%s\nwant\n%s", k, got[k], exp[k])
+			}
+		}
+		t.Fatalf("files %d, want %d", len(got), len(exp))
+	}
+	if !slices.Equal(p.Post, []string{"networkctl reconfigure eth1 eth2"}) {
+		t.Fatalf("post %q", p.Post)
+	}
+	links := append(slices.Clone(npLinks), link{name: "bond0", kind: "bond"}, link{name: "bond0.20", kind: "vlan"}, link{name: "br0", kind: "bridge"})
+	links[2].master, links[3].master = "bond0", "bond0"
+	after := reparse(t, s, p, ndTools, links)
+	sameIfaces(t, after.Info.Ifaces, append(want, Iface{Name: "eth1", Kind: Ethernet}, Iface{Name: "eth2", Kind: Ethernet}))
+
+	// To active-backup: the 802.3ad options go, the primary is said by
+	// the port, the bond is made anew and its ports join again.
+	want = clean(after.Info.Ifaces)
+	b := find(want, "bond0")
+	b.BondMode, b.BondPrimary, b.BondUpDelay = "active-backup", "eth2", 200
+	if p, err = after.Plan(want); err != nil {
+		t.Fatal(err)
+	}
+	for _, w := range p.Writes {
+		switch strings.TrimPrefix(w.Path, ndEtc) {
+		case "10-bond0.netdev":
+			if d := string(w.Data); d != "[NetDev]\nName=bond0\nKind=bond\n\n[Bond]\nMode=active-backup\nMIIMonitorSec=100ms\nUpDelaySec=200ms\n" {
+				t.Fatalf("%s", d)
+			}
+		case "10-eth2.network":
+			if d := string(w.Data); d != "[Match]\nName=eth2\n\n[Network]\nBond=bond0\nPrimarySlave=yes\n" {
+				t.Fatalf("%s", d)
+			}
+		default:
+			t.Fatalf("writes %s", w.Path)
+		}
+	}
+	if !slices.Equal(p.Pre, []string{"ip link delete bond0 2>/dev/null || true"}) || !slices.Equal(p.Post, []string{"systemctl restart systemd-networkd"}) {
+		t.Fatalf("pre %q post %q", p.Pre, p.Post)
+	}
+	sameIfaces(t, reparse(t, after, p, ndTools, links).Info.Ifaces, want)
+
+	// Deleting the VLAN and the bridge: their files go, the link forgets the VLAN.
+	want = clean(after.Info.Ifaces)
+	want = slices.DeleteFunc(want, func(f Iface) bool { return f.Name == "bond0.20" || f.Name == "br0" })
+	find(want, "bond0").Members = []string{"eth1"}
+	if p, err = after.Plan(want); err != nil {
+		t.Fatal(err)
+	}
+	var deleted []string
+	for _, w := range p.Writes {
+		if w.Delete {
+			deleted = append(deleted, strings.TrimPrefix(w.Path, ndEtc))
+		}
+	}
+	slices.Sort(deleted)
+	if !slices.Equal(deleted, []string{"10-bond0.20.netdev", "10-bond0.20.network", "10-br0.netdev", "10-br0.network"}) {
+		t.Fatalf("deleted %q", deleted)
+	}
+	if !slices.Equal(p.Pre, []string{"ip link set dev eth2 nomaster 2>/dev/null || true"}) ||
+		!slices.Equal(p.Post, []string{"networkctl reconfigure eth2 bond0", "ip link delete bond0.20 2>/dev/null || true", "ip link delete br0 2>/dev/null || true"}) {
+		t.Fatalf("pre %q post %q", p.Pre, p.Post)
+	}
+	sameIfaces(t, reparse(t, after, p, ndTools, links).Info.Ifaces, want)
+}
+
+func TestNetworkdSharedFiles(t *testing.T) {
+	files := map[string]string{
+		ndEtc + "50-en.network":                    "[Match]\nName=eth*\n\n[Network]\nDHCP=yes\n\n[DHCPv4]\nUseDomains=yes\n",
+		"/run/systemd/network/10-eth2.network":     "[Match]\nName=eth2\n\n[Network]\nAddress=10.2.0.5/24\n",
+		"/usr/lib/systemd/network/20-eth0.network": "[Match]\nName=eth0\n\n[Network]\nDHCP=no\n",
+		ndEtc + "20-eth0.network":                  "", // masks the one above
+		ndEtc + "30-skip.network":                  "[Match]\nName=eth0\nMACAddress=00:00:00:00:00:99\n\n[Network]\nDHCP=no\n",
+	}
+	s := parse(t, gather(ndTools, npLinks, files, ""))
+	sameIfaces(t, s.Info.Ifaces, []Iface{
+		{Name: "eth0", Kind: Ethernet, DHCP4: true, DHCP6: true},
+		{Name: "eth1", Kind: Ethernet, DHCP4: true, DHCP6: true},
+		{Name: "eth2", Kind: Ethernet, Addrs: []string{"10.2.0.5/24"}},
+	})
+	if k := find(s.Info.Ifaces, "eth1").Kept; len(k) != 2 || !strings.Contains(k[0], "cấu hình chung "+ndEtc+"50-en.network") || k[1] != "DHCPv4: UseDomains" {
+		t.Fatalf("kept %q", k)
+	}
+	if k := find(s.Info.Ifaces, "eth2").Kept; len(k) != 1 || !strings.Contains(k[0], "chỉ đọc") {
+		t.Fatalf("kept %q", k)
+	}
+	want := clean(s.Info.Ifaces)
+	e1 := find(want, "eth1")
+	e1.DHCP4, e1.DHCP6, e1.Addrs = false, false, []string{"10.1.0.5/24"}
+	find(want, "eth2").MTU = 1400
+	p, err := s.Plan(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, w := range p.Writes {
+		got[w.Path] = string(w.Data)
+	}
+	exp := map[string]string{
+		ndEtc + "10-eth1.network": "[Match]\nName=eth1\n\n[Network]\nAddress=10.1.0.5/24\n\n[DHCPv4]\nUseDomains=yes\n",
+		ndEtc + "10-eth2.network": "[Match]\nName=eth2\n\n[Link]\nMTUBytes=1400\n\n[Network]\nAddress=10.2.0.5/24\n",
+	}
+	if !reflect.DeepEqual(got, exp) {
+		t.Fatalf("%q", got)
+	}
+	sameIfaces(t, reparse(t, s, p, ndTools, npLinks).Info.Ifaces, want)
+}
+
+func TestNetworkdShutdown(t *testing.T) {
+	s := parse(t, gather(ndTools, npLinks, map[string]string{ndEtc + "10-eth0.network": ndEth0, ndEtc + "10-eth1.network": "[Match]\nName=eth1\n\n[Network]\nDHCP=yes\n"}, ""))
+	want := clean(s.Info.Ifaces)
+	find(want, "eth1").Down = true
+	p, err := s.Plan(want)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d := string(p.Writes[0].Data); d != "[Match]\nName=eth1\n\n[Link]\nActivationPolicy=down\n\n[Network]\nDHCP=yes\n" {
+		t.Fatalf("%s", d)
+	}
+	if !slices.Equal(p.Post, []string{"networkctl reconfigure eth1", "ip link set dev eth1 down 2>/dev/null || true"}) {
+		t.Fatalf("post %q", p.Post)
+	}
+	down := reparse(t, s, p, ndTools, npLinks)
+	if !find(down.Info.Ifaces, "eth1").Down {
+		t.Fatal("not down")
+	}
+	want = clean(down.Info.Ifaces)
+	find(want, "eth1").Down = false
+	if p, err = down.Plan(want); err != nil {
+		t.Fatal(err)
+	}
+	if d := string(p.Writes[0].Data); d != "[Match]\nName=eth1\n\n[Network]\nDHCP=yes\n" {
+		t.Fatalf("%s", d)
+	}
+
+	// Before systemd 248 there is no ActivationPolicy.
+	old := parse(t, gather([]string{"networkctl", "networkd-active", "systemd-245"}, npLinks, map[string]string{ndEtc + "10-eth1.network": "[Match]\nName=eth1\n"}, ""))
+	want = []Iface{{Name: "eth1", Kind: Ethernet, Down: true}}
+	if _, err := old.Plan(want); err == nil || !strings.Contains(err.Error(), "ActivationPolicy") {
+		t.Fatal(err)
+	}
+}
+
+func TestNetworkdChosen(t *testing.T) {
+	// Debian with networkd running and an interfaces file with only lo.
+	s := parse(t, gather(append([]string{"ifup"}, ndTools...), npLinks, map[string]string{eniMain: "auto lo\niface lo inet loopback\n"}, ""))
+	if s.Info.Backend != Networkd {
+		t.Fatal(s.Info.Backend)
+	}
+	// ifupdown when it configures something and networkd has no files.
+	s = parse(t, gather(append([]string{"ifup"}, ndTools...), eniLinks, map[string]string{eniMain: eniDebian}, ""))
+	if s.Info.Backend != IfUpDown {
+		t.Fatal(s.Info.Backend)
+	}
+	// Ubuntu: netplan renders to networkd.
+	s = parse(t, gather(append([]string{"netplan"}, ndTools...), npLinks, map[string]string{"/etc/netplan/50-cloud-init.yaml": npBase,
+		"/run/systemd/network/10-netplan-eth0.network": "[Match]\nName=eth0\n"}, ""))
+	if s.Info.Backend != Netplan {
+		t.Fatal(s.Info.Backend)
+	}
+}

@@ -1,7 +1,8 @@
 // Package netcfg reads and changes a Linux server's network configuration
-// for the desktop app's network tool. It knows three ways servers keep
+// for the desktop app's network tool. It knows these ways servers keep
 // that configuration: netplan (Ubuntu), NetworkManager (RHEL, Rocky,
-// Alma) and ifupdown (Debian, Proxmox).
+// Alma), systemd-networkd (Arch, cloud images, servers without netplan)
+// and ifupdown (Debian, Proxmox).
 //
 // The server side is plain shell run as root: Script gathers what the
 // tool shows, Plan.Script makes the change. Parsing, editing and checking
@@ -34,6 +35,7 @@ const (
 	Netplan  = "netplan"
 	NM       = "networkmanager"
 	IfUpDown = "ifupdown"
+	Networkd = "networkd"
 )
 
 // Link is an interface as the kernel shows it now.
@@ -103,8 +105,8 @@ type Iface struct {
 // Info is what the network tool shows.
 type Info struct {
 	OS          string   `json:"os"`
-	Backend     string   `json:"backend"`      // Netplan, NM, IfUpDown or "" (none found)
-	BackendName string   `json:"backend_name"` // for people: "netplan", "NetworkManager", "ifupdown2"
+	Backend     string   `json:"backend"`      // Netplan, NM, IfUpDown, Networkd or "" (none found)
+	BackendName string   `json:"backend_name"` // for people: "netplan", "NetworkManager", "systemd-networkd"
 	SSHAddr     string   `json:"ssh_addr"`     // the server address this SSH connection uses
 	SSHIface    string   `json:"ssh_iface"`    // the interface holding it
 	Links       []Link   `json:"links"`

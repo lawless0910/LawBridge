@@ -69,6 +69,8 @@ func (s *Snapshot) Plan(want []Iface) (*Plan, error) {
 			e.v2 = s.eni.v2
 			p, err = e.plan(s.Info.Ifaces, want)
 		}
+	case Networkd:
+		p, err = readNetworkd(s.Files, s.Info.Links, s.systemdVersion()).plan(s.Info.Ifaces, want)
 	default:
 		return nil, errors.New("server này không có công cụ cấu hình mạng mà LawBridge hỗ trợ")
 	}

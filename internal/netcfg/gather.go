@@ -59,13 +59,18 @@ for d in /sys/class/net/*; do
   echo "$n ${s:--1} $w $p"
 done
 echo @@tools
-for c in netplan nmcli ifup ifreload; do command -v $c >/dev/null 2>&1 && echo $c; done
+for c in netplan nmcli ifup ifreload networkctl; do command -v $c >/dev/null 2>&1 && echo $c; done
 systemctl is-active NetworkManager >/dev/null 2>&1 && echo nm-active
+systemctl is-active systemd-networkd >/dev/null 2>&1 && echo networkd-active
+v=$(networkctl --version 2>/dev/null | sed -n '1s/^systemd \([0-9][0-9]*\).*/\1/p'); [ -n "$v" ] && echo "systemd-$v"
 echo @@files
-for f in /etc/netplan/*.yaml /etc/netplan/*.yml /etc/network/interfaces /etc/network/interfaces.d/*; do
-  [ -f "$f" ] || continue
+for f in /etc/netplan/*.yaml /etc/netplan/*.yml /etc/network/interfaces /etc/network/interfaces.d/* \
+  /etc/systemd/network/*.network /etc/systemd/network/*.netdev /run/systemd/network/*.network /run/systemd/network/*.netdev \
+  /usr/local/lib/systemd/network/*.network /usr/local/lib/systemd/network/*.netdev /usr/lib/systemd/network/*.network \
+  /usr/lib/systemd/network/*.netdev /lib/systemd/network/*.network /lib/systemd/network/*.netdev; do
+  [ -f "$f" ] || [ -L "$f" ] || continue
   echo "@file $(stat -c %a "$f") $f"
-  b64 < "$f"; echo
+  b64 < "$f" 2>/dev/null; echo
 done
 echo @@nm
 if systemctl is-active NetworkManager >/dev/null 2>&1 && command -v nmcli >/dev/null 2>&1; then
@@ -208,6 +213,17 @@ func (s *Snapshot) load() error {
 	}
 	nmActive := s.Tools["nm-active"] && s.Tools["nmcli"]
 	_, hasENI := s.Files["/etc/network/interfaces"]
+	var eni *eniState
+	if hasENI {
+		if eni, err = readENI(s.Files); err != nil {
+			return err
+		}
+	}
+	// networkd, when it runs: if it has files of its own in /etc, or
+	// nothing else (ifupdown, netplan) has a say.
+	ndActive := s.Tools["networkd-active"]
+	ndOwn := len(s.paths(ndEtc)) > 0
+	useND := ndActive && (ndOwn || ((eni == nil || len(eni.order) == 0) && !s.Tools["netplan"]))
 	switch {
 	case s.Tools["netplan"] && np.defines() && !(np.renderer == "NetworkManager" && nmActive):
 		s.netplan = np
@@ -217,22 +233,22 @@ func (s *Snapshot) load() error {
 	case nmActive:
 		s.Info.Backend, s.Info.BackendName = NM, "NetworkManager"
 		s.Info.Ifaces = nmIfaces(s.conns, s.Info.Links)
+	case useND:
+		s.useNetworkd()
 	case hasENI && s.Tools["ifup"]:
-		e, err := readENI(s.Files)
-		if err != nil {
-			return err
-		}
-		s.eni = e
+		s.eni = eni
 		s.eni.v2 = s.Tools["ifreload"]
 		s.Info.Backend, s.Info.BackendName = IfUpDown, "ifupdown"
 		if s.eni.v2 {
 			s.Info.BackendName = "ifupdown2"
 		}
-		s.Info.Ifaces = e.ifaces()
-		s.Info.Notes = append(s.Info.Notes, e.notes...)
+		s.Info.Ifaces = eni.ifaces()
+		s.Info.Notes = append(s.Info.Notes, eni.notes...)
 	case s.Tools["netplan"]:
 		s.netplan = np
 		s.Info.Backend, s.Info.BackendName = Netplan, "netplan"
+	case ndActive:
+		s.useNetworkd()
 	default:
 		s.Info.Notes = append(s.Info.Notes, "Không thấy netplan, NetworkManager hay ifupdown trên server: chỉ xem được, không sửa được.")
 	}
@@ -240,6 +256,25 @@ func (s *Snapshot) load() error {
 		s.Info.Ifaces = []Iface{}
 	}
 	return nil
+}
+
+func (s *Snapshot) useNetworkd() {
+	nd := readNetworkd(s.Files, s.Info.Links, s.systemdVersion())
+	s.Info.Backend, s.Info.BackendName = Networkd, "systemd-networkd"
+	s.Info.Ifaces = nd.ifaces()
+	s.Info.Notes = append(s.Info.Notes, nd.notes...)
+}
+
+// systemdVersion is the server's systemd version, 0 when not known.
+func (s *Snapshot) systemdVersion() int {
+	for t := range s.Tools {
+		if v, ok := strings.CutPrefix(t, "systemd-"); ok {
+			if n, err := strconv.Atoi(v); err == nil {
+				return n
+			}
+		}
+	}
+	return 0
 }
 
 // paths lists the read files under dir, sorted.

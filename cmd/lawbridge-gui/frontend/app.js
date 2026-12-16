@@ -2131,7 +2131,8 @@
   function vlanLinks(f) {
     const ok = (n) => ['ethernet', 'bond', 'bridge'].includes((draftOf(n) || linkOf(n) || {}).kind) && !ownerOf(n) && n !== f.name;
     const names = N.draft.map((x) => x.name);
-    if (N.info.backend !== 'netplan') names.push(...N.info.links.filter((l) => l.kind === 'ethernet').map((l) => l.name));
+    // netplan and networkd make a VLAN through its link's own configuration.
+    if (!['netplan', 'networkd'].includes(N.info.backend)) names.push(...N.info.links.filter((l) => l.kind === 'ethernet').map((l) => l.name));
     return [...new Set(names)].filter(ok);
   }
 
