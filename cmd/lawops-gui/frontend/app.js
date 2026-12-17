@@ -1276,19 +1276,26 @@
     for (const d of openWins()) if (d.dataset.tab === id) d.close('close');
   }
 
+  // outsideApp: pointer event ev (captured while dragging) is past the
+  // edge of the app's window.
+  const outsideApp = (ev) => ev.clientX < 0 || ev.clientY < 0 || ev.clientX >= innerWidth || ev.clientY >= innerHeight;
+
   // popOut moves tool window d into a window of its own that can go
-  // anywhere on the screen, outside the app's. It is a popup of this page
+  // anywhere on the screen, outside the app's: where it is now, or with
+  // at ({left, top} on the screen) there. It is a popup of this page
   // (about:blank, so same origin): the styles and icons are copied in and
   // the dialog itself moved there, its code still running on this page.
-  function popOut(d) {
+  function popOut(d, at) {
     if (!d.open || popped(d)) return;
     const r = d.getBoundingClientRect();
     const tab = d.dataset.tab ? S.tabs.get(d.dataset.tab) : null;
-    const top = Math.max(0, outerHeight - innerHeight); // the app's title bar
+    const bar = Math.max(0, outerHeight - innerHeight); // the app's title bar
+    const left = at ? at.left : screenX + r.left;
+    const top = at ? at.top : screenY + bar + r.top;
     const w = window.open('', 'lo-' + d.id, `popup,width=${Math.round(r.width)},height=${Math.round(r.height)},`
-      + `left=${Math.round(screenX + r.left)},top=${Math.round(screenY + top + r.top)}`);
+      + `left=${Math.round(left)},top=${Math.round(top)}`);
     if (!w) {
-      toast('Không tách được cửa sổ ra ngoài.', true);
+      toast('Không tách được cửa sổ ra ngoài. Thử nút "Tách ra" trên thanh tiêu đề của nó.', true);
       return;
     }
     const doc = w.document;
@@ -1388,12 +1395,17 @@
         const dy = e.clientY - Number(d.dataset.y);
         try { head.setPointerCapture(e.pointerId); } catch (_) { /* not a live pointer */ }
         d.classList.add('dragging');
-        const move = (ev) => moveWin(d, ev.clientX - dx, ev.clientY - dy);
-        const up = () => {
-          d.classList.remove('dragging');
+        const move = (ev) => {
+          moveWin(d, ev.clientX - dx, ev.clientY - dy);
+          d.classList.toggle('drop-out', outsideApp(ev));
+        };
+        const up = (ev) => {
+          d.classList.remove('dragging', 'drop-out');
           head.removeEventListener('pointermove', move);
           head.removeEventListener('pointerup', up);
           head.removeEventListener('pointercancel', up);
+          // Dropped outside the app's window: it pops out right there.
+          if (ev.type === 'pointerup' && outsideApp(ev)) popOut(d, { left: ev.screenX - dx, top: ev.screenY - 16 });
         };
         head.addEventListener('pointermove', move);
         head.addEventListener('pointerup', up);

@@ -1505,6 +1505,20 @@
     ok(u.ownerDocument === document && !u.classList.contains('popped'), 'element back in the app');
     ok($('users-create') && $('toast') && $('confirm-dialog'), 'nothing left behind');
 
+    // Dragged past the edge of the app and dropped there: it pops out.
+    const th = t.querySelector('.dialog-head');
+    const tx = Number(t.dataset.x);
+    const ty = Number(t.dataset.y);
+    th.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, pointerId: 9, clientX: tx + 200, clientY: ty + 10 }));
+    th.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 9, clientX: innerWidth - 40, clientY: ty + 10 }));
+    ok(!t.classList.contains('drop-out') && t.ownerDocument === document, 'inside the app: just moves');
+    th.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 9, clientX: innerWidth + 30, clientY: ty + 10 }));
+    ok(t.classList.contains('drop-out'), 'past the edge: shows it will pop out');
+    th.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 9, clientX: innerWidth + 30, clientY: ty + 10 }));
+    ok(t.ownerDocument !== document && t.classList.contains('popped') && !t.classList.contains('drop-out'), 'dropped outside: popped out');
+    t.querySelector('.win-in').click();
+    ok(t.ownerDocument === document && t.open, 'docked back');
+
     // Esc in a popped window closes it like in the app.
     t.querySelector('.win-out').click();
     const w3 = t.ownerDocument.defaultView;

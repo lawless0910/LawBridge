@@ -768,6 +768,14 @@ input[type=number]::-webkit-inner-spin-button { opacity: .4; }
 .dialog.tool-win .dialog-head button, .dialog.tool-win .dialog-head input { cursor: auto; }
 .dialog.tool-win.dragging { opacity: .94; }
 .dialog.tool-win.dragging * { user-select: none; }
+/* Dragged past the edge of the app: dropping it there pops it out. */
+.dialog.tool-win.drop-out { outline: 2px dashed var(--accent); outline-offset: -2px; }
+.dialog.tool-win.drop-out::after {
+  content: "Thả ra để tách thành cửa sổ riêng";
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  padding: 8px 14px; border-radius: 8px; background: var(--accent); color: var(--accent-ink);
+  font-weight: 600; white-space: nowrap; pointer-events: none;
+}
 .dialog.tool-win:not(.popped) .win-in, .dialog.tool-win.popped .win-out, .dialog.tool-win.popped .win-min { display: none; }
 /* Popped out: the tool fills a window of its own. */
 .pop-body { background: var(--surface); }
