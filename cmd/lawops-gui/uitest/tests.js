@@ -1402,10 +1402,10 @@
     const head = $('time-dialog').querySelector('.dialog-head');
     const r0 = { left: Number($('time-dialog').dataset.x), top: Number($('time-dialog').dataset.y) };
     head.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, pointerId: 7, clientX: r0.left + 300, clientY: r0.top + 10 }));
-    head.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 7, clientX: r0.left + 260, clientY: r0.top + 50 }));
+    head.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 7, clientX: r0.left + 260, clientY: r0.top - 10 }));
     head.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 7 }));
     const r1 = { left: parseFloat($('time-dialog').style.left), top: parseFloat($('time-dialog').style.top) };
-    eq([Math.round(r1.left - r0.left), Math.round(r1.top - r0.top)], [-40, 40], 'moved with the pointer');
+    eq([Math.round(r1.left - r0.left), Math.round(r1.top - r0.top)], [-40, -20], 'moved with the pointer');
 
     // Minimised to the dock and back.
     $('users-dialog').querySelector('.win-min').click();
@@ -1505,17 +1505,21 @@
     ok(u.ownerDocument === document && !u.classList.contains('popped'), 'element back in the app');
     ok($('users-create') && $('toast') && $('confirm-dialog'), 'nothing left behind');
 
-    // Dragged past the edge of the app and dropped there: it pops out.
+    // Dragged so that it sticks out of the app's window: it pops out at
+    // once, without letting go, and follows the pointer.
     const th = t.querySelector('.dialog-head');
     const tx = Number(t.dataset.x);
     const ty = Number(t.dataset.y);
+    const tw = t.offsetWidth;
+    const room = innerWidth - (tx + tw); // to the right edge
     th.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, pointerId: 9, clientX: tx + 200, clientY: ty + 10 }));
-    th.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 9, clientX: innerWidth - 40, clientY: ty + 10 }));
-    ok(!t.classList.contains('drop-out') && t.ownerDocument === document, 'inside the app: just moves');
-    th.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 9, clientX: innerWidth + 30, clientY: ty + 10 }));
-    ok(t.classList.contains('drop-out'), 'past the edge: shows it will pop out');
-    th.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 9, clientX: innerWidth + 30, clientY: ty + 10 }));
-    ok(t.ownerDocument !== document && t.classList.contains('popped') && !t.classList.contains('drop-out'), 'dropped outside: popped out');
+    th.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 9, buttons: 1, clientX: tx + 200 + room - 2, clientY: ty + 10 }));
+    ok(t.ownerDocument === document && Math.round(Number(t.dataset.x)) === Math.round(tx + room - 2), 'still inside: just moves');
+    th.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 9, buttons: 1, clientX: tx + 200 + room + 20, clientY: ty + 10 }));
+    ok(t.ownerDocument !== document && t.classList.contains('popped'), 'sticking out: popped out at once');
+    dispatchEvent(new PointerEvent('pointermove', { bubbles: true, pointerId: 9, buttons: 1, screenX: 300, screenY: 200 }));
+    dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 9 }));
+    ok(t.classList.contains('popped') && t.open, 'still out once let go');
     t.querySelector('.win-in').click();
     ok(t.ownerDocument === document && t.open, 'docked back');
 
