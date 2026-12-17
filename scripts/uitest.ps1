@@ -32,6 +32,7 @@ try {
     $dump = Join-Path $work 'dom.html'
     $edgeArgs = @(
         '--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', '--disable-extensions',
+        '--disable-popup-blocking', # tool windows pop out with window.open
         ('"--user-data-dir={0}"' -f (Join-Path $work 'profile')),
         '--window-size=1280,800', '--virtual-time-budget=60000', '--dump-dom',
         ('"{0}"' -f ([System.Uri]$index).AbsoluteUri)

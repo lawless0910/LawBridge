@@ -1449,6 +1449,75 @@
     await until(() => !tabBtn('w2'), 'w2 closed');
   });
 
+  test('a tool window pops out into a window of its own, keeps working, docks back, closes with its window', async () => {
+    $('side-tab-servers').click();
+    $('quick-input').value = 'ops@p1';
+    $('quick-form').requestSubmit();
+    await until(() => calls('Connect').length && calls('Connect').at(-1).args[0].target === 'ops@p1', 'connect');
+    const id = T.lastTab;
+    T.emit('tab:state', { id, title: 'p1', target: 'ops@p1', state: 'connected', internet: { state: '' } });
+    await sleep(10);
+    const dockItem = (win) => [...$('tool-dock').children].find((x) => x.dataset.win === win);
+    const u = $('users-dialog');
+    const t = $('time-dialog');
+    $('side-tab-tools').click();
+    $('tool-users').click();
+    await until(() => u.open && u.querySelector('#users-list').children.length, 'users window');
+    $('tool-time').click();
+    await until(() => t.open && t.querySelector('input'), 'time window');
+
+    // Out: the dialog moves into a popup, styled, with the icons.
+    u.querySelector('.win-out').click();
+    const doc = u.ownerDocument;
+    ok(doc !== document && u.open && u.classList.contains('popped'), 'moved into a window of its own');
+    const w = doc.defaultView;
+    ok(doc.title.includes('User & SSH key') && doc.title.includes('ops@p1'), 'window title: ' + doc.title);
+    await until(() => w.getComputedStyle(u).position === 'fixed', 'styles copied');
+    ok(doc.querySelector('symbol#i-x'), 'icons copied');
+    ok(doc.getElementById('users-create'), 'its own dialogs went with it');
+    ok(dockItem('users-dialog').classList.contains('out'), 'dock marks it');
+    ok(t.ownerDocument === document && t.open, 'the other tool stays in the app');
+
+    // Its code still runs: reload calls Go, its dialog opens in that window.
+    const nU = calls('UsersOpen').length;
+    u.querySelector('#users-reload').click();
+    await until(() => calls('UsersOpen').length === nU + 1, 'reload from the popped window');
+    await until(() => !u.querySelector('#users-new').disabled, 'loaded');
+    u.querySelector('#users-new').click();
+    const c = doc.getElementById('users-create');
+    ok(c.open && c.matches(':modal') && c.ownerDocument === doc, 'create dialog shown in the popped window');
+    c.close();
+    await sleep(10);
+
+    // Back into the app: in place, still open; the popup goes.
+    u.querySelector('.win-in').click();
+    ok(u.ownerDocument === document && u.open && !u.classList.contains('popped'), 'docked back, still open');
+    ok($('users-create'), 'its dialogs back too');
+    await until(() => w.closed, 'popup closed');
+    ok(!dockItem('users-dialog').classList.contains('out'), 'dock: in the app again');
+
+    // Closing the popped window from its title bar closes the tool.
+    u.querySelector('.win-out').click();
+    const w2 = u.ownerDocument.defaultView;
+    const nUC = calls('UsersClose').length;
+    w2.close();
+    await until(() => !u.open && calls('UsersClose').length === nUC + 1, 'closed with its window');
+    ok(u.ownerDocument === document && !u.classList.contains('popped'), 'element back in the app');
+    ok($('users-create') && $('toast') && $('confirm-dialog'), 'nothing left behind');
+
+    // Esc in a popped window closes it like in the app.
+    t.querySelector('.win-out').click();
+    const w3 = t.ownerDocument.defaultView;
+    const nTC = calls('TimeClose').length;
+    key(t.querySelector('input'), { key: 'Escape', code: 'Escape', keyCode: 27 });
+    await until(() => !t.open && calls('TimeClose').length === nTC + 1, 'Esc closed it');
+    await until(() => w3.closed, 'and its window');
+    ok(t.ownerDocument === document, 'time window back in the app');
+
+    key(activeTerm().textarea, { key: 'W', code: 'KeyW', ctrlKey: true, shiftKey: true, keyCode: 87 });
+    await until(() => ![...$('tabs').children].some((x) => x.textContent.includes('p1')), 'tab closed');
+  });
+
   test('the version label checks for a newer release: portable opens the page, installed downloads and installs', async () => {
     // A development build checks nothing.
     $('version').click();

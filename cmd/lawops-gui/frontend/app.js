@@ -5,7 +5,18 @@
 
   const api = () => window.go.main.App;
   const rt = () => window.runtime;
-  const $ = (id) => document.getElementById(id);
+  // Tool windows popped out into windows of their own (see popOut), by
+  // dialog id: { w, doc }. Their elements live in those documents, so $
+  // looks there too.
+  const POP = new Map();
+  const $ = (id) => document.getElementById(id) || popGet(id);
+  function popGet(id) {
+    for (const p of POP.values()) {
+      const el = p.doc.getElementById(id);
+      if (el) return el;
+    }
+    return null;
+  }
 
   // ---------------------------------------------------------------- helpers
   function h(tag, props, ...children) {
@@ -66,9 +77,23 @@
 
   const isPlainObject = (v) => v != null && typeof v === 'object' && !Array.isArray(v);
 
+  // hereDoc is the document of the window the user is in: a popped-out
+  // tool window with the focus, or else the main one. Toasts and the
+  // shared confirm and input dialogs show there.
+  function hereDoc() {
+    for (const p of POP.values()) if (p.doc.hasFocus()) return p.doc;
+    return document;
+  }
+  function bringHere(el) {
+    const doc = hereDoc();
+    if (el.ownerDocument !== doc) doc.body.append(el);
+  }
+  const bringHome = (el) => { if (el.ownerDocument !== document) document.body.append(el); };
+
   let toastTimer = 0;
   function toast(msg, isError) {
     const t = $('toast');
+    bringHere(t);
     t.textContent = msg;
     t.className = 'toast' + (isError ? ' error' : '');
     t.hidden = false;
@@ -1090,8 +1115,12 @@
     $('confirm-ok').textContent = okLabel;
     $('confirm-ok').className = 'btn ' + (danger ? 'btn-danger' : 'btn-primary');
     d.returnValue = 'cancel';
+    bringHere(d);
     d.showModal();
-    return closed(d).then((rv) => rv === 'ok');
+    return closed(d).then((rv) => {
+      bringHome(d);
+      return rv === 'ok';
+    });
   }
 
   // ----------------------------------------------------------- tool windows
@@ -1109,7 +1138,15 @@
   // Tools whose cancel handler asks about unsaved work itself: switching
   // them to another server is confirmed here instead.
   const WIN_ASKS = new Set(['net-dialog', 'run-dialog']);
+  // Dialogs a tool shows over its window: they go with it when it pops out.
+  const WIN_SUBS = {
+    'net-dialog': ['net-review'], 'disk-dialog': ['disk-grow'], 'fw-dialog': ['fw-review'],
+    'users-dialog': ['users-create', 'users-pw', 'users-del'],
+  };
+  // Shared elements shown in whichever window the user is in (bringHere).
+  const POP_SHARED = ['toast', 'confirm-dialog', 'input-dialog'];
   const WIN = { z: 20, placed: 0 };
+  const popped = (d) => POP.has(d.id);
   const isToolWin = (d) => Object.prototype.hasOwnProperty.call(TOOL_WINS, d.id);
   const openWins = () => Object.keys(TOOL_WINS).map($).filter((d) => d.open);
   const modalOpen = () => !!document.querySelector('dialog:modal');
@@ -1151,11 +1188,13 @@
 
   function raiseWin(d) {
     d.classList.remove('min');
-    if (d.style.zIndex !== String(WIN.z)) d.style.zIndex = String(++WIN.z);
+    const p = POP.get(d.id);
+    if (p) p.w.focus();
+    else if (d.style.zIndex !== String(WIN.z)) d.style.zIndex = String(++WIN.z);
     renderDock();
   }
 
-  const topWin = () => openWins().filter((d) => !d.classList.contains('min'))
+  const topWin = () => openWins().filter((d) => !d.classList.contains('min') && !popped(d))
     .sort((a, b) => Number(b.style.zIndex) - Number(a.style.zIndex))[0];
 
   function minimiseWin(d) {
@@ -1181,10 +1220,12 @@
     $('tool-dock').replaceChildren(...wins.map((d) => {
       const tab = d.dataset.tab ? S.tabs.get(d.dataset.tab) : null;
       const min = d.classList.contains('min');
+      const out = popped(d);
       return h('button', {
-        class: 'dock-item' + (min ? ' min' : '') + (d === top ? ' top' : ''), type: 'button', 'data-win': d.id,
-        title: (min ? 'Mở lại ' : 'Thu nhỏ ') + TOOL_WINS[d.id] + (tab ? ' (' + tab.state.target + ')' : ''),
-        onclick: () => (d === topWin() ? minimiseWin(d) : raiseWin(d)),
+        class: 'dock-item' + (min ? ' min' : '') + (out ? ' out' : '') + (d === top ? ' top' : ''), type: 'button', 'data-win': d.id,
+        title: (out ? 'Chuyển tới ' : min ? 'Mở lại ' : 'Thu nhỏ ') + TOOL_WINS[d.id] + (tab ? ' (' + tab.state.target + ')' : '')
+          + (out ? ' — cửa sổ riêng' : ''),
+        onclick: () => (!out && d === topWin() ? minimiseWin(d) : raiseWin(d)),
       }, h('span', { text: TOOL_WINS[d.id] }), tab ? h('span', { class: 'dock-tab', text: tab.state.title || tab.state.target }) : null);
     }));
   }
@@ -1235,19 +1276,112 @@
     for (const d of openWins()) if (d.dataset.tab === id) d.close('close');
   }
 
+  // popOut moves tool window d into a window of its own that can go
+  // anywhere on the screen, outside the app's. It is a popup of this page
+  // (about:blank, so same origin): the styles and icons are copied in and
+  // the dialog itself moved there, its code still running on this page.
+  function popOut(d) {
+    if (!d.open || popped(d)) return;
+    const r = d.getBoundingClientRect();
+    const tab = d.dataset.tab ? S.tabs.get(d.dataset.tab) : null;
+    const top = Math.max(0, outerHeight - innerHeight); // the app's title bar
+    const w = window.open('', 'lo-' + d.id, `popup,width=${Math.round(r.width)},height=${Math.round(r.height)},`
+      + `left=${Math.round(screenX + r.left)},top=${Math.round(screenY + top + r.top)}`);
+    if (!w) {
+      toast('Không tách được cửa sổ ra ngoài.', true);
+      return;
+    }
+    const doc = w.document;
+    doc.open();
+    doc.write('<!doctype html><html lang="vi"><head><meta charset="utf-8"><title></title></head><body class="pop-body"></body></html>');
+    doc.close();
+    for (const s of document.styleSheets) {
+      let css = null;
+      try {
+        css = [...s.cssRules].map((x) => x.cssText).join('\n');
+      } catch (_) { /* not readable from here (file:// pages) */ }
+      if (css != null) doc.head.append(Object.assign(doc.createElement('style'), { textContent: css }));
+      else if (s.href) doc.head.append(Object.assign(doc.createElement('link'), { rel: 'stylesheet', href: s.href }));
+    }
+    const sprite = document.querySelector('body > svg');
+    if (sprite) doc.body.append(sprite.cloneNode(true));
+    doc.title = TOOL_WINS[d.id] + (tab ? ' — ' + tab.state.target : '') + ' · LawOps';
+    const subs = (WIN_SUBS[d.id] || []).map($);
+    POP.set(d.id, { w, doc });
+    d.classList.remove('min');
+    d.classList.add('popped');
+    doc.body.append(d, ...subs);
+    doc.addEventListener('keydown', (e) => {
+      if (e.key !== 'Escape' || e.defaultPrevented || doc.querySelector('dialog:modal')) return;
+      e.preventDefault();
+      closeWin(d);
+    });
+    doc.addEventListener('contextmenu', (e) => {
+      if (!e.target.closest || !e.target.closest('input, textarea')) e.preventDefault();
+    });
+    w.addEventListener('pagehide', () => popGone(d, w));
+    renderDock();
+    w.focus();
+  }
+
+  // popHome brings popped-out window d, its dialogs and any shared ones
+  // shown there back into the app's window, still open. The caller
+  // closes the popup (or it is closing already).
+  function popHome(d) {
+    const p = POP.get(d.id);
+    if (!p) return null;
+    POP.delete(d.id);
+    for (const id of [...(WIN_SUBS[d.id] || []), ...POP_SHARED]) {
+      const el = p.doc.getElementById(id);
+      if (!el) continue;
+      if (el.open) el.close();
+      document.body.append(el);
+    }
+    d.classList.remove('popped');
+    document.body.append(d);
+    return p;
+  }
+
+  // dockBack puts a popped-out window back inside the app's window.
+  function dockBack(d) {
+    const p = popHome(d);
+    if (!p) return;
+    p.w.close();
+    placeWin(d);
+    raiseWin(d);
+    window.focus();
+  }
+
+  // popGone: a popped-out window was closed from its own title bar. The
+  // tool closes as with Esc, unless it is busy or asks first: then it
+  // comes back into the app's window.
+  function popGone(d, w) {
+    const p = POP.get(d.id);
+    if (!p || p.w !== w) return;
+    popHome(d);
+    if (!d.open) return;
+    closeWin(d);
+    if (!d.open) return;
+    placeWin(d);
+    raiseWin(d);
+    if (!modalOpen()) toast(TOOL_WINS[d.id] + ' đang chạy dở nên đã quay về trong app.', true);
+  }
+
   function bindToolWins() {
     for (const id of Object.keys(TOOL_WINS)) {
       const d = $(id);
       d.classList.add('tool-win');
       const head = d.querySelector('.dialog-head');
       const close = head.querySelector('button[value="close"]');
-      const min = h('button', { class: 'btn btn-ghost btn-square win-min', type: 'button', title: 'Thu nhỏ', 'aria-label': 'Thu nhỏ', onclick: () => minimiseWin(d) },
-        icon('i-minimise'));
-      head.insertBefore(min, close);
-      d.addEventListener('pointerdown', () => raiseWin(d), true);
-      d.addEventListener('focusin', () => { if (d.style.zIndex !== String(WIN.z)) raiseWin(d); });
+      const btn = (cls, label, ico, fn) => h('button', { class: 'btn btn-ghost btn-square ' + cls, type: 'button', title: label, 'aria-label': label, onclick: fn },
+        icon(ico));
+      head.insertBefore(btn('win-out', 'Tách ra cửa sổ riêng', 'i-popout', () => popOut(d)), close);
+      head.insertBefore(btn('win-in', 'Đưa về trong app', 'i-popin', () => dockBack(d)), close);
+      head.insertBefore(btn('win-min', 'Thu nhỏ', 'i-minimise', () => minimiseWin(d)), close);
+      d.addEventListener('pointerdown', () => { if (!popped(d)) raiseWin(d); }, true);
+      d.addEventListener('focusin', () => { if (!popped(d) && d.style.zIndex !== String(WIN.z)) raiseWin(d); });
       head.addEventListener('pointerdown', (e) => {
-        if (e.button !== 0 || e.target.closest('button, input, select, textarea, a')) return;
+        if (e.button !== 0 || popped(d) || e.target.closest('button, input, select, textarea, a')) return;
         // From the position set, not the box drawn: the opening animation
         // may still scale the box.
         const dx = e.clientX - Number(d.dataset.x);
@@ -1270,10 +1404,14 @@
         if (!d.open) {
           d.classList.remove('min');
           delete d.dataset.tab;
+          const p = popHome(d); // closed while popped out: so is its window
+          if (p) p.w.close();
         }
         renderDock();
       }).observe(d, { attributes: true, attributeFilter: ['open'] });
     }
+    // Popped-out windows go with the app.
+    addEventListener('pagehide', () => { for (const p of POP.values()) p.w.close(); });
     // Esc closes the tool window it was pressed in (not a terminal's key).
     document.addEventListener('keydown', (e) => {
       if (e.key !== 'Escape' || e.defaultPrevented || modalOpen() || !(e.target instanceof Element)) return;
@@ -1282,7 +1420,9 @@
       e.preventDefault();
       closeWin(d);
     });
-    addEventListener('resize', () => { for (const d of openWins()) moveWin(d, Number(d.dataset.x), Number(d.dataset.y)); });
+    addEventListener('resize', () => {
+      for (const d of openWins()) if (!popped(d)) moveWin(d, Number(d.dataset.x), Number(d.dataset.y));
+    });
   }
 
   // ----------------------------------------------------------- file browser
@@ -1763,12 +1903,14 @@
     const inp = $('input-value');
     inp.value = value || '';
     d.returnValue = 'cancel';
+    bringHere(d);
     d.showModal();
     inp.focus();
     // Select the name without its extension, as Explorer does.
     const dot = inp.value.lastIndexOf('.');
     inp.setSelectionRange(0, dot > 0 ? dot : inp.value.length);
     return closed(d).then((rv) => {
+      bringHome(d);
       const v = inp.value.trim();
       return rv === 'ok' && v ? v : '';
     });
@@ -2027,7 +2169,7 @@
     $('net-apply').disabled = N.busy || !dirty || !can;
     $('net-reset').disabled = N.busy || !dirty;
     $('net-reload').disabled = N.busy || !N.tab;
-    for (const b of document.querySelectorAll('#net-dialog [data-add]')) b.disabled = N.busy || !can;
+    for (const b of $('net-dialog').querySelectorAll('[data-add]')) b.disabled = N.busy || !can;
     if (!N.statusErr && !N.busy) $('net-status').textContent = dirty ? `${dirty} card có thay đổi chưa áp dụng` : '';
   }
 
@@ -3617,7 +3759,7 @@
     $('net-reset').addEventListener('click', () => { if (N.info) setNetInfo(N.info); });
     $('net-apply').addEventListener('click', applyNet);
     $('net-show-all').addEventListener('change', (e) => { N.showAll = e.target.checked; renderNet(); });
-    for (const b of document.querySelectorAll('#net-dialog [data-add]')) b.addEventListener('click', () => addVirtual(b.dataset.add));
+    for (const b of $('net-dialog').querySelectorAll('[data-add]')) b.addEventListener('click', () => addVirtual(b.dataset.add));
     $('net-form').addEventListener('submit', (e) => { if (e.submitter && e.submitter.value === 'close') closeNetAsk(e); });
     $('net-dialog').addEventListener('cancel', closeNetAsk);
   }
@@ -4234,8 +4376,8 @@
     const x = TM.x;
     if (!x || !TM.tab) return;
     const sec = x.now + Math.floor((Date.now() - TM.at) / 1000);
-    const a = document.getElementById('tm-server');
-    const b = document.getElementById('tm-laptop');
+    const a = $('tm-server');
+    const b = $('tm-laptop');
     if (a) a.textContent = fmtClock(sec, x.timezone);
     if (b) b.textContent = fmtClock(Math.floor(Date.now() / 1000), Intl.DateTimeFormat().resolvedOptions().timeZone);
   }
@@ -4309,12 +4451,13 @@
 
     const body = [h('div', { class: 'tm-grid' }, host, clk, ntp)];
     if (TM.out) body.push(h('h4', { text: 'Kết quả lần làm gần nhất' }), h('pre', { class: 'tm-out mono', id: 'tm-out', text: TM.out }));
-    const keep = document.activeElement && document.activeElement.id;
+    const act = $('time-body').ownerDocument.activeElement;
+    const keep = act && act.id;
     const vals = {};
-    for (const id of ['tm-name', 'tm-zone', 'tm-ntp-servers']) { const e = document.getElementById(id); if (e) vals[id] = e.value; }
+    for (const id of ['tm-name', 'tm-zone', 'tm-ntp-servers']) { const e = $(id); if (e) vals[id] = e.value; }
     $('time-body').replaceChildren(...body);
-    for (const [id, v] of Object.entries(vals)) { const e = document.getElementById(id); if (e) e.value = v; }
-    if (keep && document.getElementById(keep)) document.getElementById(keep).focus();
+    for (const [id, v] of Object.entries(vals)) { const e = $(id); if (e) e.value = v; }
+    if (keep && $(keep)) $(keep).focus();
     tickTime();
   }
 
@@ -4485,7 +4628,7 @@
 
   function renderTunKind() {
     const local = $('tun-kind').value === 'local';
-    for (const el of document.querySelectorAll('#tun-form .tun-target')) el.hidden = !local;
+    for (const el of $('tun-form').querySelectorAll('.tun-target')) el.hidden = !local;
   }
 
   function renderTun() {

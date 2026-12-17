@@ -768,6 +768,15 @@ input[type=number]::-webkit-inner-spin-button { opacity: .4; }
 .dialog.tool-win .dialog-head button, .dialog.tool-win .dialog-head input { cursor: auto; }
 .dialog.tool-win.dragging { opacity: .94; }
 .dialog.tool-win.dragging * { user-select: none; }
+.dialog.tool-win:not(.popped) .win-in, .dialog.tool-win.popped .win-out, .dialog.tool-win.popped .win-min { display: none; }
+/* Popped out: the tool fills a window of its own. */
+.pop-body { background: var(--surface); }
+.dialog.tool-win.popped {
+  position: fixed; inset: 0 !important; width: 100% !important; height: 100% !important;
+  min-width: 0; min-height: 0; max-width: none; max-height: none;
+  border: 0; border-radius: 0; box-shadow: none; resize: none; animation: none;
+}
+.dialog.tool-win.popped .dialog-head { cursor: default; }
 
 .tool-dock { display: flex; gap: 6px; min-width: 0; overflow: hidden; }
 .tool-dock:empty { display: none; }
