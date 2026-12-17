@@ -150,6 +150,13 @@ CÁC CÔNG CỤ (tab "Công cụ", mục 8 đến 17)
     vào cửa sổ nào thì cửa sổ đó lên trên. Nút "–" thu nhỏ cửa sổ xuống
     thanh trạng thái dưới cùng; các cửa sổ đang mở đều có tên ở đó, bấm
     vào để mở lại hoặc thu nhỏ. Esc hoặc nút X đóng cửa sổ.
+  - Nút "Tách ra" (mũi tên chéo, cạnh nút "–") đưa công cụ ra một cửa sổ
+    Windows riêng: kéo đi đâu cũng được, kể cả ra ngoài app hay sang màn
+    hình khác, để vừa xem terminal vừa dùng nhiều công cụ cạnh nhau. Nút
+    "Đưa về trong app" ở cùng chỗ trả nó về như cũ. Đóng cửa sổ riêng đó
+    thì công cụ cũng đóng; nếu công cụ đang chạy dở, nó quay về trong app.
+    Cửa sổ riêng là cửa sổ popup của Edge nên có thanh địa chỉ
+    "about:blank" ở trên, không cần để ý.
   - Mỗi công cụ có một cửa sổ. Bấm một công cụ đang mở cho server khác thì
     LawOps hỏi rồi chuyển cửa sổ đó sang server đang chọn. Đóng tab thì các
     cửa sổ công cụ của server đó cũng đóng.
