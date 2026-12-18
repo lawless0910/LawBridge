@@ -1111,6 +1111,21 @@
     $('side-tab-servers').click();
   });
 
+  test('with many tabs open, the active terminal is the one under the mouse', async () => {
+    const btns = [...$('tabs').children];
+    ok(btns.length >= 3, 'needs three open tabs, have ' + btns.length);
+    const was = btns.find((b) => b.classList.contains('active'));
+    for (const b of [...btns, was]) {
+      b.click();
+      const pane = document.querySelector('.pane.active');
+      const r = activeTerm().element.getBoundingClientRect();
+      const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+      ok(hit && pane.contains(hit), `tab ${b.textContent}: the point hits ${hit && (hit.className || hit.tagName)} in another pane`);
+      const others = [...document.querySelectorAll('.pane')].filter((p) => p !== pane);
+      ok(others.every((p) => getComputedStyle(p).visibility === 'hidden'), 'other panes hidden');
+    }
+  });
+
   test('multi mode types into every ticked, connected tab', async () => {
     // Name every open tab after its id, all connected.
     const last = Number(T.lastTab.slice(3));
