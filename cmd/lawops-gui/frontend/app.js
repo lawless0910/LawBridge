@@ -1340,6 +1340,14 @@
       if (!e.target.closest || !e.target.closest('input, textarea')) e.preventDefault();
     });
     w.addEventListener('pagehide', () => popGone(d, w));
+    // pagehide is not always sent when such a window closes; check too.
+    const check = setInterval(() => {
+      if (POP.get(d.id)?.w !== w) clearInterval(check);
+      else if (w.closed) {
+        clearInterval(check);
+        popGone(d, w);
+      }
+    }, 500);
     renderDock();
     if (!dragging) w.focus(); // while dragging, once the button is let go
     return true;
