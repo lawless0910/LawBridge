@@ -127,6 +127,9 @@
     },
   };
   window.__lb = T;
+  // Headless Edge runs without a GPU; let the app use software WebGL so
+  // that its WebGL renderer is tested too.
+  window.__lbSoftwareGL = true;
   const record = (name, ...args) => T.calls.push({ name, args });
 
   // xterm's UMD bundle assigns globalThis.Terminal; wrap it to keep instances.

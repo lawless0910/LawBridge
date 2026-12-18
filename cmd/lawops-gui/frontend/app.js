@@ -566,6 +566,7 @@
     if (!tab) return;
     S.active = id;
     showTerm(tab.el);
+    useGL(tab);
     showStage(true);
     renderTabs();
     tab.btn.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -578,6 +579,74 @@
 
   function fitTab(tab) {
     try { tab.fit.fit(); } catch (_) { /* not measurable */ }
+  }
+
+  // Terminals on screen draw with the GPU (xterm's WebGL renderer), far
+  // faster than the DOM renderer when output scrolls fast. A page gets only
+  // a few WebGL contexts (Chromium drops the oldest past 16), so only the
+  // terminals shown last keep one; the others go back to the DOM renderer,
+  // which does not draw them while they are hidden anyway. Software WebGL
+  // (no usable GPU) is slower than the DOM renderer and is not used.
+  const GL_MAX = 6;
+  const glTabs = []; // tabs drawing with WebGL, the one shown last at the end
+  let glOK = null; // not known until first needed
+
+  function glAvailable() {
+    if (glOK !== null) return glOK;
+    glOK = false;
+    try {
+      const g = document.createElement('canvas').getContext('webgl2', { failIfMajorPerformanceCaveat: !window.__lbSoftwareGL });
+      glOK = !!g && !!window.WebglAddon;
+      if (g) g.getExtension('WEBGL_lose_context')?.loseContext();
+    } catch (_) { /* no WebGL */ }
+    return glOK;
+  }
+
+  function onScreen(tab) {
+    return tab.pane.classList.contains('active') || $('stage').classList.contains('grid');
+  }
+
+  function useGL(tab) {
+    if (!S.tabs.has(tab.id) || !glAvailable() || tab.glLost >= 3) return;
+    const i = glTabs.indexOf(tab);
+    if (i >= 0) {
+      glTabs.push(...glTabs.splice(i, 1));
+      return;
+    }
+    while (glTabs.length >= GL_MAX) {
+      const old = glTabs.find((t) => !onScreen(t));
+      if (!old) return; // every context is on screen (many tiled panes)
+      dropGL(old);
+    }
+    try {
+      const gl = new window.WebglAddon.WebglAddon();
+      // A lost context (GPU reset, driver update, too many contexts) leaves
+      // the terminal with the DOM renderer; it is tried again when shown.
+      gl.onContextLoss(() => {
+        tab.glLost = (tab.glLost || 0) + 1;
+        dropGL(tab);
+      });
+      tab.term.loadAddon(gl);
+      tab.gl = gl;
+      glTabs.push(tab);
+    } catch (_) {
+      glOK = false; // WebGL refused after all: keep the DOM renderer
+    }
+  }
+
+  function dropGL(tab) {
+    const i = glTabs.indexOf(tab);
+    if (i >= 0) glTabs.splice(i, 1);
+    const gl = tab.gl;
+    if (!gl) return;
+    tab.gl = null;
+    // The addon leaves its context to the garbage collector; until then it
+    // counts against the page's limit, and Chromium would take the oldest
+    // live one, from a terminal on screen. So it is let go of here.
+    const ctxs = [...tab.term.element.querySelectorAll('.xterm-screen canvas')]
+      .map((c) => c.getContext('webgl2')).filter(Boolean);
+    try { gl.dispose(); } catch (_) { /* already gone */ }
+    ctxs.forEach((c) => c.getExtension('WEBGL_lose_context')?.loseContext());
   }
 
   function closeTab(id) {
@@ -595,6 +664,7 @@
     clearTimeout(tab.copyTimer);
     tab.queue.length = 0;
     api().CloseTab(id).catch(() => {});
+    dropGL(tab);
     tab.term.dispose();
     tab.pane.remove();
     if (tab.btn) tab.btn.remove();
@@ -759,6 +829,7 @@
     st.classList.toggle('grid', grid);
     st.style.gridTemplateColumns = grid ? `repeat(${cols}, minmax(0, 1fr))` : '';
     st.style.gridTemplateRows = grid ? `repeat(${rows}, minmax(0, 1fr))` : '';
+    if (grid) S.order.forEach((id) => useGL(S.tabs.get(id)));
     requestAnimationFrame(() => S.tabs.forEach(fitTab));
   }
 

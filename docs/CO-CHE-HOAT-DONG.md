@@ -127,7 +127,7 @@ flowchart TD
 
 - **Cột trái** có ba thẻ: **Server** (kết nối nhanh `user@host[:port]` hoặc alias trong `~/.ssh/config`, chọn SSH key, danh sách server đã lưu), **File** (trình duyệt SFTP của tab đang chọn), **Công cụ** (10 công cụ; bị khoá khi tab chưa kết nối, riêng "Chạy lệnh" chỉ cần có một tab đã kết nối).
 - **Thanh tab** phía trên: mỗi tab một server. Menu chuột phải: kết nối lại, nhân bản tab, sửa thông tin kết nối, lưu thành server, bật/tắt Internet, gỡ proxy-guard, đóng tab. Chế độ **gõ chung** (Ctrl+Shift+M) gửi phím gõ tới mọi tab được tích và đang kết nối.
-- **Terminal** xterm.js: cuộn lại 10 000 dòng; chọn là copy, chuột phải là dán (kiểu PuTTY); dán nhiều dòng thì hỏi trước, trừ khi shell bật bracketed paste.
+- **Terminal** xterm.js: cuộn lại 10 000 dòng; chọn là copy, chuột phải là dán (kiểu PuTTY); dán nhiều dòng thì hỏi trước, trừ khi shell bật bracketed paste. Terminal đang hiện trên màn hình vẽ bằng GPU (WebGL, tối đa 6 terminal cùng lúc); máy không có GPU dùng được hoặc mất ngữ cảnh GPU thì tự quay về vẽ bằng HTML. Tab không được chọn vẫn nhận output nhưng không được vẽ cho tới khi mở lại; output từ server được gộp thành từng khối tối đa 64 KiB trước khi gửi lên giao diện.
 - **Thanh trạng thái** dưới cùng: trạng thái kết nối, host key (`loại SHA256:...`), các cửa sổ công cụ đang mở (dock), số tunnel, nút Internet (`tắt / Đang bật... / bật · đến HH:MM / Đang tắt...`), thời gian đã kết nối, cỡ terminal.
 - **Màn hình chào** khi chưa có tab: ô kết nối, tối đa 6 server dùng gần đây, danh sách phím tắt.
 

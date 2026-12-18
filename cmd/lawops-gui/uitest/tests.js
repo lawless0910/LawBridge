@@ -1617,6 +1617,31 @@
     localStorage.removeItem('lo.skipUpdate');
   });
 
+  test('terminals on screen draw with WebGL, six at most, and fall back when the GPU context is lost', async () => {
+    const gl = (t) => !!t.element.querySelector('.xterm-screen canvas') && !t.element.querySelector('.xterm-rows');
+    const glCount = () => T.terms.filter((t) => t.element && t.element.isConnected && gl(t)).length;
+    const btns = [...$('tabs').children];
+    ok(btns.length > 6, 'needs more tabs than WebGL contexts, have ' + btns.length);
+    const was = btns.find((b) => b.classList.contains('active'));
+    for (const b of [...btns, was]) {
+      b.click();
+      await until(() => gl(activeTerm()), () => `tab ${b.textContent} to draw with WebGL (${glCount()} do, grid ${$('stage').classList.contains('grid')})`);
+      ok(glCount() <= 6, `${glCount()} terminals draw with WebGL, the most is 6`);
+    }
+    // A context the GPU does not give back leaves the DOM renderer, with
+    // the text still there; showing the tab again tries WebGL again.
+    const t = activeTerm();
+    const before = screenText(t).join('\n');
+    const ctx = [...t.element.querySelectorAll('.xterm-screen canvas')].map((c) => c.getContext('webgl2')).find(Boolean);
+    ctx.getExtension('WEBGL_lose_context').loseContext();
+    await sleep(3500); // xterm waits 3 s for the context to come back
+    await until(() => !gl(t) && t.element.querySelector('.xterm-rows'), 'DOM renderer after the context is lost');
+    eq(screenText(t).join('\n'), before, 'text after the context is lost');
+    btns.find((b) => b !== was).click();
+    was.click();
+    await until(() => gl(activeTerm()), 'WebGL again when the tab is shown');
+  });
+
   test('Ctrl+Shift+W closes tabs, then the welcome screen returns', async () => {
     const ids = [];
     while ($('tabs').children.length) {
