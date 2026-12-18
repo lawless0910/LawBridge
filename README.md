@@ -45,8 +45,10 @@ copy then downloads the new installer, checks it against the release's
 download page. Only the latest-release lookup and the download go to
 GitHub; nothing about you or your servers is sent.
 
-See [docs/SPEC.md](docs/SPEC.md) for the full specification (Vietnamese) and
-[docs/TODO.md](docs/TODO.md) for deferred work.
+See [docs/SPEC.md](docs/SPEC.md) for the full specification (Vietnamese),
+[docs/CO-CHE-HOAT-DONG.md](docs/CO-CHE-HOAT-DONG.md) for how the app and each
+tool work, step by step, on Windows and on the server (Vietnamese, with
+diagrams), and [docs/TODO.md](docs/TODO.md) for deferred work.
 
 ## Desktop app
 
