@@ -1122,8 +1122,20 @@
       const hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
       ok(hit && pane.contains(hit), `tab ${b.textContent}: the point hits ${hit && (hit.className || hit.tagName)} in another pane`);
       const others = [...document.querySelectorAll('.pane')].filter((p) => p !== pane);
-      ok(others.every((p) => getComputedStyle(p).visibility === 'hidden'), 'other panes hidden');
+      ok(others.every((p) => getComputedStyle(p).display === 'none'), 'other panes not displayed (xterm pauses drawing them)');
     }
+
+    // Output that reaches a hidden tab is there, fitted, when it is shown.
+    btns[0].click();
+    const id = T.lastTab;
+    T.data(id, 'while-hidden-1\r\nwhile-hidden-2\r\n');
+    await until(() => acked(id) === T.emitted[id], 'hidden tab acknowledges its output');
+    btns.at(-1).click();
+    await until(() => screenText(activeTerm()).some((l) => l.includes('while-hidden-2')), 'output written while hidden');
+    await sleep(50);
+    const t = activeTerm();
+    ok(t.cols > 20 && t.rows > 5, `shown tab fitted, ${t.cols}x${t.rows}`);
+    was.click();
   });
 
   test('multi mode types into every ticked, connected tab', async () => {
