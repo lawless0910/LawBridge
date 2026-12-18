@@ -1,22 +1,38 @@
 # LawOps
 
-Temporary, allowlisted internet uplink for offline Linux servers, routed over SSH
-through the machine running the app.
+App SSH cho Windows để quản trị server Linux: nhiều tab terminal, file, các
+công cụ quản trị có sẵn, và bật Internet tạm thời cho server không có mạng ra
+ngoài.
 
-One command SSHes into a server and gives it (apt/dnf, container engines, shell)
-internet access through your laptop. When the session ends — cleanly or not — the
-server returns to exactly its original state.
+## LawOps làm được gì
 
-- Only allowlisted domains/ports are reachable; private and loopback IPs are blocked.
-- Other local users on the server cannot use the tunnel (per-UID firewall + per-session token).
-- The server cannot reach back into the laptop or its LAN.
-- Audit logs on both sides.
+- **SSH nhiều tab**: mỗi tab một server, lưu danh sách server, đăng nhập bằng
+  SSH key hoặc mật khẩu (không lưu mật khẩu). Gõ một lần cho nhiều server cùng
+  lúc.
+- **File**: duyệt, tải lên, tải xuống, sửa, xoá file trên server; thư mục cần
+  quyền root thì mở bằng sudo.
+- **Công cụ quản trị**, mỗi cái một cửa sổ, mở được nhiều cái cùng lúc và kéo
+  ra ngoài app được:
+  - Tổng quan server: CPU, RAM, ổ đĩa, dịch vụ lỗi, cảnh báo
+  - Service & log: bật, tắt, khởi động lại dịch vụ, xem log
+  - Cấu hình mạng: IP, gateway, DNS, bond, VLAN, bridge
+  - Ổ đĩa & LVM: xem phân vùng, nới rộng ổ
+  - Tên máy & giờ: hostname, múi giờ, đồng bộ giờ (NTP)
+  - User & SSH key: tạo, xoá, khoá user, đổi mật khẩu, quản lý key, quyền sudo
+  - Tường lửa: mở, đóng port, tự hoàn tác nếu lỡ khoá mất SSH
+  - SSH tunnel: chuyển tiếp port
+  - Chạy lệnh trên nhiều server một lúc
+  - Kiểm tra mạng: ping, DNS, port, HTTP, traceroute, port đang mở
+- **Internet tạm thời cho server**: server không có mạng ra ngoài vẫn cài được
+  gói (apt, dnf, yum, zypper, apk) và kéo image (docker, podman, containerd)
+  qua máy đang chạy app. Chỉ vào được các địa chỉ cho phép; tắt đi hoặc mất
+  kết nối là server tự trở lại như cũ.
+- **An toàn**: host key của server bị đổi thì từ chối kết nối, có nhật ký các
+  thao tác.
+- **Tự báo khi có bản mới.**
 
-> Status: early development. The desktop SSH client works, and the uplink
-> works from it and from the `lawops` command, for apt on Ubuntu and Debian
-> servers with systemd, and dnf/yum and podman on the RHEL family (not yet
-> tried on a real EL server). docker and containerd are not built yet (see
-> docs/TODO.md).
+Chạy trên Windows 10/11 (x64 và Arm). Server: các bản Linux phổ biến (Ubuntu,
+Debian, Proxmox, RHEL/Rocky/Alma, Fedora, SUSE, Alpine).
 
 ## Download
 
