@@ -448,7 +448,7 @@ func TestFlowControl(t *testing.T) {
 	m.Write(st.ID, "flood 2000000\r")
 	time.Sleep(300 * time.Millisecond)
 	tb, _ := m.get(st.ID)
-	if p := tb.flow.pending(); p > 64<<10+32<<10 {
+	if p := tb.flow.pending(); p > 64<<10+pumpBatch+pumpRead {
 		t.Fatalf("%d bytes pending with a 64KiB limit", p)
 	}
 	if strings.Contains(ui.out(st.ID), "flood done") {
@@ -466,6 +466,76 @@ func TestFlowControl(t *testing.T) {
 	if n := strings.Count(ui.out(st.ID), "x"); n < 2000000 {
 		t.Fatalf("lost output: %d x", n)
 	}
+}
+
+// slowTermUI records terminal output events, taking a while over each one
+// like a busy webview.
+type slowTermUI struct {
+	mu    sync.Mutex
+	n     int
+	out   strings.Builder
+	delay time.Duration
+}
+
+func (u *slowTermUI) Emit(name string, args ...any) {
+	if name != EventTermData {
+		return
+	}
+	time.Sleep(u.delay)
+	b, _ := base64.StdEncoding.DecodeString(args[1].(string))
+	u.mu.Lock()
+	u.n++
+	u.out.Write(b)
+	u.mu.Unlock()
+}
+
+func (u *slowTermUI) events() int {
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	return u.n
+}
+
+// smallReads returns its pieces one read at a time, as a chatty shell does.
+type smallReads struct{ left int }
+
+func (r *smallReads) Read(p []byte) (int, error) {
+	if r.left == 0 {
+		return 0, io.EOF
+	}
+	r.left--
+	return copy(p, "0123456789"), nil
+}
+
+func TestPumpBatchesSmallReads(t *testing.T) {
+	ui := &slowTermUI{delay: time.Millisecond}
+	m := &Manager{opts: Options{Emitter: ui, FlowLimit: DefaultFlowLimit, FlowWait: time.Second}}
+	tb := &tab{m: m, id: "t1", gen: 1}
+	tb.pump(1, &smallReads{left: 5000})
+	if got, want := ui.out.String(), strings.Repeat("0123456789", 5000); got != want {
+		t.Fatalf("output: %d bytes, want %d in order", len(got), len(want))
+	}
+	if ui.n > 500 {
+		t.Fatalf("%d events for 5000 small reads: output not batched", ui.n)
+	}
+}
+
+func TestPumpSendsALoneEchoAtOnce(t *testing.T) {
+	ui := &slowTermUI{}
+	m := &Manager{opts: Options{Emitter: ui, FlowLimit: DefaultFlowLimit, FlowWait: time.Second}}
+	tb := &tab{m: m, id: "t1", gen: 1}
+	pr, pw := io.Pipe()
+	done := make(chan struct{})
+	go func() { tb.pump(1, pr); close(done) }()
+	pw.Write([]byte("a"))
+	deadline := time.Now().Add(time.Second)
+	for ui.events() == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("a lone echo was held back")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	pw.Close()
+	<-done
 }
 
 func TestConnectionDropped(t *testing.T) {

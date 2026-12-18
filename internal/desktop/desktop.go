@@ -626,16 +626,48 @@ func (t *tab) setState(gen int, f func(*TabState)) {
 	t.emitMu.Unlock()
 }
 
+// Output batching (pump): a reader goroutine queues what the shell sends
+// while an event is on its way to the UI; the next event carries all of it,
+// up to pumpBatch bytes. A busy shell then costs a few large events instead
+// of one per read (each one a call into the UI thread and an xterm write),
+// and nothing waits for more data, so a lone echo still goes out at once.
+const (
+	pumpRead  = 32 << 10
+	pumpQueue = 16 // reads queued; then the reader blocks and SSH slows the server
+	pumpBatch = 64 << 10
+)
+
+// pump forwards r to the UI until r ends; whatever was read is sent before
+// it returns.
 func (t *tab) pump(gen int, r io.Reader) {
-	buf := make([]byte, 32<<10)
-	for {
-		n, err := r.Read(buf)
-		if n > 0 {
-			t.emitData(gen, buf[:n])
+	ch := make(chan []byte, pumpQueue)
+	go func() {
+		defer close(ch)
+		buf := make([]byte, pumpRead)
+		for {
+			n, err := r.Read(buf)
+			if n > 0 {
+				ch <- append([]byte(nil), buf[:n]...)
+			}
+			if err != nil {
+				return
+			}
 		}
-		if err != nil {
-			return
+	}()
+	for b := range ch {
+	more:
+		for len(b) < pumpBatch {
+			select {
+			case c, ok := <-ch:
+				if !ok {
+					break more
+				}
+				b = append(b, c...)
+			default:
+				break more
+			}
 		}
+		t.emitData(gen, b)
 	}
 }
 
