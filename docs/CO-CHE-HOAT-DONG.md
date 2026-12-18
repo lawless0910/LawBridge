@@ -2,7 +2,7 @@
 
 Tài liệu này mô tả LawOps làm gì, từng bước, trên máy Windows và trên server Linux mà nó SSH vào: kết nối, terminal, trình duyệt file, từng công cụ, tính năng Internet cho server, cập nhật và cài đặt. Mỗi phần ghi rõ lệnh nào chạy trên server, bằng quyền gì, file nào bị đọc hay sửa, và các lớp bảo vệ trong code.
 
-Viết theo code ở phiên bản v0.1.4 (commit `2fb5b75`). Khi code đổi, tài liệu này cần cập nhật theo. Đường dẫn trong ngoặc trỏ tới file nguồn để đối chiếu; số dòng có thể lệch đi một chút khi code được sửa.
+Viết theo code ở phiên bản v0.1.0. Khi code đổi, tài liệu này cần cập nhật theo. Đường dẫn trong ngoặc trỏ tới file nguồn để đối chiếu; số dòng có thể lệch đi một chút khi code được sửa.
 
 Sơ đồ viết bằng Mermaid: xem đẹp nhất trên GitHub hoặc trong VS Code (bản xem trước Markdown có hỗ trợ Mermaid).
 
