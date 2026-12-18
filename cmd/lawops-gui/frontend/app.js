@@ -5598,8 +5598,12 @@
       const ss = String(sec % 60).padStart(2, '0');
       text = `${hh}:${mm}:${ss}`;
     }
-    $('status-uptime').textContent = text;
-    $('status-uptime').title = text ? 'Thời gian kết nối' : '';
+    // Called every second: the status bar is laid out again only when the
+    // text changes (not while nothing is connected).
+    const el = $('status-uptime');
+    if (el.textContent === text) return;
+    el.textContent = text;
+    el.title = text ? 'Thời gian kết nối' : '';
   }
 
   // ---------------------------------------------------------------- updates
